@@ -1,0 +1,10 @@
+{
+  "unit": "分钟",
+  "lines": [
+    {"name": "A", "period": 10},
+    {"name": "B", "period": 6, "transfer": 3},
+    {"name": "C", "period": "13/2", "transfer": "1/2"},
+    {"name": "D", "period": 8, "transfer": 1}
+  ],
+  "baseline_phases": [0, 0, 0, 0]
+}

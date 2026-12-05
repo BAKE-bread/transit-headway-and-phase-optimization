@@ -1,0 +1,16 @@
+{
+  "unit": "分钟",
+  "horizon": 60,
+  "step": 1,
+  "min_headway": 4,
+  "max_headway": 18,
+  "trip_budget": 6,
+  "baseline_departures": [10, 20, 30, 40, 50, 60],
+  "demand": [
+    {"end": 12, "rate": 1},
+    {"end": 24, "rate": 4},
+    {"end": 38, "rate": 10},
+    {"end": 50, "rate": 3},
+    {"end": 60, "rate": 1}
+  ]
+}

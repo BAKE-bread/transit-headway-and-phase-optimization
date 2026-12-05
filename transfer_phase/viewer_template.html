@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发车间隔与换乘相位</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f3f6f3;
+    --paper: #fff;
+    --ink: #182f28;
+    --muted: #3e574d;
+    --border: #c9d6ce;
+    --green: #124f40;
+    --soft: #e7f2eb;
+    --focus: #115da0;
+    font-family: system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    font-size: 100%;
+    line-height: 1.65;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); background: var(--page); overflow-wrap: anywhere; }
+  a { color: var(--green); text-decoration-thickness: .09em; text-underline-offset: .14em; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  input, select, button { font: inherit; }
+  .bounds { width: min(100% - 2rem, 72rem); margin-inline: auto; }
+  .skip {
+    position: absolute;
+    left: .75rem;
+    top: .75rem;
+    min-height: 2.75rem;
+    padding: .5rem .75rem;
+    background: var(--paper);
+    transform: translateY(-200%);
+    z-index: 2;
+  }
+  .skip:focus { transform: none; }
+  .intro { background: #12372e; color: #fff; border-block-end: .35rem solid #367e65; }
+  .intro .bounds { padding-block: clamp(1.5rem, 4vw, 3.7rem); }
+  h1, h2, h3 { margin: 0; line-height: 1.3; }
+  h1 { font-size: clamp(1.8rem, 5.2vw, 3.2rem); }
+  h2 { font-size: clamp(1.4rem, 3.5vw, 2.05rem); }
+  h3 { font-size: 1.12rem; }
+  p { margin-block: .65rem; }
+  .intro p { color: #e2efe8; margin-block-end: 0; max-width: 44em; }
+  nav { background: var(--paper); border-block-end: 1px solid var(--border); }
+  nav ul { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; list-style: none; margin-block: 0; padding-block: .35rem; padding-inline: 0; }
+  nav a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 650; }
+  main { padding-block: 1.25rem 3rem; }
+  .case {
+    padding: clamp(.8rem, 3vw, 1.65rem);
+    margin-block: 0 1.3rem;
+    border: 1px solid var(--border);
+    border-radius: .9rem;
+    background: var(--paper);
+    scroll-margin-block-start: .75rem;
+  }
+  .case-heading p { margin-block: .6rem 1.25rem; max-width: 60em; color: var(--muted); }
+  .case-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem 1.4rem; align-items: start; }
+  .map { margin: 0; min-width: 0; }
+  .topology { display: block; width: 100%; height: auto; }
+  .topology-track[data-highlight] { stroke-width: 9; }
+  .topology [data-available] .topology-hit { cursor: pointer; }
+  .topology [data-available]:hover .topology-ring,
+  .topology [data-highlight] .topology-ring { stroke: #0a3b31; stroke-width: 3; stroke-dasharray: 3 3; }
+  .topology [data-highlight] .topology-dot { fill: #def2e5; stroke-width: 4; }
+  figcaption { color: var(--muted); margin-block-start: .65rem; }
+  figcaption ul { padding-inline-start: 1.3rem; margin-block: .35rem; }
+  figcaption p { margin-block: .45rem 0; }
+  .player { min-width: 0; background: var(--page); border: 1px solid var(--border); border-radius: .75rem; padding: .9rem; }
+  .selectors { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; margin-block: .65rem .6rem; }
+  .selectors label:not(:first-child) { margin-block-start: .4rem; }
+  label { font-weight: 650; }
+  select, button { color: var(--ink); background: var(--paper); border: 1px solid #728a7e; border-radius: .4rem; min-height: 2.75rem; padding: .35rem .65rem; max-width: 100%; }
+  button { cursor: pointer; min-width: min(7rem, 100%); border-color: var(--green); color: var(--green); font-weight: 650; }
+  button:hover:not([aria-disabled="true"]) { background: var(--soft); }
+  button[aria-disabled="true"] { color: #4e655a; background: #ebefeb; border-color: #a6b5ac; cursor: default; }
+  .range-label { display: block; }
+  input[type="range"] { display: block; width: 100%; margin: 0; height: 2.75rem; accent-color: var(--green); }
+  .step-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .current { margin: .75rem 0 0; padding: .65rem .75rem; background: var(--soft); border-inline-start: .25rem solid var(--green); }
+  .current strong, .current span { display: block; }
+  .current span { margin-block-start: .2rem; }
+  .time-strip { margin-block-start: .85rem; }
+  .time-strip-label { margin-block-end: .55rem; color: var(--muted); font-size: .9rem; }
+  .time-rail { position: relative; height: .22rem; margin-inline: .45rem; background: #627e71; border-radius: .2rem; }
+  .time-rail [data-time-ticks] span { position: absolute; top: 50%; width: .15rem; height: .5rem; background: #415e50; transform: translate(-50%, -50%); }
+  .time-rail [data-time-mark] { position: absolute; top: 50%; left: 0; width: .8rem; height: .8rem; background: #12372e; border: 2px solid var(--paper); outline: 1px solid #12372e; border-radius: 50%; transform: translate(-50%, -50%); transition: left .18s ease; }
+  .time-labels { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; padding-block-start: .45rem; color: var(--muted); font-size: .9rem; }
+  details { margin-block-start: 1rem; border-block-start: 1px solid var(--border); }
+  summary { min-height: 2.75rem; padding-block: .6rem; width: fit-content; color: var(--green); cursor: pointer; font-weight: 650; }
+  .data { display: grid; min-width: 0; gap: 1rem; }
+  .table-wrap { min-width: 0; max-width: 100%; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  caption { text-align: start; font-weight: 650; margin-block-end: .35rem; }
+  td, th { text-align: start; vertical-align: top; padding: .35rem .55rem; border-block-end: 1px solid var(--border); }
+  thead th { background: var(--soft); }
+  tr[aria-current] > th { box-shadow: inset 3px 0 0 var(--green); }
+  tr[aria-current] > * { background: var(--soft); }
+  @media (min-width: 51rem) {
+    .case-content:has(.player:not([hidden])) { grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .time-rail [data-time-mark] { transition: none; }
+  }
+  @media (forced-colors: active) {
+    :focus-visible { outline-color: Highlight; }
+    .topology-label { fill: CanvasText; stroke: none; }
+    .topology-arrowhead { fill: CanvasText; stroke: Canvas; }
+    .topology-track, .topology-arrow, .topology-walk { stroke: CanvasText; }
+    .topology-backdrop { fill: Canvas; }
+    .topology-dot { fill: Canvas; stroke: CanvasText; }
+    .topology [data-highlight] .topology-dot { fill: Canvas; }
+    .topology [data-highlight] .topology-dot, .topology [data-highlight] .topology-ring { stroke: CanvasText; }
+    .time-rail, .time-rail span { outline: 1px solid CanvasText; }
+  }
+</style>
+</head>
+<body>
+<a href="#models" class="skip">跳到模型</a>
+<header class="intro">
+  <div class="bounds">
+    <h1>发车间隔与换乘相位</h1>
+    <p>沿一条主线理解发车与接续。切换方案、步进事件，或从车站定位到相关班次。</p>
+  </div>
+</header>
+<nav aria-label="问题目录">
+  <ul class="bounds"><!-- NAVIGATION --></ul>
+</nav>
+<main class="bounds" id="models" tabindex="-1">
+  <noscript><p>可直接阅读线路图、站序和事件表。启用 JavaScript 后可逐步查看时序。</p></noscript>
+  <!-- VIEWS -->
+</main>
+<script>
+(() => {
+  'use strict';
+
+  function readTimelines(section) {
+    return [...section.querySelectorAll('table[data-events]')].map(table =>
+      [...table.tBodies[0].rows].map(row => {
+        const [, time, station, line, label] = [...row.cells].map(cell => cell.textContent);
+        return { time: [time, table.dataset.unit].filter(Boolean).join(' '), station, line, label, row,
+          position: Number(row.dataset.position) };
+      })
+    );
+  }
+
+  function setup(section) {
+    const player = section.querySelector('[data-player]');
+    if (!player) return;
+    const timelines = readTimelines(section);
+    const diagram = section.querySelector('[data-topology]');
+    const tracks = [...diagram.querySelectorAll('[data-track]')];
+    const stops = [...diagram.querySelectorAll('[data-stop]')];
+    const timelineChoice = player.querySelector('[data-select]');
+    const stationChoice = player.querySelector('[data-station]');
+    const slider = player.querySelector('[data-step]');
+    const previous = player.querySelector('[data-prev]');
+    const next = player.querySelector('[data-next]');
+    const currentStep = player.querySelector('[data-current-step]');
+    const currentEvent = player.querySelector('[data-current-event]');
+    const timeStrip = player.querySelector('[data-time-strip]');
+    const timeTicks = player.querySelector('[data-time-ticks]');
+    const timeMark = player.querySelector('[data-time-mark]');
+    const timeFirst = player.querySelector('[data-time-first]');
+    const timeLast = player.querySelector('[data-time-last]');
+
+    let timeline;
+    let index = 0;
+    let currentRow;
+
+    function paint(updateIndex) {
+      index = Math.max(0, Math.min(timeline.length - 1, updateIndex));
+      const event = timeline[index];
+      const line = event.line.replace(/[+−-]$/, '');
+      const hasTrack = tracks.some(track => track.dataset.track === line);
+      const location = [event.station, event.line].filter(Boolean).join(' ');
+      const step = `第 ${index + 1} 步，共 ${timeline.length} 步`;
+      currentStep.textContent = `${step} · 时刻 ${event.time}`;
+      currentEvent.textContent = [location, event.label].filter(Boolean).join(' · ');
+      slider.value = index + 1;
+      slider.setAttribute('aria-valuetext', `${step}，时刻 ${event.time}`);
+      stationChoice.value = event.station;
+      previous.setAttribute('aria-disabled', String(index === 0));
+      next.setAttribute('aria-disabled', String(index === timeline.length - 1));
+      if (!timeStrip.hidden) timeMark.style.left = `${event.position * 100}%`;
+      for (const track of tracks) track.toggleAttribute('data-highlight', track.dataset.track === line);
+      for (const stop of stops) {
+        const sameLine = !hasTrack || stop.dataset.lines.split(' ').includes(line);
+        stop.toggleAttribute('data-highlight', stop.dataset.stop === event.station && sameLine);
+      }
+      if (currentRow) currentRow.removeAttribute('aria-current');
+      currentRow = event.row;
+      currentRow.setAttribute('aria-current', 'step');
+    }
+
+    function selectTimeline() {
+      timeline = timelines[timelineChoice ? Number(timelineChoice.value) : 0];
+      slider.max = timeline.length;
+      slider.disabled = timeline.length < 2;
+      const stations = new Set(timeline.map(event => event.station).filter(Boolean));
+      stationChoice.options.length = 1;
+      for (const station of stations) stationChoice.add(new Option(station, station));
+      stationChoice.disabled = stations.size === 0;
+      for (const stop of stops) stop.toggleAttribute('data-available', stations.has(stop.dataset.stop));
+      timeStrip.hidden = !timeline.every(event => Number.isFinite(event.position));
+      if (!timeStrip.hidden) {
+        timeFirst.textContent = `最早 ${timeline.find(event => event.position === 0).time}`;
+        timeLast.textContent = `最晚 ${timeline.find(event => event.position === 1).time}`;
+        const ticks = [...new Set(timeline.map(event => event.position))].map(position => {
+          const tick = document.createElement('span');
+          tick.style.left = `${position * 100}%`;
+          return tick;
+        });
+        timeTicks.replaceChildren(...ticks);
+      }
+      paint(0);
+    }
+
+    function selectStation(station, lines = []) {
+      const matched = timeline.findIndex(event => event.station === station && lines.includes(event.line.replace(/[+−-]$/, '')));
+      const fallback = timeline.findIndex(event => event.station === station);
+      const first = matched < 0 ? fallback : matched;
+      if (first >= 0) paint(first);
+    }
+
+    if (timelineChoice) timelineChoice.addEventListener('change', selectTimeline);
+    stationChoice.addEventListener('change', () => selectStation(stationChoice.value));
+    diagram.addEventListener('click', click => {
+      const stop = click.target.closest('[data-available]');
+      if (stop) selectStation(stop.dataset.stop, stop.dataset.lines.split(' '));
+    });
+    previous.addEventListener('click', () => { if (index > 0) paint(index - 1); });
+    next.addEventListener('click', () => { if (index < timeline.length - 1) paint(index + 1); });
+    slider.addEventListener('input', () => paint(Number(slider.value) - 1));
+    selectTimeline();
+    player.hidden = false;
+  }
+
+  for (const section of document.querySelectorAll('[data-view]')) setup(section);
+})();
+</script>
+</body>
+</html>

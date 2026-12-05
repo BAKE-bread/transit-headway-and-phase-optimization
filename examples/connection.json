@@ -1,0 +1,15 @@
+{
+  "unit": "分钟",
+  "headway": 10,
+  "walk": 1,
+  "phases": [2, 3, 5],
+  "hold_caps": [0, 1, 2],
+  "scenarios": [
+    {"delay": 0, "probability": "1/2"},
+    {"delay": 2, "probability": "1/4"},
+    {"delay": 3, "probability": "1/8"},
+    {"delay": 6, "probability": "1/8"}
+  ],
+  "baseline": {"phase": 2, "hold_cap": 0},
+  "max_expected_hold": "1/2"
+}

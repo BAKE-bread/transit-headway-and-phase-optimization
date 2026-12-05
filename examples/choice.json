@@ -1,0 +1,19 @@
+{
+  "unit": "分钟",
+  "horizon": 30,
+  "step": 1,
+  "min_headway": 4,
+  "max_headway": 15,
+  "trip_budget": 3,
+  "baseline_departures": [10, 20, 30],
+  "walk": 2,
+  "ride_a": 8,
+  "ride_b": 4,
+  "cohorts": [
+    {"arrival": 5, "size": 11},
+    {"arrival": 7, "size": 5},
+    {"arrival": 14, "size": 9},
+    {"arrival": 18, "size": 3},
+    {"arrival": 27, "size": 8}
+  ]
+}

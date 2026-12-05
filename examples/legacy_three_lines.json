@@ -1,0 +1,4 @@
+{
+  "unit": "分钟",
+  "lines": [{"name": "A", "period": 6}, {"name": "B", "period": "13/2"}, {"name": "C", "period": 7}]
+}

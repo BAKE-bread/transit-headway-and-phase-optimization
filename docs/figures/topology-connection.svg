@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="227" viewBox="0 0 540 227" role="img" aria-labelledby="topology-connection-title topology-connection-desc" class="topology" data-topology="">
+<title id="topology-connection-title">单站接续拓扑</title>
+<desc id="topology-connection-desc">A+ 依次经过 S0、S1、S2。B+ 从 S1 开往 S3。S1 的两个圆点是同一换乘站的不同站台，竖向虚线表示步行。</desc>
+<defs>
+<marker id="topology-connection-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="topology-connection-arrow-B" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#235387" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="227" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 58 71 H 482" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 255 159 H 482" fill="none" stroke="#235387" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 5" class="topology-track" data-track="B"/>
+<path d="M 255 86 V 143" stroke="#53635b" stroke-width="3" stroke-dasharray="3 6" class="topology-walk"/>
+<text x="200" y="123" text-anchor="middle" fill="#334d42" font-size="28" class="topology-label" font-family="system-ui, sans-serif">步行</text>
+<path d="M 337 71 H 373" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#topology-connection-arrow-A)"/>
+<text x="354" y="44" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<path d="M 337 159 H 373" fill="none" stroke="#235387" stroke-width="3" class="topology-arrow" marker-end="url(#topology-connection-arrow-B)"/>
+<text x="354" y="132" text-anchor="middle" fill="#235387" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">B+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="58" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="58" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="58" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="58" y="114" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A">
+<circle cx="255" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="255" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="255" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="255" y="40" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S2" data-lines="A">
+<circle cx="482" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="482" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="482" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="482" y="114" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S2</text>
+</g>
+<g data-stop="S1" data-lines="B">
+<circle cx="255" cy="159" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="255" cy="159" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="255" cy="159" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="255" y="204" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S3" data-lines="B">
+<circle cx="482" cy="159" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="482" cy="159" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="482" cy="159" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="482" y="204" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S3</text>
+</g>
+</svg>

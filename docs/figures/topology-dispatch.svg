@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="174" viewBox="0 0 540 174" role="img" aria-labelledby="topology-dispatch-title topology-dispatch-desc" class="topology" data-topology="">
+<title id="topology-dispatch-title">单线发车拓扑</title>
+<desc id="topology-dispatch-desc">A+ 从 S0 开往 S1。本题在 S0 安排发车，图中距离为示意。</desc>
+<defs>
+<marker id="topology-dispatch-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="174" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 64 95 H 476" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 271 95 H 315" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#topology-dispatch-arrow-A)"/>
+<text x="270" y="62" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="64" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="64" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="64" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="64" y="139" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A">
+<circle cx="476" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="476" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="476" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="476" y="139" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+</svg>

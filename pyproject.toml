@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transit-headway-and-phase-optimization"
+version = "0.3.0"
+description = "Exact small-scale transit headway and phase models"
+readme = "README.md"
+requires-python = ">=3.8"
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.5"]
+
+[project.scripts]
+transit-headway-and-phase-optimization = "transfer_phase.__main__:main"
+
+[tool.setuptools]
+packages = ["transfer_phase", "transfer_phase_examples"]
+
+[tool.setuptools.package-dir]
+transfer_phase_examples = "examples"
+
+[tool.setuptools.package-data]
+transfer_phase = ["viewer_template.html"]
+transfer_phase_examples = ["*.json"]

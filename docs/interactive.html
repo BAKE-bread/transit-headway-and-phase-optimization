@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发车间隔与换乘相位</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f3f6f3;
+    --paper: #fff;
+    --ink: #182f28;
+    --muted: #3e574d;
+    --border: #c9d6ce;
+    --green: #124f40;
+    --soft: #e7f2eb;
+    --focus: #115da0;
+    font-family: system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    font-size: 100%;
+    line-height: 1.65;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); background: var(--page); overflow-wrap: anywhere; }
+  a { color: var(--green); text-decoration-thickness: .09em; text-underline-offset: .14em; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  input, select, button { font: inherit; }
+  .bounds { width: min(100% - 2rem, 72rem); margin-inline: auto; }
+  .skip {
+    position: absolute;
+    left: .75rem;
+    top: .75rem;
+    min-height: 2.75rem;
+    padding: .5rem .75rem;
+    background: var(--paper);
+    transform: translateY(-200%);
+    z-index: 2;
+  }
+  .skip:focus { transform: none; }
+  .intro { background: #12372e; color: #fff; border-block-end: .35rem solid #367e65; }
+  .intro .bounds { padding-block: clamp(1.5rem, 4vw, 3.7rem); }
+  h1, h2, h3 { margin: 0; line-height: 1.3; }
+  h1 { font-size: clamp(1.8rem, 5.2vw, 3.2rem); }
+  h2 { font-size: clamp(1.4rem, 3.5vw, 2.05rem); }
+  h3 { font-size: 1.12rem; }
+  p { margin-block: .65rem; }
+  .intro p { color: #e2efe8; margin-block-end: 0; max-width: 44em; }
+  nav { background: var(--paper); border-block-end: 1px solid var(--border); }
+  nav ul { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; list-style: none; margin-block: 0; padding-block: .35rem; padding-inline: 0; }
+  nav a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 650; }
+  main { padding-block: 1.25rem 3rem; }
+  .case {
+    padding: clamp(.8rem, 3vw, 1.65rem);
+    margin-block: 0 1.3rem;
+    border: 1px solid var(--border);
+    border-radius: .9rem;
+    background: var(--paper);
+    scroll-margin-block-start: .75rem;
+  }
+  .case-heading p { margin-block: .6rem 1.25rem; max-width: 60em; color: var(--muted); }
+  .case-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem 1.4rem; align-items: start; }
+  .map { margin: 0; min-width: 0; }
+  .topology { display: block; width: 100%; height: auto; }
+  .topology-track[data-highlight] { stroke-width: 9; }
+  .topology [data-available] .topology-hit { cursor: pointer; }
+  .topology [data-available]:hover .topology-ring,
+  .topology [data-highlight] .topology-ring { stroke: #0a3b31; stroke-width: 3; stroke-dasharray: 3 3; }
+  .topology [data-highlight] .topology-dot { fill: #def2e5; stroke-width: 4; }
+  figcaption { color: var(--muted); margin-block-start: .65rem; }
+  figcaption ul { padding-inline-start: 1.3rem; margin-block: .35rem; }
+  figcaption p { margin-block: .45rem 0; }
+  .player { min-width: 0; background: var(--page); border: 1px solid var(--border); border-radius: .75rem; padding: .9rem; }
+  .selectors { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; margin-block: .65rem .6rem; }
+  .selectors label:not(:first-child) { margin-block-start: .4rem; }
+  label { font-weight: 650; }
+  select, button { color: var(--ink); background: var(--paper); border: 1px solid #728a7e; border-radius: .4rem; min-height: 2.75rem; padding: .35rem .65rem; max-width: 100%; }
+  button { cursor: pointer; min-width: min(7rem, 100%); border-color: var(--green); color: var(--green); font-weight: 650; }
+  button:hover:not([aria-disabled="true"]) { background: var(--soft); }
+  button[aria-disabled="true"] { color: #4e655a; background: #ebefeb; border-color: #a6b5ac; cursor: default; }
+  .range-label { display: block; }
+  input[type="range"] { display: block; width: 100%; margin: 0; height: 2.75rem; accent-color: var(--green); }
+  .step-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .current { margin: .75rem 0 0; padding: .65rem .75rem; background: var(--soft); border-inline-start: .25rem solid var(--green); }
+  .current strong, .current span { display: block; }
+  .current span { margin-block-start: .2rem; }
+  .time-strip { margin-block-start: .85rem; }
+  .time-strip-label { margin-block-end: .55rem; color: var(--muted); font-size: .9rem; }
+  .time-rail { position: relative; height: .22rem; margin-inline: .45rem; background: #627e71; border-radius: .2rem; }
+  .time-rail [data-time-ticks] span { position: absolute; top: 50%; width: .15rem; height: .5rem; background: #415e50; transform: translate(-50%, -50%); }
+  .time-rail [data-time-mark] { position: absolute; top: 50%; left: 0; width: .8rem; height: .8rem; background: #12372e; border: 2px solid var(--paper); outline: 1px solid #12372e; border-radius: 50%; transform: translate(-50%, -50%); transition: left .18s ease; }
+  .time-labels { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; padding-block-start: .45rem; color: var(--muted); font-size: .9rem; }
+  details { margin-block-start: 1rem; border-block-start: 1px solid var(--border); }
+  summary { min-height: 2.75rem; padding-block: .6rem; width: fit-content; color: var(--green); cursor: pointer; font-weight: 650; }
+  .data { display: grid; min-width: 0; gap: 1rem; }
+  .table-wrap { min-width: 0; max-width: 100%; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  caption { text-align: start; font-weight: 650; margin-block-end: .35rem; }
+  td, th { text-align: start; vertical-align: top; padding: .35rem .55rem; border-block-end: 1px solid var(--border); }
+  thead th { background: var(--soft); }
+  tr[aria-current] > th { box-shadow: inset 3px 0 0 var(--green); }
+  tr[aria-current] > * { background: var(--soft); }
+  @media (min-width: 51rem) {
+    .case-content:has(.player:not([hidden])) { grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .time-rail [data-time-mark] { transition: none; }
+  }
+  @media (forced-colors: active) {
+    :focus-visible { outline-color: Highlight; }
+    .topology-label { fill: CanvasText; stroke: none; }
+    .topology-arrowhead { fill: CanvasText; stroke: Canvas; }
+    .topology-track, .topology-arrow, .topology-walk { stroke: CanvasText; }
+    .topology-backdrop { fill: Canvas; }
+    .topology-dot { fill: Canvas; stroke: CanvasText; }
+    .topology [data-highlight] .topology-dot { fill: Canvas; }
+    .topology [data-highlight] .topology-dot, .topology [data-highlight] .topology-ring { stroke: CanvasText; }
+    .time-rail, .time-rail span { outline: 1px solid CanvasText; }
+  }
+</style>
+</head>
+<body>
+<a href="#models" class="skip">跳到模型</a>
+<header class="intro">
+  <div class="bounds">
+    <h1>发车间隔与换乘相位</h1>
+    <p>沿一条主线理解发车与接续。切换方案、步进事件，或从车站定位到相关班次。</p>
+  </div>
+</header>
+<nav aria-label="问题目录">
+  <ul class="bounds"><li><a href="#view-1">A 的分时发车</a></li>
+<li><a href="#view-2">S1 有限等候接续</a></li>
+<li><a href="#view-3">A 沿线多站接续</a></li>
+<li><a href="#view-4">同一起讫点的两条路径</a></li>
+<li><a href="#view-5">附例 固定顺序换乘链</a></li></ul>
+</nav>
+<main class="bounds" id="models" tabindex="-1">
+  <noscript><p>可直接阅读线路图、站序和事件表。启用 JavaScript 后可逐步查看时序。</p></noscript>
+  
+<section class="case" id="view-1" data-view="" aria-labelledby="view-1-heading">
+  <header class="case-heading">
+    <h2 id="view-1-heading">A 的分时发车</h2>
+    <p>在 60 分钟内都开 6 班，重新分配出发时刻后，平均候车从 4.84 降至 3.96 分钟。</p>
+  </header>
+  <div class="case-content">
+    <figure class="map">
+      <svg xmlns="http://www.w3.org/2000/svg" width="540" height="174" viewBox="0 0 540 174" role="img" aria-labelledby="view-1-title view-1-desc" class="topology" data-topology="">
+<title id="view-1-title">单线发车拓扑</title>
+<desc id="view-1-desc">A+ 从 S0 开往 S1。本题在 S0 安排发车，图中距离为示意。</desc>
+<defs>
+<marker id="view-1-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="174" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 64 95 H 476" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 271 95 H 315" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#view-1-arrow-A)"/>
+<text x="270" y="62" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="64" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="64" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="64" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="64" y="139" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A">
+<circle cx="476" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="476" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="476" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="476" y="139" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+</svg>
+      <figcaption>
+        <strong>站序与方向</strong>
+        <ul><li>A+ 从 S0 开往 S1。</li></ul>
+        <p>本题在 S0 安排发车，图中距离为示意。</p>
+      </figcaption>
+    </figure>
+    
+<div class="player" data-player="" hidden>
+  <h3>逐步查看时序</h3>
+  <div class="selectors">
+    <label for="view-1-timeline">时序方案</label><select id="view-1-timeline" data-select=""><option value="0">基线</option>
+<option value="1">分时发车</option></select>
+    <label for="view-1-station">跳到车站</label>
+    <select id="view-1-station" data-station=""><option value="">选择车站</option></select>
+  </div>
+  <label for="view-1-step" class="range-label">事件进度</label>
+  <input id="view-1-step" data-step="" type="range" min="1" max="1" value="1" step="1">
+  <div class="step-buttons">
+    <button type="button" data-prev="">上一步</button>
+    <button type="button" data-next="">下一步</button>
+  </div>
+  <p class="current" role="status" aria-atomic="true">
+    <strong data-current-step=""></strong><span data-current-event=""></span>
+  </p>
+  <div class="time-strip" data-time-strip="" aria-hidden="true" hidden>
+    <div class="time-strip-label">事件在时间轴上的位置</div>
+    <div class="time-rail"><div data-time-ticks=""></div><span data-time-mark=""></span></div>
+    <div class="time-labels"><span data-time-first=""></span><span data-time-last=""></span></div>
+  </div>
+</div>
+  </div>
+  <details><summary>查看数值与事件表</summary><div class="data"><div class="table-wrap" tabindex="0" role="region" aria-label="各时段到达率">
+<table><caption>各时段到达率</caption>
+<thead><tr><th scope="col">起点（分钟）</th><th scope="col">终点（分钟）</th><th scope="col">每分钟到站人数</th></tr></thead><tbody>
+<tr><th scope="row">0</th><td>12</td><td>1</td></tr>
+<tr><th scope="row">12</th><td>24</td><td>4</td></tr>
+<tr><th scope="row">24</th><td>38</td><td>10</td></tr>
+<tr><th scope="row">38</th><td>50</td><td>3</td></tr>
+<tr><th scope="row">50</th><td>60</td><td>1</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="班次数与平均等待">
+<table><caption>班次数与平均等待</caption>
+<thead><tr><th scope="col">班次数</th><th scope="col">平均等待（分钟）</th><th scope="col">发车时刻（分钟）</th></tr></thead><tbody>
+<tr><th scope="row">4</th><td>815/123</td><td>18, 32, 42, 60</td></tr>
+<tr><th scope="row">5</th><td>1195/246</td><td>18, 30, 38, 49, 60</td></tr>
+<tr><th scope="row">6</th><td>973/246</td><td>18, 27, 32, 38, 49, 60</td></tr>
+</tbody></table></div><div class="table-wrap" tabindex="0" role="region" aria-label="基线">
+<table data-events="" data-unit="分钟"><caption>基线</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>10</td><td>S0</td><td>A+</td><td>发出第 1 班</td></tr>
+<tr data-position="0.20000000"><th scope="row">2</th><td>20</td><td>S0</td><td>A+</td><td>发出第 2 班</td></tr>
+<tr data-position="0.40000000"><th scope="row">3</th><td>30</td><td>S0</td><td>A+</td><td>发出第 3 班</td></tr>
+<tr data-position="0.60000000"><th scope="row">4</th><td>40</td><td>S0</td><td>A+</td><td>发出第 4 班</td></tr>
+<tr data-position="0.80000000"><th scope="row">5</th><td>50</td><td>S0</td><td>A+</td><td>发出第 5 班</td></tr>
+<tr data-position="1.00000000"><th scope="row">6</th><td>60</td><td>S0</td><td>A+</td><td>发出第 6 班</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="分时发车">
+<table data-events="" data-unit="分钟"><caption>分时发车</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>18</td><td>S0</td><td>A+</td><td>发出第 1 班</td></tr>
+<tr data-position="0.21428571"><th scope="row">2</th><td>27</td><td>S0</td><td>A+</td><td>发出第 2 班</td></tr>
+<tr data-position="0.33333333"><th scope="row">3</th><td>32</td><td>S0</td><td>A+</td><td>发出第 3 班</td></tr>
+<tr data-position="0.47619048"><th scope="row">4</th><td>38</td><td>S0</td><td>A+</td><td>发出第 4 班</td></tr>
+<tr data-position="0.73809524"><th scope="row">5</th><td>49</td><td>S0</td><td>A+</td><td>发出第 5 班</td></tr>
+<tr data-position="1.00000000"><th scope="row">6</th><td>60</td><td>S0</td><td>A+</td><td>发出第 6 班</td></tr>
+</tbody></table></div></div></details>
+</section>
+
+<section class="case" id="view-2" data-view="" aria-labelledby="view-2-heading">
+  <header class="case-heading">
+    <h2 id="view-2-heading">S1 有限等候接续</h2>
+    <p>A 晚到时，B 最多等来客 1 分钟。优化后乘客平均站台等待 7/4 分钟，B 平均晚发 1/4 分钟。</p>
+  </header>
+  <div class="case-content">
+    <figure class="map">
+      <svg xmlns="http://www.w3.org/2000/svg" width="540" height="227" viewBox="0 0 540 227" role="img" aria-labelledby="view-2-title view-2-desc" class="topology" data-topology="">
+<title id="view-2-title">单站接续拓扑</title>
+<desc id="view-2-desc">A+ 依次经过 S0、S1、S2。B+ 从 S1 开往 S3。S1 的两个圆点是同一换乘站的不同站台，竖向虚线表示步行。</desc>
+<defs>
+<marker id="view-2-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-2-arrow-B" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#235387" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="227" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 58 71 H 482" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 255 159 H 482" fill="none" stroke="#235387" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 5" class="topology-track" data-track="B"/>
+<path d="M 255 86 V 143" stroke="#53635b" stroke-width="3" stroke-dasharray="3 6" class="topology-walk"/>
+<text x="200" y="123" text-anchor="middle" fill="#334d42" font-size="28" class="topology-label" font-family="system-ui, sans-serif">步行</text>
+<path d="M 337 71 H 373" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#view-2-arrow-A)"/>
+<text x="354" y="44" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<path d="M 337 159 H 373" fill="none" stroke="#235387" stroke-width="3" class="topology-arrow" marker-end="url(#view-2-arrow-B)"/>
+<text x="354" y="132" text-anchor="middle" fill="#235387" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">B+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="58" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="58" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="58" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="58" y="114" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A">
+<circle cx="255" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="255" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="255" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="255" y="40" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S2" data-lines="A">
+<circle cx="482" cy="71" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="482" cy="71" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="482" cy="71" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="482" y="114" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S2</text>
+</g>
+<g data-stop="S1" data-lines="B">
+<circle cx="255" cy="159" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="255" cy="159" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="255" cy="159" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="255" y="204" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S3" data-lines="B">
+<circle cx="482" cy="159" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="482" cy="159" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="482" cy="159" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="482" y="204" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S3</text>
+</g>
+</svg>
+      <figcaption>
+        <strong>站序与方向</strong>
+        <ul><li>A+ 依次经过 S0、S1、S2。</li>
+<li>B+ 从 S1 开往 S3。</li></ul>
+        <p>S1 的两个圆点是同一换乘站的不同站台，竖向虚线表示步行。</p>
+      </figcaption>
+    </figure>
+    
+<div class="player" data-player="" hidden>
+  <h3>逐步查看时序</h3>
+  <div class="selectors">
+    <label for="view-2-timeline">时序方案</label><select id="view-2-timeline" data-select=""><option value="0">基线 · A 晚到 0 分钟</option>
+<option value="1">基线 · A 晚到 2 分钟</option>
+<option value="2">基线 · A 晚到 3 分钟</option>
+<option value="3">基线 · A 晚到 6 分钟</option>
+<option value="4">优化 · A 晚到 0 分钟</option>
+<option value="5">优化 · A 晚到 2 分钟</option>
+<option value="6">优化 · A 晚到 3 分钟</option>
+<option value="7">优化 · A 晚到 6 分钟</option></select>
+    <label for="view-2-station">跳到车站</label>
+    <select id="view-2-station" data-station=""><option value="">选择车站</option></select>
+  </div>
+  <label for="view-2-step" class="range-label">事件进度</label>
+  <input id="view-2-step" data-step="" type="range" min="1" max="1" value="1" step="1">
+  <div class="step-buttons">
+    <button type="button" data-prev="">上一步</button>
+    <button type="button" data-next="">下一步</button>
+  </div>
+  <p class="current" role="status" aria-atomic="true">
+    <strong data-current-step=""></strong><span data-current-event=""></span>
+  </p>
+  <div class="time-strip" data-time-strip="" aria-hidden="true" hidden>
+    <div class="time-strip-label">事件在时间轴上的位置</div>
+    <div class="time-rail"><div data-time-ticks=""></div><span data-time-mark=""></span></div>
+    <div class="time-labels"><span data-time-first=""></span><span data-time-last=""></span></div>
+  </div>
+</div>
+  </div>
+  <details><summary>查看数值与事件表</summary><div class="data"><div class="table-wrap" tabindex="0" role="region" aria-label="延误情景">
+<table><caption>延误情景</caption>
+<thead><tr><th scope="col">A 晚到（分钟）</th><th scope="col">概率</th></tr></thead><tbody>
+<tr><th scope="row">0</th><td>1/2</td></tr>
+<tr><th scope="row">2</th><td>1/4</td></tr>
+<tr><th scope="row">3</th><td>1/8</td></tr>
+<tr><th scope="row">6</th><td>1/8</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="乘客等待与列车晚发的取舍">
+<table><caption>乘客等待与列车晚发的取舍</caption>
+<thead><tr><th scope="col">B 相位（分钟）</th><th scope="col">最多等来客（分钟）</th><th scope="col">平均站台等待（分钟）</th><th scope="col">平均晚发（分钟）</th><th scope="col">满足限制</th></tr></thead><tbody>
+<tr><th scope="row">3</th><td>0</td><td>23/8</td><td>0</td><td>是</td></tr>
+<tr><th scope="row">3</th><td>1</td><td>7/4</td><td>1/4</td><td>是</td></tr>
+<tr><th scope="row">2</th><td>2</td><td>9/8</td><td>3/4</td><td>否</td></tr>
+</tbody></table></div><div class="table-wrap" tabindex="0" role="region" aria-label="基线 · A 晚到 0 分钟">
+<table data-events="" data-unit="分钟"><caption>基线 · A 晚到 0 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>0</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.50000000"><th scope="row">2</th><td>1</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">3</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="1.00000000"><th scope="row">4</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>2</td><td>S1</td><td>B+</td><td>乘客搭上原定班 B，站台等候 1 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="基线 · A 晚到 2 分钟">
+<table data-events="" data-unit="分钟"><caption>基线 · A 晚到 2 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>2</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.00000000"><th scope="row">2</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="0.00000000"><th scope="row">3</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="0.10000000"><th scope="row">4</th><td>3</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>12</td><td>S1</td><td>B+</td><td>乘客搭上下一班 B，站台等候 9 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="基线 · A 晚到 3 分钟">
+<table data-events="" data-unit="分钟"><caption>基线 · A 晚到 3 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="0.00000000"><th scope="row">2</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="0.10000000"><th scope="row">3</th><td>3</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.20000000"><th scope="row">4</th><td>4</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>12</td><td>S1</td><td>B+</td><td>乘客搭上下一班 B，站台等候 8 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="基线 · A 晚到 6 分钟">
+<table data-events="" data-unit="分钟"><caption>基线 · A 晚到 6 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="0.00000000"><th scope="row">2</th><td>2</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="0.40000000"><th scope="row">3</th><td>6</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.50000000"><th scope="row">4</th><td>7</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>12</td><td>S1</td><td>B+</td><td>乘客搭上下一班 B，站台等候 5 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化 · A 晚到 0 分钟">
+<table data-events="" data-unit="分钟"><caption>优化 · A 晚到 0 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>0</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.33333333"><th scope="row">2</th><td>1</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">3</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="1.00000000"><th scope="row">4</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>3</td><td>S1</td><td>B+</td><td>乘客搭上原定班 B，站台等候 2 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化 · A 晚到 2 分钟">
+<table data-events="" data-unit="分钟"><caption>优化 · A 晚到 2 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>2</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="1.00000000"><th scope="row">2</th><td>3</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">3</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="1.00000000"><th scope="row">4</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 0 分钟</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>3</td><td>S1</td><td>B+</td><td>乘客搭上原定班 B，站台等候 0 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化 · A 晚到 3 分钟">
+<table data-events="" data-unit="分钟"><caption>优化 · A 晚到 3 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>3</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.00000000"><th scope="row">2</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="1.00000000"><th scope="row">3</th><td>4</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">4</th><td>4</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 1 分钟</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>4</td><td>S1</td><td>B+</td><td>乘客搭上原定班 B，站台等候 0 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化 · A 晚到 6 分钟">
+<table data-events="" data-unit="分钟"><caption>优化 · A 晚到 6 分钟</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>3</td><td>S1</td><td>B+</td><td>原定接续车的计划发车时刻</td></tr>
+<tr data-position="0.10000000"><th scope="row">2</th><td>4</td><td>S1</td><td>B+</td><td>原定接续车发出，实际延后 1 分钟</td></tr>
+<tr data-position="0.30000000"><th scope="row">3</th><td>6</td><td>S1</td><td>A+</td><td>A 到达，乘客开始步行</td></tr>
+<tr data-position="0.40000000"><th scope="row">4</th><td>7</td><td>S1</td><td>B+</td><td>乘客到达 B 站台</td></tr>
+<tr data-position="1.00000000"><th scope="row">5</th><td>13</td><td>S1</td><td>B+</td><td>乘客搭上下一班 B，站台等候 6 分钟</td></tr>
+</tbody></table></div></div></details>
+</section>
+
+<section class="case" id="view-3" data-view="" aria-labelledby="view-3-heading">
+  <header class="case-heading">
+    <h2 id="view-3-heading">A 沿线多站接续</h2>
+    <p>按每 60 分钟名义班次设限。给 S2 的反向客流设 3 分钟等待上限时，A 的最优间隔由 12 改为 8 分钟。</p>
+  </header>
+  <div class="case-content">
+    <figure class="map">
+      <svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" viewBox="0 0 600 320" role="img" aria-labelledby="view-3-title view-3-desc" class="topology" data-topology="">
+<title id="view-3-title">多站接续拓扑</title>
+<desc id="view-3-desc">A+ 依次经过 S0、S1、S2、S3、S4。B+ 依次经过 S5、S1、S2、S6。C+ 依次经过 S7、S2、S8。D+ 依次经过 S9、S3、S10。各线的 − 方向沿相同站序反向行驶。图中距离为示意。</desc>
+<defs>
+<marker id="view-3-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-3-arrow-B" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#235387" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-3-arrow-C" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#79521c" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-3-arrow-D" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#713967" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="600" height="320" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 46 136 H 554" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 72 246 L 157 136 L 200 212 H 261 L 302 136 L 365 64" fill="none" stroke="#235387" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 5" class="topology-track" data-track="B"/>
+<path d="M 236 58 L 302 136 L 346 246" fill="none" stroke="#79521c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5" class="topology-track" data-track="C"/>
+<path d="M 479 57 L 440 136 L 506 245" fill="none" stroke="#713967" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 4 3 4" class="topology-track" data-track="D"/>
+<path d="M 480 136 H 516" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#view-3-arrow-A)"/>
+<text x="499" y="107" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<path d="M 213 212 H 240" fill="none" stroke="#235387" stroke-width="3" class="topology-arrow" marker-end="url(#view-3-arrow-B)"/>
+<text x="228" y="254" text-anchor="middle" fill="#235387" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">B+</text>
+<path d="M 316 171 L 332 210" fill="none" stroke="#79521c" stroke-width="3" class="topology-arrow" marker-end="url(#view-3-arrow-C)"/>
+<text x="369" y="217" text-anchor="middle" fill="#79521c" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">C+</text>
+<path d="M 463 174 L 485 210" fill="none" stroke="#713967" stroke-width="3" class="topology-arrow" marker-end="url(#view-3-arrow-D)"/>
+<text x="526" y="215" text-anchor="middle" fill="#713967" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">D+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="46" cy="136" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="46" cy="136" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="46" cy="136" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="46" y="179" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A B">
+<circle cx="157" cy="136" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="157" cy="136" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="157" cy="136" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="157" y="104" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S2" data-lines="A B C">
+<circle cx="302" cy="136" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="302" cy="136" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="302" cy="136" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="302" y="103" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S2</text>
+</g>
+<g data-stop="S3" data-lines="A D">
+<circle cx="440" cy="136" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="440" cy="136" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="440" cy="136" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="427" y="107" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S3</text>
+</g>
+<g data-stop="S4" data-lines="A">
+<circle cx="554" cy="136" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="554" cy="136" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="554" cy="136" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="554" y="179" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S4</text>
+</g>
+<g data-stop="S5" data-lines="B">
+<circle cx="72" cy="246" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="72" cy="246" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="72" cy="246" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="70" y="286" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S5</text>
+</g>
+<g data-stop="S6" data-lines="B">
+<circle cx="365" cy="64" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="365" cy="64" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="365" cy="64" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="383" y="39" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S6</text>
+</g>
+<g data-stop="S7" data-lines="C">
+<circle cx="236" cy="58" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="236" cy="58" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="236" cy="58" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="216" y="33" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S7</text>
+</g>
+<g data-stop="S8" data-lines="C">
+<circle cx="346" cy="246" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="346" cy="246" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="346" cy="246" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="349" y="290" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S8</text>
+</g>
+<g data-stop="S9" data-lines="D">
+<circle cx="479" cy="57" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="479" cy="57" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="479" cy="57" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="491" y="34" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S9</text>
+</g>
+<g data-stop="S10" data-lines="D">
+<circle cx="506" cy="245" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="506" cy="245" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="506" cy="245" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="512" y="286" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S10</text>
+</g>
+</svg>
+      <figcaption>
+        <strong>站序与方向</strong>
+        <ul><li>A+ 依次经过 S0、S1、S2、S3、S4。</li>
+<li>B+ 依次经过 S5、S1、S2、S6。</li>
+<li>C+ 依次经过 S7、S2、S8。</li>
+<li>D+ 依次经过 S9、S3、S10。</li></ul>
+        <p>各线的 − 方向沿相同站序反向行驶。图中距离为示意。</p>
+      </figcaption>
+    </figure>
+    
+<div class="player" data-player="" hidden>
+  <h3>逐步查看时序</h3>
+  <div class="selectors">
+    <label for="view-3-timeline">时序方案</label><select id="view-3-timeline" data-select=""><option value="0">S1、S2、S3 各看一班 · 最少等待</option>
+<option value="1">客流 3 · 基线</option>
+<option value="2">客流 3 · 最少等待</option>
+<option value="3">客流 3 · 客流 3 限等</option></select>
+    <label for="view-3-station">跳到车站</label>
+    <select id="view-3-station" data-station=""><option value="">选择车站</option></select>
+  </div>
+  <label for="view-3-step" class="range-label">事件进度</label>
+  <input id="view-3-step" data-step="" type="range" min="1" max="1" value="1" step="1">
+  <div class="step-buttons">
+    <button type="button" data-prev="">上一步</button>
+    <button type="button" data-next="">下一步</button>
+  </div>
+  <p class="current" role="status" aria-atomic="true">
+    <strong data-current-step=""></strong><span data-current-event=""></span>
+  </p>
+  <div class="time-strip" data-time-strip="" aria-hidden="true" hidden>
+    <div class="time-strip-label">事件在时间轴上的位置</div>
+    <div class="time-rail"><div data-time-ticks=""></div><span data-time-mark=""></span></div>
+    <div class="time-labels"><span data-time-first=""></span><span data-time-last=""></span></div>
+  </div>
+</div>
+  </div>
+  <details><summary>查看数值与事件表</summary><div class="data"><div class="table-wrap" tabindex="0" role="region" aria-label="方案对照">
+<table><caption>方案对照</caption>
+<thead><tr><th scope="col">方案</th><th scope="col">名义班次</th><th scope="col">每次上车平均等待（分钟）</th><th scope="col">A 间隔（分钟）</th><th scope="col">客流 3 最坏等待（分钟）</th></tr></thead><tbody>
+<tr><th scope="row">基线</th><td>44</td><td>64/13</td><td>10</td><td>0</td></tr>
+<tr><th scope="row">最少等待</th><td>50</td><td>61/26</td><td>12</td><td>23/2</td></tr>
+<tr><th scope="row">客流 3 限等</th><td>50</td><td>81/26</td><td>8</td><td>1/2</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="开行班次与平均等待的取舍">
+<table><caption>开行班次与平均等待的取舍</caption>
+<thead><tr><th scope="col">名义班次</th><th scope="col">平均等待（分钟）</th><th scope="col">A 间隔（分钟）</th></tr></thead><tbody>
+<tr><th scope="row">34</th><td>274/65</td><td>15</td></tr>
+<tr><th scope="row">36</th><td>246/65</td><td>15</td></tr>
+<tr><th scope="row">38</th><td>97/26</td><td>12</td></tr>
+<tr><th scope="row">40</th><td>329/130</td><td>12</td></tr>
+<tr><th scope="row">50</th><td>61/26</td><td>12</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="各候选主线间隔的结果">
+<table><caption>各候选主线间隔的结果</caption>
+<thead><tr><th scope="col">A 间隔（分钟）</th><th scope="col">最少平均等待（分钟）或不可行原因</th></tr></thead><tbody>
+<tr><th scope="row">4</th><td>班次超限</td></tr>
+<tr><th scope="row">5</th><td>288/65</td></tr>
+<tr><th scope="row">6</th><td>419/130</td></tr>
+<tr><th scope="row">8</th><td>81/26</td></tr>
+<tr><th scope="row">10</th><td>41/10</td></tr>
+<tr><th scope="row">12</th><td>61/26</td></tr>
+<tr><th scope="row">15</th><td>44/13</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="各股客流的站台等待">
+<table><caption>各股客流的站台等待</caption>
+<thead><tr><th scope="col">客流</th><th scope="col">方向</th><th scope="col">基线平均（分钟）</th><th scope="col">优化平均（分钟）</th><th scope="col">优化最长（分钟）</th></tr></thead><tbody>
+<tr><th scope="row">1</th><td>S1 · A+ → B+</td><td>17/2</td><td>3</td><td>3</td></tr>
+<tr><th scope="row">2</th><td>S2 · A+ → B+</td><td>3/2</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">3</th><td>S2 · B− → A−</td><td>0</td><td>17/2</td><td>23/2</td></tr>
+<tr><th scope="row">4</th><td>S1 · B− → A−</td><td>7</td><td>11/2</td><td>17/2</td></tr>
+<tr><th scope="row">5</th><td>S2 · A− → C+</td><td>6</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">6</th><td>S2 · C− → A+</td><td>5</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">7</th><td>S3 · A+ → D−</td><td>6</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">8</th><td>S3 · D+ → A−</td><td>9/2</td><td>3/2</td><td>3/2</td></tr>
+</tbody></table></div><div class="table-wrap" tabindex="0" role="region" aria-label="S1、S2、S3 各看一班 · 最少等待">
+<table data-events="" data-unit="分钟"><caption>S1、S2、S3 各看一班 · 最少等待</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>3</td><td>S1</td><td>A+</td><td>客流 1 · 第 1 班来车到达</td></tr>
+<tr data-position="0.08333333"><th scope="row">2</th><td>9/2</td><td>S1</td><td>B+</td><td>客流 1 · 完成步行</td></tr>
+<tr data-position="0.25000000"><th scope="row">3</th><td>15/2</td><td>S1</td><td>B+</td><td>客流 1 · 接上车，等候 3 分钟</td></tr>
+<tr data-position="0.30555556"><th scope="row">4</th><td>17/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 1 班来车到达</td></tr>
+<tr data-position="0.36111111"><th scope="row">5</th><td>19/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.66666667"><th scope="row">6</th><td>15</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 11/2 分钟</td></tr>
+<tr data-position="0.88888889"><th scope="row">7</th><td>19</td><td>S3</td><td>A+</td><td>客流 7 · 第 1 班来车到达</td></tr>
+<tr data-position="1.00000000"><th scope="row">8</th><td>21</td><td>S3</td><td>D−</td><td>客流 7 · 完成步行</td></tr>
+<tr data-position="1.00000000"><th scope="row">9</th><td>21</td><td>S3</td><td>D−</td><td>客流 7 · 接上车，等候 0 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="客流 3 · 基线">
+<table data-events="" data-unit="分钟"><caption>客流 3 · 基线</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>4</td><td>S2</td><td>B−</td><td>客流 3 · 第 1 班来车到达</td></tr>
+<tr data-position="0.03225806"><th scope="row">2</th><td>5</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.03225806"><th scope="row">3</th><td>5</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 0 分钟</td></tr>
+<tr data-position="0.32258065"><th scope="row">4</th><td>14</td><td>S2</td><td>B−</td><td>客流 3 · 第 2 班来车到达</td></tr>
+<tr data-position="0.35483871"><th scope="row">5</th><td>15</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.35483871"><th scope="row">6</th><td>15</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 0 分钟</td></tr>
+<tr data-position="0.64516129"><th scope="row">7</th><td>24</td><td>S2</td><td>B−</td><td>客流 3 · 第 3 班来车到达</td></tr>
+<tr data-position="0.67741935"><th scope="row">8</th><td>25</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.67741935"><th scope="row">9</th><td>25</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 0 分钟</td></tr>
+<tr data-position="0.96774194"><th scope="row">10</th><td>34</td><td>S2</td><td>B−</td><td>客流 3 · 第 4 班来车到达</td></tr>
+<tr data-position="1.00000000"><th scope="row">11</th><td>35</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="1.00000000"><th scope="row">12</th><td>35</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 0 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="客流 3 · 最少等待">
+<table data-events="" data-unit="分钟"><caption>客流 3 · 最少等待</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>17/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 1 班来车到达</td></tr>
+<tr data-position="0.03278689"><th scope="row">2</th><td>19/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.19672131"><th scope="row">3</th><td>29/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 2 班来车到达</td></tr>
+<tr data-position="0.21311475"><th scope="row">4</th><td>15</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 11/2 分钟</td></tr>
+<tr data-position="0.22950820"><th scope="row">5</th><td>31/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.39344262"><th scope="row">6</th><td>41/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 3 班来车到达</td></tr>
+<tr data-position="0.42622951"><th scope="row">7</th><td>43/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.59016393"><th scope="row">8</th><td>53/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 4 班来车到达</td></tr>
+<tr data-position="0.60655738"><th scope="row">9</th><td>27</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 23/2 分钟</td></tr>
+<tr data-position="0.60655738"><th scope="row">10</th><td>27</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 11/2 分钟</td></tr>
+<tr data-position="0.62295082"><th scope="row">11</th><td>55/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="1.00000000"><th scope="row">12</th><td>39</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 23/2 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="客流 3 · 客流 3 限等">
+<table data-events="" data-unit="分钟"><caption>客流 3 · 客流 3 限等</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>11/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 1 班来车到达</td></tr>
+<tr data-position="0.03921569"><th scope="row">2</th><td>13/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.05882353"><th scope="row">3</th><td>7</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 1/2 分钟</td></tr>
+<tr data-position="0.31372549"><th scope="row">4</th><td>27/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 2 班来车到达</td></tr>
+<tr data-position="0.35294118"><th scope="row">5</th><td>29/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.37254902"><th scope="row">6</th><td>15</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 1/2 分钟</td></tr>
+<tr data-position="0.62745098"><th scope="row">7</th><td>43/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 3 班来车到达</td></tr>
+<tr data-position="0.66666667"><th scope="row">8</th><td>45/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="0.68627451"><th scope="row">9</th><td>23</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 1/2 分钟</td></tr>
+<tr data-position="0.94117647"><th scope="row">10</th><td>59/2</td><td>S2</td><td>B−</td><td>客流 3 · 第 4 班来车到达</td></tr>
+<tr data-position="0.98039216"><th scope="row">11</th><td>61/2</td><td>S2</td><td>A−</td><td>客流 3 · 完成步行</td></tr>
+<tr data-position="1.00000000"><th scope="row">12</th><td>31</td><td>S2</td><td>A−</td><td>客流 3 · 接上车，等候 1/2 分钟</td></tr>
+</tbody></table></div></div></details>
+</section>
+
+<section class="case" id="view-4" data-view="" aria-labelledby="view-4-heading">
+  <header class="case-heading">
+    <h2 id="view-4-heading">同一起讫点的两条路径</h2>
+    <p>比较留在 A 和在 S1 换乘 B 到 S2。调整 B 的时刻后，换乘比例从 4/9 变为 7/9，两种方案均开 3 班 B。</p>
+  </header>
+  <div class="case-content">
+    <figure class="map">
+      <svg xmlns="http://www.w3.org/2000/svg" width="540" height="230" viewBox="0 0 540 230" role="img" aria-labelledby="view-4-title view-4-desc" class="topology" data-topology="">
+<title id="view-4-title">单对起讫点的路径选择拓扑</title>
+<desc id="view-4-desc">A+ 依次经过 S0、S1、S2。B+ 从 S1 开往 S2。在 S1 继续乘 A 或步行换乘 B，均可到达 S2。竖向虚线表示 S1 的站内步行。</desc>
+<defs>
+<marker id="view-4-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-4-arrow-B" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#235387" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="230" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 58 77 H 476" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 241 166 H 387 Q 450 166 476 77" fill="none" stroke="#235387" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 5" class="topology-track" data-track="B"/>
+<path d="M 241 93 V 150" stroke="#53635b" stroke-width="3" stroke-dasharray="3 6" class="topology-walk"/>
+<text x="186" y="130" text-anchor="middle" fill="#334d42" font-size="28" class="topology-label" font-family="system-ui, sans-serif">步行</text>
+<path d="M 325 77 H 361" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#view-4-arrow-A)"/>
+<text x="343" y="48" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<path d="M 313 166 H 349" fill="none" stroke="#235387" stroke-width="3" class="topology-arrow" marker-end="url(#view-4-arrow-B)"/>
+<text x="331" y="139" text-anchor="middle" fill="#235387" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">B+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="58" cy="77" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="58" cy="77" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="58" cy="77" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="58" y="121" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A">
+<circle cx="241" cy="77" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="241" cy="77" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="241" cy="77" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="241" y="46" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S1" data-lines="B">
+<circle cx="241" cy="166" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="241" cy="166" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="241" cy="166" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="241" y="209" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S2" data-lines="A B">
+<circle cx="476" cy="77" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="476" cy="77" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="476" cy="77" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="476" y="46" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S2</text>
+</g>
+</svg>
+      <figcaption>
+        <strong>站序与方向</strong>
+        <ul><li>A+ 依次经过 S0、S1、S2。</li>
+<li>B+ 从 S1 开往 S2。</li></ul>
+        <p>在 S1 继续乘 A 或步行换乘 B，均可到达 S2。竖向虚线表示 S1 的站内步行。</p>
+      </figcaption>
+    </figure>
+    
+<div class="player" data-player="" hidden>
+  <h3>逐步查看时序</h3>
+  <div class="selectors">
+    <label for="view-4-timeline">时序方案</label><select id="view-4-timeline" data-select=""><option value="0">基线</option>
+<option value="1">优化</option></select>
+    <label for="view-4-station">跳到车站</label>
+    <select id="view-4-station" data-station=""><option value="">选择车站</option></select>
+  </div>
+  <label for="view-4-step" class="range-label">事件进度</label>
+  <input id="view-4-step" data-step="" type="range" min="1" max="1" value="1" step="1">
+  <div class="step-buttons">
+    <button type="button" data-prev="">上一步</button>
+    <button type="button" data-next="">下一步</button>
+  </div>
+  <p class="current" role="status" aria-atomic="true">
+    <strong data-current-step=""></strong><span data-current-event=""></span>
+  </p>
+  <div class="time-strip" data-time-strip="" aria-hidden="true" hidden>
+    <div class="time-strip-label">事件在时间轴上的位置</div>
+    <div class="time-rail"><div data-time-ticks=""></div><span data-time-mark=""></span></div>
+    <div class="time-labels"><span data-time-first=""></span><span data-time-last=""></span></div>
+  </div>
+</div>
+  </div>
+  <details><summary>查看数值与事件表</summary><div class="data"><div class="table-wrap" tabindex="0" role="region" aria-label="方案对照">
+<table><caption>方案对照</caption>
+<thead><tr><th scope="col">方案</th><th scope="col">B 班次</th><th scope="col">平均剩余时间（分钟）</th><th scope="col">转乘比例</th></tr></thead><tbody>
+<tr><th scope="row">基线</th><td>3</td><td>269/36</td><td>4/9</td></tr>
+<tr><th scope="row">优化</th><td>3</td><td>20/3</td><td>7/9</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="基线下的路径选择">
+<table><caption>基线下的路径选择</caption>
+<thead><tr><th scope="col">组</th><th scope="col">到达 S1（分钟）</th><th scope="col">人数</th><th scope="col">留在 A 的剩余时间</th><th scope="col">换 B 的剩余时间</th><th scope="col">选择</th></tr></thead><tbody>
+<tr><th scope="row">1</th><td>5</td><td>11</td><td>8</td><td>9</td><td>A+</td></tr>
+<tr><th scope="row">2</th><td>7</td><td>5</td><td>8</td><td>7</td><td>B+</td></tr>
+<tr><th scope="row">3</th><td>14</td><td>9</td><td>8</td><td>10</td><td>A+</td></tr>
+<tr><th scope="row">4</th><td>18</td><td>3</td><td>8</td><td>6</td><td>B+</td></tr>
+<tr><th scope="row">5</th><td>27</td><td>8</td><td>8</td><td>7</td><td>B+</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化下的路径选择">
+<table><caption>优化下的路径选择</caption>
+<thead><tr><th scope="col">组</th><th scope="col">到达 S1（分钟）</th><th scope="col">人数</th><th scope="col">留在 A 的剩余时间</th><th scope="col">换 B 的剩余时间</th><th scope="col">选择</th></tr></thead><tbody>
+<tr><th scope="row">1</th><td>5</td><td>11</td><td>8</td><td>6</td><td>B+</td></tr>
+<tr><th scope="row">2</th><td>7</td><td>5</td><td>8</td><td>13</td><td>A+</td></tr>
+<tr><th scope="row">3</th><td>14</td><td>9</td><td>8</td><td>6</td><td>B+</td></tr>
+<tr><th scope="row">4</th><td>18</td><td>3</td><td>8</td><td>16</td><td>A+</td></tr>
+<tr><th scope="row">5</th><td>27</td><td>8</td><td>8</td><td>7</td><td>B+</td></tr>
+</tbody></table></div><div class="table-wrap" tabindex="0" role="region" aria-label="基线">
+<table data-events="" data-unit="分钟"><caption>基线</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>5</td><td>S1</td><td>A+</td><td>第 1 组到达，11 人，选择 A+</td></tr>
+<tr data-position="0.06896552"><th scope="row">2</th><td>7</td><td>S1</td><td>A+</td><td>第 2 组到达，5 人，选择 B+</td></tr>
+<tr data-position="0.13793103"><th scope="row">3</th><td>9</td><td>S1</td><td>B+</td><td>第 2 组走到换乘站台</td></tr>
+<tr data-position="0.17241379"><th scope="row">4</th><td>10</td><td>S1</td><td>B+</td><td>第 2 组搭乘 B</td></tr>
+<tr data-position="0.27586207"><th scope="row">5</th><td>13</td><td>S2</td><td>A+</td><td>第 1 组到达目的站</td></tr>
+<tr data-position="0.31034483"><th scope="row">6</th><td>14</td><td>S2</td><td>B+</td><td>第 2 组到达目的站</td></tr>
+<tr data-position="0.31034483"><th scope="row">7</th><td>14</td><td>S1</td><td>A+</td><td>第 3 组到达，9 人，选择 A+</td></tr>
+<tr data-position="0.44827586"><th scope="row">8</th><td>18</td><td>S1</td><td>A+</td><td>第 4 组到达，3 人，选择 B+</td></tr>
+<tr data-position="0.51724138"><th scope="row">9</th><td>20</td><td>S1</td><td>B+</td><td>第 4 组走到换乘站台</td></tr>
+<tr data-position="0.51724138"><th scope="row">10</th><td>20</td><td>S1</td><td>B+</td><td>第 4 组搭乘 B</td></tr>
+<tr data-position="0.58620690"><th scope="row">11</th><td>22</td><td>S2</td><td>A+</td><td>第 3 组到达目的站</td></tr>
+<tr data-position="0.65517241"><th scope="row">12</th><td>24</td><td>S2</td><td>B+</td><td>第 4 组到达目的站</td></tr>
+<tr data-position="0.75862069"><th scope="row">13</th><td>27</td><td>S1</td><td>A+</td><td>第 5 组到达，8 人，选择 B+</td></tr>
+<tr data-position="0.82758621"><th scope="row">14</th><td>29</td><td>S1</td><td>B+</td><td>第 5 组走到换乘站台</td></tr>
+<tr data-position="0.86206897"><th scope="row">15</th><td>30</td><td>S1</td><td>B+</td><td>第 5 组搭乘 B</td></tr>
+<tr data-position="1.00000000"><th scope="row">16</th><td>34</td><td>S2</td><td>B+</td><td>第 5 组到达目的站</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化">
+<table data-events="" data-unit="分钟"><caption>优化</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>5</td><td>S1</td><td>A+</td><td>第 1 组到达，11 人，选择 B+</td></tr>
+<tr data-position="0.06896552"><th scope="row">2</th><td>7</td><td>S1</td><td>B+</td><td>第 1 组走到换乘站台</td></tr>
+<tr data-position="0.06896552"><th scope="row">3</th><td>7</td><td>S1</td><td>B+</td><td>第 1 组搭乘 B</td></tr>
+<tr data-position="0.06896552"><th scope="row">4</th><td>7</td><td>S1</td><td>A+</td><td>第 2 组到达，5 人，选择 A+</td></tr>
+<tr data-position="0.20689655"><th scope="row">5</th><td>11</td><td>S2</td><td>B+</td><td>第 1 组到达目的站</td></tr>
+<tr data-position="0.31034483"><th scope="row">6</th><td>14</td><td>S1</td><td>A+</td><td>第 3 组到达，9 人，选择 B+</td></tr>
+<tr data-position="0.34482759"><th scope="row">7</th><td>15</td><td>S2</td><td>A+</td><td>第 2 组到达目的站</td></tr>
+<tr data-position="0.37931034"><th scope="row">8</th><td>16</td><td>S1</td><td>B+</td><td>第 3 组走到换乘站台</td></tr>
+<tr data-position="0.37931034"><th scope="row">9</th><td>16</td><td>S1</td><td>B+</td><td>第 3 组搭乘 B</td></tr>
+<tr data-position="0.44827586"><th scope="row">10</th><td>18</td><td>S1</td><td>A+</td><td>第 4 组到达，3 人，选择 A+</td></tr>
+<tr data-position="0.51724138"><th scope="row">11</th><td>20</td><td>S2</td><td>B+</td><td>第 3 组到达目的站</td></tr>
+<tr data-position="0.72413793"><th scope="row">12</th><td>26</td><td>S2</td><td>A+</td><td>第 4 组到达目的站</td></tr>
+<tr data-position="0.75862069"><th scope="row">13</th><td>27</td><td>S1</td><td>A+</td><td>第 5 组到达，8 人，选择 B+</td></tr>
+<tr data-position="0.82758621"><th scope="row">14</th><td>29</td><td>S1</td><td>B+</td><td>第 5 组走到换乘站台</td></tr>
+<tr data-position="0.86206897"><th scope="row">15</th><td>30</td><td>S1</td><td>B+</td><td>第 5 组搭乘 B</td></tr>
+<tr data-position="1.00000000"><th scope="row">16</th><td>34</td><td>S2</td><td>B+</td><td>第 5 组到达目的站</td></tr>
+</tbody></table></div></div></details>
+</section>
+
+<section class="case" id="view-5" data-view="" aria-labelledby="view-5-heading">
+  <header class="case-heading">
+    <h2 id="view-5-heading">附例 固定顺序换乘链</h2>
+    <p>同一批乘客依次乘 A、B、C、D。步进时序跟踪 A 前四班的乘客。</p>
+  </header>
+  <div class="case-content">
+    <figure class="map">
+      <svg xmlns="http://www.w3.org/2000/svg" width="540" height="174" viewBox="0 0 540 174" role="img" aria-labelledby="view-5-title view-5-desc" class="topology" data-topology="">
+<title id="view-5-title">换乘链拓扑</title>
+<desc id="view-5-desc">A+ 从 S0 到 S1，B+ 从 S1 到 S2，C+ 从 S2 到 S3，D+ 从 S3 到 S4。边上的字母是线路，圆点是同一站内的换乘位置。</desc>
+<defs>
+<marker id="view-5-arrow-A" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#17634f" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-5-arrow-B" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#235387" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-5-arrow-C" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#79521c" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+<marker id="view-5-arrow-D" markerUnits="userSpaceOnUse" viewBox="-2 -2 16 16" refX="10" refY="6" markerWidth="22" markerHeight="22" orient="auto">
+<path d="M 0 0 L 12 6 L 0 12 Z" fill="#713967" stroke="#f1f5f2" stroke-width="1.2" stroke-linejoin="round" class="topology-arrowhead"/>
+</marker>
+</defs>
+<rect width="540" height="174" rx="19" fill="#f1f5f2" class="topology-backdrop"/>
+<path d="M 43 95 H 156" fill="none" stroke="#17634f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" class="topology-track" data-track="A"/>
+<path d="M 156 95 H 270" fill="none" stroke="#235387" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 5" class="topology-track" data-track="B"/>
+<path d="M 270 95 H 384" fill="none" stroke="#79521c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5" class="topology-track" data-track="C"/>
+<path d="M 384 95 H 497" fill="none" stroke="#713967" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="14 4 3 4" class="topology-track" data-track="D"/>
+<path d="M 83 95 H 109" fill="none" stroke="#17634f" stroke-width="3" class="topology-arrow" marker-end="url(#view-5-arrow-A)"/>
+<text x="97" y="62" text-anchor="middle" fill="#17634f" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">A+</text>
+<path d="M 197 95 H 223" fill="none" stroke="#235387" stroke-width="3" class="topology-arrow" marker-end="url(#view-5-arrow-B)"/>
+<text x="211" y="62" text-anchor="middle" fill="#235387" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">B+</text>
+<path d="M 311 95 H 337" fill="none" stroke="#79521c" stroke-width="3" class="topology-arrow" marker-end="url(#view-5-arrow-C)"/>
+<text x="325" y="62" text-anchor="middle" fill="#79521c" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">C+</text>
+<path d="M 425 95 H 451" fill="none" stroke="#713967" stroke-width="3" class="topology-arrow" marker-end="url(#view-5-arrow-D)"/>
+<text x="439" y="62" text-anchor="middle" fill="#713967" font-size="27" font-family="system-ui, sans-serif" font-weight="700" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">D+</text>
+<g data-stop="S0" data-lines="A">
+<circle cx="43" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="43" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="43" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="43" y="138" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S0</text>
+</g>
+<g data-stop="S1" data-lines="A B">
+<circle cx="156" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="156" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="156" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="156" y="138" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S1</text>
+</g>
+<g data-stop="S2" data-lines="B C">
+<circle cx="270" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="270" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="270" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="270" y="138" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S2</text>
+</g>
+<g data-stop="S3" data-lines="C D">
+<circle cx="384" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="384" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="384" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="384" y="138" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S3</text>
+</g>
+<g data-stop="S4" data-lines="D">
+<circle cx="497" cy="95" r="30" fill="transparent" class="topology-hit"/>
+<circle cx="497" cy="95" r="17" fill="none" stroke="none" class="topology-ring"/>
+<circle cx="497" cy="95" r="8.5" fill="#ffffff" stroke="#17352c" stroke-width="3" class="topology-dot"/>
+<text x="497" y="138" text-anchor="middle" fill="#18352c" font-size="28" font-family="system-ui, sans-serif" font-weight="650" class="topology-label" stroke="#f1f5f2" stroke-width="4" paint-order="stroke fill">S4</text>
+</g>
+</svg>
+      <figcaption>
+        <strong>站序与方向</strong>
+        <ul><li>A+ 从 S0 到 S1，B+ 从 S1 到 S2，C+ 从 S2 到 S3，D+ 从 S3 到 S4。</li></ul>
+        <p>边上的字母是线路，圆点是同一站内的换乘位置。</p>
+      </figcaption>
+    </figure>
+    
+<div class="player" data-player="" hidden>
+  <h3>逐步查看时序</h3>
+  <div class="selectors">
+    <label for="view-5-timeline">时序方案</label><select id="view-5-timeline" data-select=""><option value="0">基线</option>
+<option value="1">优化</option></select>
+    <label for="view-5-station">跳到车站</label>
+    <select id="view-5-station" data-station=""><option value="">选择车站</option></select>
+  </div>
+  <label for="view-5-step" class="range-label">事件进度</label>
+  <input id="view-5-step" data-step="" type="range" min="1" max="1" value="1" step="1">
+  <div class="step-buttons">
+    <button type="button" data-prev="">上一步</button>
+    <button type="button" data-next="">下一步</button>
+  </div>
+  <p class="current" role="status" aria-atomic="true">
+    <strong data-current-step=""></strong><span data-current-event=""></span>
+  </p>
+  <div class="time-strip" data-time-strip="" aria-hidden="true" hidden>
+    <div class="time-strip-label">事件在时间轴上的位置</div>
+    <div class="time-rail"><div data-time-ticks=""></div><span data-time-mark=""></span></div>
+    <div class="time-labels"><span data-time-first=""></span><span data-time-last=""></span></div>
+  </div>
+</div>
+  </div>
+  <details><summary>查看数值与事件表</summary><div class="data"><div class="table-wrap" tabindex="0" role="region" aria-label="逐线平均等待">
+<table><caption>逐线平均等待</caption>
+<thead><tr><th scope="col">线路</th><th scope="col">基线（分钟）</th><th scope="col">优化（分钟）</th></tr></thead><tbody>
+<tr><th scope="row">A</th><td>5</td><td>5</td></tr>
+<tr><th scope="row">B</th><td>3</td><td>2</td></tr>
+<tr><th scope="row">C</th><td>3</td><td>3</td></tr>
+<tr><th scope="row">D</th><td>97/26</td><td>48/13</td></tr>
+</tbody></table></div><div class="table-wrap" tabindex="0" role="region" aria-label="基线">
+<table data-events="" data-unit="分钟"><caption>基线</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>0</td><td>S0</td><td>A+</td><td>第 1 组乘上 A</td></tr>
+<tr data-position="0.07500000"><th scope="row">2</th><td>3</td><td>S1</td><td>B+</td><td>第 1 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.15000000"><th scope="row">3</th><td>6</td><td>S1</td><td>B+</td><td>第 1 组上车，等待 3 分钟</td></tr>
+<tr data-position="0.16250000"><th scope="row">4</th><td>13/2</td><td>S2</td><td>C+</td><td>第 1 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.16250000"><th scope="row">5</th><td>13/2</td><td>S2</td><td>C+</td><td>第 1 组上车，等待 0 分钟</td></tr>
+<tr data-position="0.18750000"><th scope="row">6</th><td>15/2</td><td>S3</td><td>D+</td><td>第 1 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.20000000"><th scope="row">7</th><td>8</td><td>S3</td><td>D+</td><td>第 1 组上车，等待 1/2 分钟</td></tr>
+<tr data-position="0.25000000"><th scope="row">8</th><td>10</td><td>S0</td><td>A+</td><td>第 2 组乘上 A</td></tr>
+<tr data-position="0.32500000"><th scope="row">9</th><td>13</td><td>S1</td><td>B+</td><td>第 2 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.45000000"><th scope="row">10</th><td>18</td><td>S1</td><td>B+</td><td>第 2 组上车，等待 5 分钟</td></tr>
+<tr data-position="0.46250000"><th scope="row">11</th><td>37/2</td><td>S2</td><td>C+</td><td>第 2 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.48750000"><th scope="row">12</th><td>39/2</td><td>S2</td><td>C+</td><td>第 2 组上车，等待 1 分钟</td></tr>
+<tr data-position="0.50000000"><th scope="row">13</th><td>20</td><td>S0</td><td>A+</td><td>第 3 组乘上 A</td></tr>
+<tr data-position="0.51250000"><th scope="row">14</th><td>41/2</td><td>S3</td><td>D+</td><td>第 2 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.57500000"><th scope="row">15</th><td>23</td><td>S1</td><td>B+</td><td>第 3 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.60000000"><th scope="row">16</th><td>24</td><td>S3</td><td>D+</td><td>第 2 组上车，等待 7/2 分钟</td></tr>
+<tr data-position="0.60000000"><th scope="row">17</th><td>24</td><td>S1</td><td>B+</td><td>第 3 组上车，等待 1 分钟</td></tr>
+<tr data-position="0.61250000"><th scope="row">18</th><td>49/2</td><td>S2</td><td>C+</td><td>第 3 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.65000000"><th scope="row">19</th><td>26</td><td>S2</td><td>C+</td><td>第 3 组上车，等待 3/2 分钟</td></tr>
+<tr data-position="0.67500000"><th scope="row">20</th><td>27</td><td>S3</td><td>D+</td><td>第 3 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.75000000"><th scope="row">21</th><td>30</td><td>S0</td><td>A+</td><td>第 4 组乘上 A</td></tr>
+<tr data-position="0.80000000"><th scope="row">22</th><td>32</td><td>S3</td><td>D+</td><td>第 3 组上车，等待 5 分钟</td></tr>
+<tr data-position="0.82500000"><th scope="row">23</th><td>33</td><td>S1</td><td>B+</td><td>第 4 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.90000000"><th scope="row">24</th><td>36</td><td>S1</td><td>B+</td><td>第 4 组上车，等待 3 分钟</td></tr>
+<tr data-position="0.91250000"><th scope="row">25</th><td>73/2</td><td>S2</td><td>C+</td><td>第 4 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.97500000"><th scope="row">26</th><td>39</td><td>S2</td><td>C+</td><td>第 4 组上车，等待 5/2 分钟</td></tr>
+<tr data-position="1.00000000"><th scope="row">27</th><td>40</td><td>S3</td><td>D+</td><td>第 4 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="1.00000000"><th scope="row">28</th><td>40</td><td>S3</td><td>D+</td><td>第 4 组上车，等待 0 分钟</td></tr>
+</tbody></table></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="优化">
+<table data-events="" data-unit="分钟"><caption>优化</caption>
+<thead><tr><th scope="col">步</th><th scope="col">时刻（分钟）</th><th scope="col">车站</th><th scope="col">线路</th><th scope="col">事件</th></tr></thead><tbody>
+<tr data-position="0.00000000"><th scope="row">1</th><td>0</td><td>S0</td><td>A+</td><td>第 1 组乘上 A</td></tr>
+<tr data-position="0.07407407"><th scope="row">2</th><td>3</td><td>S1</td><td>B+</td><td>第 1 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.17283951"><th scope="row">3</th><td>7</td><td>S1</td><td>B+</td><td>第 1 组上车，等待 4 分钟</td></tr>
+<tr data-position="0.18518519"><th scope="row">4</th><td>15/2</td><td>S2</td><td>C+</td><td>第 1 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.24691358"><th scope="row">5</th><td>10</td><td>S0</td><td>A+</td><td>第 2 组乘上 A</td></tr>
+<tr data-position="0.32098765"><th scope="row">6</th><td>13</td><td>S2</td><td>C+</td><td>第 1 组上车，等待 11/2 分钟</td></tr>
+<tr data-position="0.32098765"><th scope="row">7</th><td>13</td><td>S1</td><td>B+</td><td>第 2 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.32098765"><th scope="row">8</th><td>13</td><td>S1</td><td>B+</td><td>第 2 组上车，等待 0 分钟</td></tr>
+<tr data-position="0.33333333"><th scope="row">9</th><td>27/2</td><td>S2</td><td>C+</td><td>第 2 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.34567901"><th scope="row">10</th><td>14</td><td>S3</td><td>D+</td><td>第 1 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.40740741"><th scope="row">11</th><td>33/2</td><td>S3</td><td>D+</td><td>第 1 组上车，等待 5/2 分钟</td></tr>
+<tr data-position="0.48148148"><th scope="row">12</th><td>39/2</td><td>S2</td><td>C+</td><td>第 2 组上车，等待 6 分钟</td></tr>
+<tr data-position="0.49382716"><th scope="row">13</th><td>20</td><td>S0</td><td>A+</td><td>第 3 组乘上 A</td></tr>
+<tr data-position="0.50617284"><th scope="row">14</th><td>41/2</td><td>S3</td><td>D+</td><td>第 2 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.56790123"><th scope="row">15</th><td>23</td><td>S1</td><td>B+</td><td>第 3 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.60493827"><th scope="row">16</th><td>49/2</td><td>S3</td><td>D+</td><td>第 2 组上车，等待 4 分钟</td></tr>
+<tr data-position="0.61728395"><th scope="row">17</th><td>25</td><td>S1</td><td>B+</td><td>第 3 组上车，等待 2 分钟</td></tr>
+<tr data-position="0.62962963"><th scope="row">18</th><td>51/2</td><td>S2</td><td>C+</td><td>第 3 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.64197531"><th scope="row">19</th><td>26</td><td>S2</td><td>C+</td><td>第 3 组上车，等待 1/2 分钟</td></tr>
+<tr data-position="0.66666667"><th scope="row">20</th><td>27</td><td>S3</td><td>D+</td><td>第 3 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="0.74074074"><th scope="row">21</th><td>30</td><td>S0</td><td>A+</td><td>第 4 组乘上 A</td></tr>
+<tr data-position="0.80246914"><th scope="row">22</th><td>65/2</td><td>S3</td><td>D+</td><td>第 3 组上车，等待 11/2 分钟</td></tr>
+<tr data-position="0.81481481"><th scope="row">23</th><td>33</td><td>S1</td><td>B+</td><td>第 4 组完成行驶及步行，准备乘 B</td></tr>
+<tr data-position="0.91358025"><th scope="row">24</th><td>37</td><td>S1</td><td>B+</td><td>第 4 组上车，等待 4 分钟</td></tr>
+<tr data-position="0.92592593"><th scope="row">25</th><td>75/2</td><td>S2</td><td>C+</td><td>第 4 组完成行驶及步行，准备乘 C</td></tr>
+<tr data-position="0.96296296"><th scope="row">26</th><td>39</td><td>S2</td><td>C+</td><td>第 4 组上车，等待 3/2 分钟</td></tr>
+<tr data-position="0.98765432"><th scope="row">27</th><td>40</td><td>S3</td><td>D+</td><td>第 4 组完成行驶及步行，准备乘 D</td></tr>
+<tr data-position="1.00000000"><th scope="row">28</th><td>81/2</td><td>S3</td><td>D+</td><td>第 4 组上车，等待 1/2 分钟</td></tr>
+</tbody></table></div></div></details>
+</section>
+</main>
+<script>
+(() => {
+  'use strict';
+
+  function readTimelines(section) {
+    return [...section.querySelectorAll('table[data-events]')].map(table =>
+      [...table.tBodies[0].rows].map(row => {
+        const [, time, station, line, label] = [...row.cells].map(cell => cell.textContent);
+        return { time: [time, table.dataset.unit].filter(Boolean).join(' '), station, line, label, row,
+          position: Number(row.dataset.position) };
+      })
+    );
+  }
+
+  function setup(section) {
+    const player = section.querySelector('[data-player]');
+    if (!player) return;
+    const timelines = readTimelines(section);
+    const diagram = section.querySelector('[data-topology]');
+    const tracks = [...diagram.querySelectorAll('[data-track]')];
+    const stops = [...diagram.querySelectorAll('[data-stop]')];
+    const timelineChoice = player.querySelector('[data-select]');
+    const stationChoice = player.querySelector('[data-station]');
+    const slider = player.querySelector('[data-step]');
+    const previous = player.querySelector('[data-prev]');
+    const next = player.querySelector('[data-next]');
+    const currentStep = player.querySelector('[data-current-step]');
+    const currentEvent = player.querySelector('[data-current-event]');
+    const timeStrip = player.querySelector('[data-time-strip]');
+    const timeTicks = player.querySelector('[data-time-ticks]');
+    const timeMark = player.querySelector('[data-time-mark]');
+    const timeFirst = player.querySelector('[data-time-first]');
+    const timeLast = player.querySelector('[data-time-last]');
+
+    let timeline;
+    let index = 0;
+    let currentRow;
+
+    function paint(updateIndex) {
+      index = Math.max(0, Math.min(timeline.length - 1, updateIndex));
+      const event = timeline[index];
+      const line = event.line.replace(/[+−-]$/, '');
+      const hasTrack = tracks.some(track => track.dataset.track === line);
+      const location = [event.station, event.line].filter(Boolean).join(' ');
+      const step = `第 ${index + 1} 步，共 ${timeline.length} 步`;
+      currentStep.textContent = `${step} · 时刻 ${event.time}`;
+      currentEvent.textContent = [location, event.label].filter(Boolean).join(' · ');
+      slider.value = index + 1;
+      slider.setAttribute('aria-valuetext', `${step}，时刻 ${event.time}`);
+      stationChoice.value = event.station;
+      previous.setAttribute('aria-disabled', String(index === 0));
+      next.setAttribute('aria-disabled', String(index === timeline.length - 1));
+      if (!timeStrip.hidden) timeMark.style.left = `${event.position * 100}%`;
+      for (const track of tracks) track.toggleAttribute('data-highlight', track.dataset.track === line);
+      for (const stop of stops) {
+        const sameLine = !hasTrack || stop.dataset.lines.split(' ').includes(line);
+        stop.toggleAttribute('data-highlight', stop.dataset.stop === event.station && sameLine);
+      }
+      if (currentRow) currentRow.removeAttribute('aria-current');
+      currentRow = event.row;
+      currentRow.setAttribute('aria-current', 'step');
+    }
+
+    function selectTimeline() {
+      timeline = timelines[timelineChoice ? Number(timelineChoice.value) : 0];
+      slider.max = timeline.length;
+      slider.disabled = timeline.length < 2;
+      const stations = new Set(timeline.map(event => event.station).filter(Boolean));
+      stationChoice.options.length = 1;
+      for (const station of stations) stationChoice.add(new Option(station, station));
+      stationChoice.disabled = stations.size === 0;
+      for (const stop of stops) stop.toggleAttribute('data-available', stations.has(stop.dataset.stop));
+      timeStrip.hidden = !timeline.every(event => Number.isFinite(event.position));
+      if (!timeStrip.hidden) {
+        timeFirst.textContent = `最早 ${timeline.find(event => event.position === 0).time}`;
+        timeLast.textContent = `最晚 ${timeline.find(event => event.position === 1).time}`;
+        const ticks = [...new Set(timeline.map(event => event.position))].map(position => {
+          const tick = document.createElement('span');
+          tick.style.left = `${position * 100}%`;
+          return tick;
+        });
+        timeTicks.replaceChildren(...ticks);
+      }
+      paint(0);
+    }
+
+    function selectStation(station, lines = []) {
+      const matched = timeline.findIndex(event => event.station === station && lines.includes(event.line.replace(/[+−-]$/, '')));
+      const fallback = timeline.findIndex(event => event.station === station);
+      const first = matched < 0 ? fallback : matched;
+      if (first >= 0) paint(first);
+    }
+
+    if (timelineChoice) timelineChoice.addEventListener('change', selectTimeline);
+    stationChoice.addEventListener('change', () => selectStation(stationChoice.value));
+    diagram.addEventListener('click', click => {
+      const stop = click.target.closest('[data-available]');
+      if (stop) selectStation(stop.dataset.stop, stop.dataset.lines.split(' '));
+    });
+    previous.addEventListener('click', () => { if (index > 0) paint(index - 1); });
+    next.addEventListener('click', () => { if (index < timeline.length - 1) paint(index + 1); });
+    slider.addEventListener('input', () => paint(Number(slider.value) - 1));
+    selectTimeline();
+    player.hidden = false;
+  }
+
+  for (const section of document.querySelectorAll('[data-view]')) setup(section);
+})();
+</script>
+</body>
+</html>

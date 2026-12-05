@@ -1,0 +1,71 @@
+{
+  "unit": "分钟",
+  "trip_period": 60,
+  "max_trips": 50,
+  "main": {
+    "name": "A", "headways": [4, 5, 6, 8, 10, 12, 15], "baseline_headway": 10,
+    "entry_weight": 8,
+    "calls": [
+      {"station": "S0", "direction": "+", "arrival": 0},
+      {"station": "S1", "direction": "+", "arrival": 3, "departure": 4},
+      {"station": "S2", "direction": "+", "arrival": 11, "departure": 12},
+      {"station": "S3", "direction": "+", "arrival": 19, "departure": 20},
+      {"station": "S4", "direction": "+", "arrival": 26},
+      {"station": "S4", "direction": "-", "arrival": 0},
+      {"station": "S3", "direction": "-", "arrival": 6, "departure": 7},
+      {"station": "S2", "direction": "-", "arrival": 14, "departure": 15},
+      {"station": "S1", "direction": "-", "arrival": 22, "departure": 23},
+      {"station": "S0", "direction": "-", "arrival": 30}
+    ]
+  },
+  "lines": [
+    {
+      "name": "B", "headways": [6, 8, 10, 12], "baseline_headway": 10,
+      "entry_weight": 2,
+      "calls": [
+        {"station": "S5", "direction": "+", "arrival": 0},
+        {"station": "S1", "direction": "+", "arrival": 2, "departure": 3},
+        {"station": "S2", "direction": "+", "arrival": 12, "departure": 13},
+        {"station": "S6", "direction": "+", "arrival": 18},
+        {"station": "S6", "direction": "-", "arrival": 0},
+        {"station": "S2", "direction": "-", "arrival": 4, "departure": 5},
+        {"station": "S1", "direction": "-", "arrival": 14, "departure": 15},
+        {"station": "S5", "direction": "-", "arrival": 19}
+      ]
+    },
+    {
+      "name": "C", "headways": [6, 8, 12, 15], "baseline_headway": 12,
+      "entry_weight": 1,
+      "calls": [
+        {"station": "S7", "direction": "+", "arrival": 0},
+        {"station": "S2", "direction": "+", "arrival": 2, "departure": 3},
+        {"station": "S8", "direction": "+", "arrival": 10},
+        {"station": "S8", "direction": "-", "arrival": 0},
+        {"station": "S2", "direction": "-", "arrival": 8, "departure": 9},
+        {"station": "S7", "direction": "-", "arrival": 12}
+      ]
+    },
+    {
+      "name": "D", "headways": [8, 10, 12, 15], "baseline_headway": 12,
+      "entry_weight": 2,
+      "calls": [
+        {"station": "S9", "direction": "+", "arrival": 0},
+        {"station": "S3", "direction": "+", "arrival": 2, "departure": 3},
+        {"station": "S10", "direction": "+", "arrival": 10},
+        {"station": "S10", "direction": "-", "arrival": 0},
+        {"station": "S3", "direction": "-", "arrival": 7, "departure": 8},
+        {"station": "S9", "direction": "-", "arrival": 11}
+      ]
+    }
+  ],
+  "flows": [
+    {"station": "S1", "line": "B", "main_direction": "+", "line_direction": "+", "source": "main", "walk": "3/2", "weight": 7, "target_wait": 3},
+    {"station": "S2", "line": "B", "main_direction": "+", "line_direction": "+", "source": "main", "walk": "1/2", "weight": 9, "target_wait": 3},
+    {"station": "S2", "line": "B", "main_direction": "-", "line_direction": "-", "source": "line", "walk": 1, "weight": 4, "target_wait": 3},
+    {"station": "S1", "line": "B", "main_direction": "-", "line_direction": "-", "source": "line", "walk": 2, "weight": 3, "target_wait": 3},
+    {"station": "S2", "line": "C", "main_direction": "-", "line_direction": "+", "source": "main", "walk": 2, "weight": 8, "target_wait": 3},
+    {"station": "S2", "line": "C", "main_direction": "+", "line_direction": "-", "source": "line", "walk": 3, "weight": 7, "target_wait": 3},
+    {"station": "S3", "line": "D", "main_direction": "+", "line_direction": "-", "source": "main", "walk": 2, "weight": 8, "target_wait": 3},
+    {"station": "S3", "line": "D", "main_direction": "-", "line_direction": "+", "source": "line", "walk": "5/2", "weight": 6, "target_wait": 3}
+  ]
+}
