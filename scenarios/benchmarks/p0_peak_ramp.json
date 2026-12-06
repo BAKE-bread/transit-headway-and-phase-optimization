@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p0_peak_ramp",
+    "problem_type": "P0",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": 1,
+    "horizon": 90,
+    "summary": "单站 S0 在 90 分钟平峰转高峰时窗内的非周期发车调度基准算例"
+  },
+  "infrastructure": {
+    "topology_type": "single_station",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0},
+      {"id": "S1", "roles": ["terminal"], "min_dwell": 0}
+    ],
+    "segments": []
+  },
+  "service_plan": {
+    "patterns": [
+      {"id": "A(S0-S1)", "stops": ["S0", "S1"], "directions": ["+"], "service_class": "full"}
+    ],
+    "fleet": {"shared_pool": false, "evaluate_frontier": true}
+  },
+  "timetable": {
+    "mode": "aperiodic",
+    "direction_coupling": "physical",
+    "aperiodic": {
+      "step": 1,
+      "min_headway": 3,
+      "max_headway": 12,
+      "trip_budget": 15
+    }
+  },
+  "demand": {
+    "od_blocks": [
+      {"t_start": 0, "t_end": 20, "origin": "S0", "dest": "S1", "rate": 2},
+      {"t_start": 20, "t_end": 40, "origin": "S0", "dest": "S1", "rate": 8},
+      {"t_start": 40, "t_end": 65, "origin": "S0", "dest": "S1", "rate": 18},
+      {"t_start": 65, "t_end": 80, "origin": "S0", "dest": "S1", "rate": 7},
+      {"t_start": 80, "t_end": 90, "origin": "S0", "dest": "S1", "rate": 2}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["departures"],
+    "weights": {"wait": 1, "ride": 0, "walk": 0, "transfer_penalty": 0},
+    "baseline": {
+      "departures": [6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90]
+    }
+  }
+}

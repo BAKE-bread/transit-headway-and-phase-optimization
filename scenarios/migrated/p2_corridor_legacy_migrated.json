@@ -1,0 +1,477 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "migrated_corridor",
+    "problem_type": "P2",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "summary": "主线 A 沿线 3 枢纽接续（由 v0.3 corridor.json 兼容迁移，保留 decoupled_legacy 以对照回归）"
+  },
+  "infrastructure": {
+    "topology_type": "linear",
+    "stations": [
+      {
+        "id": "S0",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      },
+      {
+        "id": "S1",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 1
+      },
+      {
+        "id": "S2",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 1
+      },
+      {
+        "id": "S3",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 1
+      },
+      {
+        "id": "S4",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      }
+    ],
+    "segments": [
+      {
+        "from": "S0",
+        "to": "S1",
+        "min_run_fwd": 3,
+        "min_run_bwd": 7,
+        "min_headway": 2,
+        "max_supplement_ratio": "1/10"
+      },
+      {
+        "from": "S1",
+        "to": "S2",
+        "min_run_fwd": 7,
+        "min_run_bwd": 7,
+        "min_headway": 2,
+        "max_supplement_ratio": "1/10"
+      },
+      {
+        "from": "S2",
+        "to": "S3",
+        "min_run_fwd": 7,
+        "min_run_bwd": 7,
+        "min_headway": 2,
+        "max_supplement_ratio": "1/10"
+      },
+      {
+        "from": "S3",
+        "to": "S4",
+        "min_run_fwd": 6,
+        "min_run_bwd": 6,
+        "min_headway": 2,
+        "max_supplement_ratio": "1/10"
+      }
+    ],
+    "external_lines": [
+      {
+        "id": "B",
+        "mode": "periodic",
+        "headway_candidates": [
+          6,
+          8,
+          10,
+          12
+        ],
+        "baseline_headway": 10,
+        "baseline_phase": 0,
+        "entry_weight": 2,
+        "hub_calls": [
+          {
+            "station": "S1",
+            "direction": "+",
+            "arrival_offset": 2,
+            "departure_offset": 3
+          },
+          {
+            "station": "S2",
+            "direction": "+",
+            "arrival_offset": 12,
+            "departure_offset": 13
+          },
+          {
+            "station": "S2",
+            "direction": "-",
+            "arrival_offset": 4,
+            "departure_offset": 5
+          },
+          {
+            "station": "S1",
+            "direction": "-",
+            "arrival_offset": 14,
+            "departure_offset": 15
+          }
+        ]
+      },
+      {
+        "id": "C",
+        "mode": "periodic",
+        "headway_candidates": [
+          6,
+          8,
+          12,
+          15
+        ],
+        "baseline_headway": 12,
+        "baseline_phase": 0,
+        "entry_weight": 1,
+        "hub_calls": [
+          {
+            "station": "S2",
+            "direction": "+",
+            "arrival_offset": 2,
+            "departure_offset": 3
+          },
+          {
+            "station": "S2",
+            "direction": "-",
+            "arrival_offset": 8,
+            "departure_offset": 9
+          }
+        ]
+      },
+      {
+        "id": "D",
+        "mode": "periodic",
+        "headway_candidates": [
+          8,
+          10,
+          12,
+          15
+        ],
+        "baseline_headway": 12,
+        "baseline_phase": 0,
+        "entry_weight": 2,
+        "hub_calls": [
+          {
+            "station": "S3",
+            "direction": "+",
+            "arrival_offset": 2,
+            "departure_offset": 3
+          },
+          {
+            "station": "S3",
+            "direction": "-",
+            "arrival_offset": 7,
+            "departure_offset": 8
+          }
+        ]
+      }
+    ],
+    "transfers": [
+      {
+        "hub": "S1",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "walk_time": "3/2"
+      },
+      {
+        "hub": "S2",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "walk_time": "1/2"
+      },
+      {
+        "hub": "S2",
+        "from_line": "B",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "-",
+        "walk_time": 1
+      },
+      {
+        "hub": "S1",
+        "from_line": "B",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "-",
+        "walk_time": 2
+      },
+      {
+        "hub": "S2",
+        "from_line": "A",
+        "from_dir": "-",
+        "to_line": "C",
+        "to_dir": "+",
+        "walk_time": 2
+      },
+      {
+        "hub": "S2",
+        "from_line": "C",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "+",
+        "walk_time": 3
+      },
+      {
+        "hub": "S3",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "D",
+        "to_dir": "-",
+        "walk_time": 2
+      },
+      {
+        "hub": "S3",
+        "from_line": "D",
+        "from_dir": "+",
+        "to_line": "A",
+        "to_dir": "-",
+        "walk_time": "5/2"
+      }
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {
+        "id": "A(S0-S4)",
+        "stops": [
+          "S0",
+          "S1",
+          "S2",
+          "S3",
+          "S4"
+        ],
+        "directions": [
+          "+",
+          "-"
+        ],
+        "service_class": "full"
+      }
+    ],
+    "fleet": {
+      "shared_pool": false,
+      "evaluate_frontier": true
+    },
+    "periodic_structure": {
+      "cycle_headway": 10,
+      "cycle_candidates": [
+        4,
+        5,
+        6,
+        8,
+        10,
+        12,
+        15
+      ],
+      "ratios": {
+        "A(S0-S4)": 1
+      }
+    }
+  },
+  "timetable": {
+    "mode": "periodic",
+    "direction_coupling": "decoupled_legacy",
+    "periodic": {
+      "legacy_main_calls": [
+        {
+          "station": "S0",
+          "direction": "+",
+          "arrival": 0
+        },
+        {
+          "station": "S1",
+          "direction": "+",
+          "arrival": 3,
+          "departure": 4
+        },
+        {
+          "station": "S2",
+          "direction": "+",
+          "arrival": 11,
+          "departure": 12
+        },
+        {
+          "station": "S3",
+          "direction": "+",
+          "arrival": 19,
+          "departure": 20
+        },
+        {
+          "station": "S4",
+          "direction": "+",
+          "arrival": 26
+        },
+        {
+          "station": "S4",
+          "direction": "-",
+          "arrival": 0
+        },
+        {
+          "station": "S3",
+          "direction": "-",
+          "arrival": 6,
+          "departure": 7
+        },
+        {
+          "station": "S2",
+          "direction": "-",
+          "arrival": 14,
+          "departure": 15
+        },
+        {
+          "station": "S1",
+          "direction": "-",
+          "arrival": 22,
+          "departure": 23
+        },
+        {
+          "station": "S0",
+          "direction": "-",
+          "arrival": 30
+        }
+      ],
+      "legacy_trip_period": 60
+    }
+  },
+  "demand": {
+    "transfer_flows": [
+      {
+        "id": "F1",
+        "hub": "S1",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "weight": 7,
+        "walk_time": "3/2",
+        "target_wait": 3
+      },
+      {
+        "id": "F2",
+        "hub": "S2",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "weight": 9,
+        "walk_time": "1/2",
+        "target_wait": 3
+      },
+      {
+        "id": "F3",
+        "hub": "S2",
+        "from_line": "B",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "-",
+        "weight": 4,
+        "walk_time": 1,
+        "target_wait": 3
+      },
+      {
+        "id": "F4",
+        "hub": "S1",
+        "from_line": "B",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "-",
+        "weight": 3,
+        "walk_time": 2,
+        "target_wait": 3
+      },
+      {
+        "id": "F5",
+        "hub": "S2",
+        "from_line": "A",
+        "from_dir": "-",
+        "to_line": "C",
+        "to_dir": "+",
+        "weight": 8,
+        "walk_time": 2,
+        "target_wait": 3
+      },
+      {
+        "id": "F6",
+        "hub": "S2",
+        "from_line": "C",
+        "from_dir": "-",
+        "to_line": "A",
+        "to_dir": "+",
+        "weight": 7,
+        "walk_time": 3,
+        "target_wait": 3
+      },
+      {
+        "id": "F7",
+        "hub": "S3",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "D",
+        "to_dir": "-",
+        "weight": 8,
+        "walk_time": 2,
+        "target_wait": 3
+      },
+      {
+        "id": "F8",
+        "hub": "S3",
+        "from_line": "D",
+        "from_dir": "+",
+        "to_line": "A",
+        "to_dir": "-",
+        "weight": 6,
+        "walk_time": "5/2",
+        "target_wait": 3
+      }
+    ],
+    "entry_weights": {
+      "A": 8,
+      "B": 2,
+      "C": 1,
+      "D": 2
+    }
+  },
+  "behavior": {
+    "arrival": {
+      "mode": "uniform",
+      "aware_share": 0,
+      "aware_lead_mean": "3/2"
+    },
+    "choice": {
+      "realtime_info_share": 1,
+      "tie_break": "stay",
+      "allow_branch_transfer": false
+    }
+  },
+  "optimization": {
+    "decision_vars": [
+      "headways",
+      "phases"
+    ],
+    "weights": {
+      "wait": 1,
+      "ride": 0,
+      "walk": 0,
+      "transfer_penalty": 0
+    },
+    "constraints": {
+      "legacy_max_trips": 50
+    },
+    "baseline": {
+      "main_headway": 10
+    }
+  }
+}

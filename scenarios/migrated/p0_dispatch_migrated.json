@@ -1,0 +1,133 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "migrated_dispatch",
+    "problem_type": "P0",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": 1,
+    "horizon": 60,
+    "summary": "单站 S0 分时需求下的 A 线非周期发车（由 v0.3 dispatch.json 等价迁移）"
+  },
+  "infrastructure": {
+    "topology_type": "single_station",
+    "stations": [
+      {
+        "id": "S0",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      },
+      {
+        "id": "S1",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      }
+    ],
+    "segments": []
+  },
+  "service_plan": {
+    "patterns": [
+      {
+        "id": "A(S0-S1)",
+        "stops": [
+          "S0",
+          "S1"
+        ],
+        "directions": [
+          "+"
+        ],
+        "service_class": "full"
+      }
+    ],
+    "fleet": {
+      "shared_pool": false,
+      "evaluate_frontier": true
+    }
+  },
+  "timetable": {
+    "mode": "aperiodic",
+    "direction_coupling": "physical",
+    "aperiodic": {
+      "step": 1,
+      "min_headway": 4,
+      "max_headway": 18,
+      "trip_budget": 6
+    }
+  },
+  "demand": {
+    "od_blocks": [
+      {
+        "t_start": 0,
+        "t_end": 12,
+        "origin": "S0",
+        "dest": "S1",
+        "rate": 1
+      },
+      {
+        "t_start": 12,
+        "t_end": 24,
+        "origin": "S0",
+        "dest": "S1",
+        "rate": 4
+      },
+      {
+        "t_start": 24,
+        "t_end": 38,
+        "origin": "S0",
+        "dest": "S1",
+        "rate": 10
+      },
+      {
+        "t_start": 38,
+        "t_end": 50,
+        "origin": "S0",
+        "dest": "S1",
+        "rate": 3
+      },
+      {
+        "t_start": 50,
+        "t_end": 60,
+        "origin": "S0",
+        "dest": "S1",
+        "rate": 1
+      }
+    ]
+  },
+  "behavior": {
+    "arrival": {
+      "mode": "uniform",
+      "aware_share": 0,
+      "aware_lead_mean": "3/2"
+    },
+    "choice": {
+      "realtime_info_share": 1,
+      "tie_break": "stay",
+      "allow_branch_transfer": false
+    }
+  },
+  "optimization": {
+    "decision_vars": [
+      "departures"
+    ],
+    "weights": {
+      "wait": 1,
+      "ride": 0,
+      "walk": 0,
+      "transfer_penalty": 0
+    },
+    "baseline": {
+      "departures": [
+        10,
+        20,
+        30,
+        40,
+        50,
+        60
+      ]
+    }
+  }
+}

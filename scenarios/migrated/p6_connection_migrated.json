@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "migrated_connection",
+    "problem_type": "P6",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": 1,
+    "summary": "枢纽 S1 的 A+ -> B+ 有限等候接续（由 v0.3 connection.json 等价迁移，旧口径无车上/下游代价）"
+  },
+  "infrastructure": {
+    "topology_type": "single_station",
+    "stations": [
+      {
+        "id": "S1",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 0
+      }
+    ],
+    "segments": [],
+    "external_lines": [
+      {
+        "id": "B",
+        "mode": "periodic",
+        "headway_candidates": [
+          10
+        ],
+        "baseline_headway": 10,
+        "baseline_phase": 0,
+        "entry_weight": 0,
+        "hub_calls": [
+          {
+            "station": "S1",
+            "direction": "+",
+            "arrival_offset": 0,
+            "departure_offset": 0
+          }
+        ]
+      }
+    ],
+    "transfers": [
+      {
+        "hub": "S1",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "walk_time": 1
+      }
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {
+        "id": "A(S1-S1)",
+        "stops": [
+          "S1"
+        ],
+        "directions": [
+          "+"
+        ],
+        "service_class": "full"
+      }
+    ],
+    "fleet": {
+      "shared_pool": false,
+      "evaluate_frontier": true
+    }
+  },
+  "timetable": {
+    "mode": "perturbation",
+    "direction_coupling": "physical",
+    "perturbation": {
+      "headway": 10,
+      "walk": 1,
+      "phases": [
+        2,
+        3,
+        5
+      ],
+      "hold_caps": [
+        0,
+        1,
+        2
+      ],
+      "delay_scenarios": [
+        {
+          "delay": 0,
+          "probability": "1/2"
+        },
+        {
+          "delay": 2,
+          "probability": "1/4"
+        },
+        {
+          "delay": 3,
+          "probability": "1/8"
+        },
+        {
+          "delay": 6,
+          "probability": "1/8"
+        }
+      ]
+    }
+  },
+  "demand": {
+    "transfer_flows": [
+      {
+        "id": "F1",
+        "hub": "S1",
+        "from_line": "A",
+        "from_dir": "+",
+        "to_line": "B",
+        "to_dir": "+",
+        "weight": 1,
+        "walk_time": 1
+      }
+    ],
+    "onboard_and_downstream": {
+      "onboard_passengers": 0,
+      "downstream_arrival_rate": 0,
+      "recovery_budget": 0
+    }
+  },
+  "behavior": {
+    "arrival": {
+      "mode": "uniform",
+      "aware_share": 0,
+      "aware_lead_mean": "3/2"
+    },
+    "choice": {
+      "realtime_info_share": 1,
+      "tie_break": "stay",
+      "allow_branch_transfer": false
+    }
+  },
+  "optimization": {
+    "decision_vars": [
+      "phase",
+      "hold_cap"
+    ],
+    "weights": {
+      "wait": 1,
+      "ride": 0,
+      "walk": 0,
+      "transfer_penalty": 0
+    },
+    "constraints": {
+      "max_expected_hold": "1/2"
+    },
+    "baseline": {
+      "phase": 2,
+      "hold_cap": 0
+    }
+  }
+}

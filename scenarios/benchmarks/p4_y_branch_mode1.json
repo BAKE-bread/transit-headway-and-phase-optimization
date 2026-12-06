@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p4_y_branch_mode1",
+    "problem_type": "P4",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "summary": "Y 形分叉线路基准算例（模式 I：分叉站 S10 禁止折返，仅三端点 S0/S15/S20 与干线中途折返站 S6 可折返）"
+  },
+  "infrastructure": {
+    "topology_type": "y_branch",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4},
+      {"id": "S1", "roles": [], "min_dwell": "1/2"},
+      {"id": "S2", "roles": [], "min_dwell": "1/2"},
+      {"id": "S3", "roles": [], "min_dwell": "1/2"},
+      {"id": "S4", "roles": [], "min_dwell": "1/2"},
+      {"id": "S5", "roles": [], "min_dwell": "1/2"},
+      {"id": "S6", "roles": ["turnback"], "min_dwell": "1/2", "min_turnback": 4, "turnback_max_tph": 20},
+      {"id": "S7", "roles": [], "min_dwell": "1/2"},
+      {"id": "S8", "roles": [], "min_dwell": "1/2"},
+      {"id": "S9", "roles": [], "min_dwell": "1/2"},
+      {"id": "S10", "roles": ["junction", "hub"], "min_dwell": "1/2", "junction_min_headway": 2},
+      {"id": "S11", "roles": [], "min_dwell": "1/2"},
+      {"id": "S12", "roles": [], "min_dwell": "1/2"},
+      {"id": "S13", "roles": [], "min_dwell": "1/2"},
+      {"id": "S14", "roles": [], "min_dwell": "1/2"},
+      {"id": "S15", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4},
+      {"id": "S16", "roles": [], "min_dwell": "1/2"},
+      {"id": "S17", "roles": [], "min_dwell": "1/2"},
+      {"id": "S18", "roles": [], "min_dwell": "1/2"},
+      {"id": "S19", "roles": [], "min_dwell": "1/2"},
+      {"id": "S20", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4}
+    ],
+    "segments": [
+      {"from": "S0", "to": "S1", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S1", "to": "S2", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S2", "to": "S3", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S3", "to": "S4", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S4", "to": "S5", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S5", "to": "S6", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 12, "min_freq_tph_bwd": 12},
+      {"from": "S6", "to": "S7", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 8, "min_freq_tph_bwd": 8},
+      {"from": "S7", "to": "S8", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 8, "min_freq_tph_bwd": 8},
+      {"from": "S8", "to": "S9", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 8, "min_freq_tph_bwd": 8},
+      {"from": "S9", "to": "S10", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 8, "min_freq_tph_bwd": 8},
+      {"from": "S10", "to": "S11", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 6, "min_freq_tph_bwd": 6},
+      {"from": "S11", "to": "S12", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 6, "min_freq_tph_bwd": 6},
+      {"from": "S12", "to": "S13", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 6, "min_freq_tph_bwd": 6},
+      {"from": "S13", "to": "S14", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 6, "min_freq_tph_bwd": 6},
+      {"from": "S14", "to": "S15", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 6, "min_freq_tph_bwd": 6},
+      {"from": "S10", "to": "S16", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 3, "min_freq_tph_bwd": 3},
+      {"from": "S16", "to": "S17", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 3, "min_freq_tph_bwd": 3},
+      {"from": "S17", "to": "S18", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 3, "min_freq_tph_bwd": 3},
+      {"from": "S18", "to": "S19", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 3, "min_freq_tph_bwd": 3},
+      {"from": "S19", "to": "S20", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 3, "min_freq_tph_bwd": 3}
+    ],
+    "transfers": [
+      {"hub": "S10", "from_line": "A", "from_dir": "+", "to_line": "A", "to_dir": "+", "walk_time": 1}
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {"id": "A(S0-S15)", "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10","S11","S12","S13","S14","S15"], "directions": ["+", "-"], "service_class": "branch_primary"},
+      {"id": "A(S0-S20)", "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10","S16","S17","S18","S19","S20"], "directions": ["+", "-"], "service_class": "branch_secondary"},
+      {"id": "A(S0-S6)", "stops": ["S0","S1","S2","S3","S4","S5","S6"], "directions": ["+", "-"], "service_class": "trunk_core_short"}
+    ],
+    "periodic_structure": {
+      "cycle_headway": 20,
+      "cycle_candidates": [15, 20, 30],
+      "ratios": {"A(S0-S15)": 2, "A(S0-S20)": 2}
+    },
+    "fleet": {
+      "max_trains": 24,
+      "shared_pool": false,
+      "evaluate_frontier": true
+    }
+  },
+  "timetable": {
+    "mode": "periodic",
+    "direction_coupling": "physical"
+  },
+  "demand": {
+    "od_blocks": [
+      {"t_start": 0, "t_end": 60, "origin": "S1", "dest": "S5", "rate": 24},
+      {"t_start": 0, "t_end": 60, "origin": "S6", "dest": "S2", "rate": 20},
+      {"t_start": 0, "t_end": 60, "origin": "S2", "dest": "S9", "rate": 12},
+      {"t_start": 0, "t_end": 60, "origin": "S9", "dest": "S3", "rate": 10},
+      {"t_start": 0, "t_end": 60, "origin": "S2", "dest": "S14", "rate": 14},
+      {"t_start": 0, "t_end": 60, "origin": "S15", "dest": "S4", "rate": 12},
+      {"t_start": 0, "t_end": 60, "origin": "S3", "dest": "S19", "rate": 5},
+      {"t_start": 0, "t_end": 60, "origin": "S20", "dest": "S4", "rate": 5},
+      {"t_start": 0, "t_end": 60, "origin": "S13", "dest": "S18", "rate": 3},
+      {"t_start": 0, "t_end": 60, "origin": "S18", "dest": "S13", "rate": 2}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["patterns", "ratios", "interleaving", "layovers"],
+    "weights": {"wait": "3/2", "ride": 1, "walk": "3/2", "transfer_penalty": 3},
+    "baseline": {"branch_primary": 2, "branch_secondary": 2}
+  }
+}

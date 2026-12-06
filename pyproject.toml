@@ -4,19 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transit-headway-and-phase-optimization"
-version = "0.3.0"
-description = "Exact small-scale transit headway and phase models"
+version = "0.4.0"
+description = "Exact single-line transit operating-plan optimization, rule extraction, and interactive visualization"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 
 [project.optional-dependencies]
 plot = ["matplotlib>=3.5"]
+milp = ["numpy>=1.24", "scipy>=1.11", "PyYAML>=6.0"]
+analysis = ["numpy>=1.24", "scipy>=1.11", "SALib>=1.4", "scikit-learn>=1.3", "PyYAML>=6.0"]
+desktop = ["PySide6>=6.6"]
 
 [project.scripts]
 transit-headway-and-phase-optimization = "transfer_phase.__main__:main"
 
 [tool.setuptools]
-packages = ["transfer_phase", "transfer_phase_examples"]
+packages = [
+    "transfer_phase",
+    "transfer_phase.schema",
+    "transfer_phase.eval",
+    "transfer_phase.solvers",
+    "transfer_phase_examples",
+]
 
 [tool.setuptools.package-dir]
 transfer_phase_examples = "examples"

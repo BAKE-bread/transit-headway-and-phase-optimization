@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "migrated_three_lines",
+    "problem_type": "legacy_chain",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "summary": "固定顺序多线换乘链（由 v0.3 换乘链算例等价迁移）"
+  },
+  "infrastructure": {
+    "topology_type": "linear",
+    "stations": [
+      {
+        "id": "S0",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      },
+      {
+        "id": "S1",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 0
+      },
+      {
+        "id": "S2",
+        "roles": [
+          "hub"
+        ],
+        "min_dwell": 0
+      },
+      {
+        "id": "S3",
+        "roles": [
+          "terminal"
+        ],
+        "min_dwell": 0
+      }
+    ],
+    "segments": [],
+    "external_lines": [
+      {
+        "id": "A",
+        "mode": "periodic",
+        "headway_candidates": [
+          6
+        ],
+        "baseline_headway": 6,
+        "baseline_phase": 0,
+        "entry_weight": 0,
+        "hub_calls": [
+          {
+            "station": "S0",
+            "direction": "+",
+            "arrival_offset": 0,
+            "departure_offset": 0
+          }
+        ]
+      },
+      {
+        "id": "B",
+        "mode": "periodic",
+        "headway_candidates": [
+          "13/2"
+        ],
+        "baseline_headway": "13/2",
+        "baseline_phase": 0,
+        "entry_weight": 0,
+        "hub_calls": [
+          {
+            "station": "S1",
+            "direction": "+",
+            "arrival_offset": 0,
+            "departure_offset": 0
+          }
+        ]
+      },
+      {
+        "id": "C",
+        "mode": "periodic",
+        "headway_candidates": [
+          7
+        ],
+        "baseline_headway": 7,
+        "baseline_phase": 0,
+        "entry_weight": 0,
+        "hub_calls": [
+          {
+            "station": "S2",
+            "direction": "+",
+            "arrival_offset": 0,
+            "departure_offset": 0
+          }
+        ]
+      }
+    ]
+  },
+  "service_plan": {
+    "patterns": [],
+    "fleet": {
+      "shared_pool": false,
+      "evaluate_frontier": false
+    }
+  },
+  "timetable": {
+    "mode": "periodic",
+    "direction_coupling": "decoupled_legacy",
+    "periodic": {
+      "chain_phases": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "demand": {},
+  "behavior": {
+    "arrival": {
+      "mode": "uniform",
+      "aware_share": 0,
+      "aware_lead_mean": "3/2"
+    },
+    "choice": {
+      "realtime_info_share": 1,
+      "tie_break": "stay",
+      "allow_branch_transfer": false
+    }
+  },
+  "optimization": {
+    "decision_vars": [
+      "phases"
+    ],
+    "weights": {
+      "wait": 1,
+      "ride": 0,
+      "walk": 0,
+      "transfer_penalty": 0
+    }
+  }
+}
