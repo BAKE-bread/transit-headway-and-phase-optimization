@@ -25,7 +25,7 @@
 | P1 | ★峰值站运行时分比 $\tau_{s^*}/L_{\text{ramp}}$、★车底紧约束度 $N/N_0$、峰均比 $r_{\text{peak}}$、$C/L_{\text{peak}}$ | `lead_shift`（提前加密匹配峰值站）/ `fleet_pinched`（车底受限致高峰尾部回落）/ `flat_transition`（平缓过渡） |
 | P2 | ★半周期偏离度 $\rho$、★贯通客流与换乘比 $\gamma$、公因子比 $g/h_A$、枢纽换乘比 $w_1/w_2$、车底余量 | `sync_all`（四向兼顾）/ `add_supplement`（加运行附加时分凑对称）/ `favor_major_hub`（保主枢纽）/ `favor_major_dir`（保主方向）/ `no_sync_gain`（短间隔无显著收益） |
 | P3 | ★外段/中心段客流强度比 $\eta_q$、★外段长度比 $\eta_L$、周转差余数 $\Delta C \bmod H / H$、车底余量 | `full_only`（单一全程交路）/ `short_1_1`（大小交路 1:1）/ `short_1_2`（1:2）/ `short_2_1`（2:1） |
-| P4 | ★主干内部客流占比 $\sigma$、★两支线需求比 $\beta$、支线间换乘占比 $\sigma_{12}$、支线周转差余数 | `ratio_1_1_even`（1:1 均匀主干）/ `ratio_2_1_clustered`（2:1 偏主支线）/ `ratio_2_1_balanced`（2:1 折中主干均匀）/ `with_trunk_turnback`（加开主干区间车） |
+| P4 | ★干线核心客流占比 $\sigma_{\text{core}}$、★主/辅支线需求比 $\beta$、分叉站折返权限（0/1）、支线间换乘占比 $\sigma_{12}$、支线周转差余数 | `even_branches`（1:1 均衡双支）/ `asym_branches`（主辅支不等比）/ `branches_plus_trunk_short`（双支 + 干线核心小交路）/ `branches_plus_junction_short`（双支 + 分叉站区间车）/ `main_plus_branch_shuttle`（主支贯通 + 辅支穿梭换乘） |
 | P5 | ★天窗余量比、★主次枢纽价值密度比、末班换乘流分散度 | `catch_all`（全接）/ `catch_priority_subset`（保高密度枢纽子集）/ `curfew_locked`（天窗锁死不可推迟） |
 | P6 | ★客流杠杆比 $\kappa$、★期望延误比 $\bar\Delta / h_B$、下游缓冲吸收比 $R_{\text{rec}}/h_B$ | `no_hold`（准点即走 $c^*=0$）/ `capped_hold`（有限等候 $0 < c^* < \Delta_{\max}$）/ `full_protection`（保底接续） |
 | P7 | ★长距离 OD 占比、★单站跳站省时比、越行站位置偏心度 | `all_local`（全站停）/ `exp_loc_1_1`（快慢 1:1）/ `exp_loc_1_2`（快慢 1:2）/ `skip_hub_only`（仅大站停快车） |

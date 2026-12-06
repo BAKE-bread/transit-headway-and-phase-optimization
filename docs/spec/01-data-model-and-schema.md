@@ -78,9 +78,9 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `patterns[]` | `list` | 交路列表（上限 3 条），每项含：`id`、`stops[]`（有序车站 ID 序列，支持 P7 跳站，首尾须具备 `terminal` 或 `turnback` 角色）、`directions`（默认 `["+", "-"]`）、`service_class`（`full` \| `short_turn` \| `branch_1` \| `branch_2` \| `trunk_only` \| `express` \| `local`） |
-| `periodic_structure` | `object` | 周期开行结构：`cycle_headway`（主周期 $H$ 或候选集合）、`ratios`（各交路每周期班次整数比，如 `{"A(S0-S20)": 2, "A(S0-S31)": 1}`）、`interleaving`（主干发车插序列表） |
-| `fleet` | `object` | `max_trains`（车底数上限，可选）、`evaluate_frontier`（是否按车底数输出帕累托前沿，默认 `true`） |
+| `patterns[]` | `list` | 交路列表（硬上限 **4 条**，见 CR-001），每项含：`id`、`stops[]`（有序车站 ID 序列，支持 P7 跳站，首尾须具备 `terminal` 或 `turnback` 角色；Y 形分叉站 `junction` 仅在显式标有 `turnback` 角色时才允许作为交路起讫点）、`directions`（默认 `["+", "-"]`）、`service_class`（`full` \| `short_turn` \| `branch_primary` \| `branch_secondary` \| `trunk_core_short` \| `junction_turnback` \| `branch_shuttle` \| `express` \| `local`） |
+| `periodic_structure` | `object` | 周期/节拍开行结构：`cycle_headway`（主节拍周期 $T_{\text{cycle}} \in [6, 60]$ min 或候选集合，Y 形常用 10/12/15/20/30/60 min）、`ratios`（各交路每节拍班次整数向量，如 `{"A(S0-S16)": 2, "A(S0-S22)": 1, "A(S0-S6)": 1}`）、`interleaving`（干线发车插序列表） |
+| `fleet` | `object` | `max_trains`（车底数上限，可选）、`shared_pool`（`false` 默认各交路独立配车；`true` 启用始发端共池周期循环，见 CR-003）、`evaluate_frontier`（是否按车底数输出帕累托前沿，默认 `true`） |
 
 ### 3.4 `timetable` 时刻表与物理耦合层
 
@@ -101,9 +101,9 @@
 2. 周期模式下，交路 $p$ 在任意停靠站 $x$ 的正向到发时刻由始发相位 $\phi_p$ 与前方区间运行时分（含附加时分）及停站时分唯一累加得出；其反向始发相位满足：
    $$\phi_p^- \equiv \phi_p^+ + \tau_p^+ + l_{p,\text{end}} \pmod{h_p}$$
    反向在车站 $x$ 的到发时刻由 $\phi_p^-$ 沿反向站序累加得出。
-3. 交路 $p$ 所需车底数（整数阶跃）：
-   $$N_p = \left\lceil \frac{C_p}{h_p} \right\rceil, \qquad N_{\text{total}} = \sum_p N_p$$
-   若多交路在终点站共池周转（仅当 `fleet.shared_pool = true` 时启用），则按总周转时间之和与总频率给出共享下界并由周期车底循环校验。
+3. 交路 $p$ 在节拍周期 $T_{\text{cycle}}$ 内开行 $k_p$ 班时，独立配车（`shared_pool = false`）所需车底数与共池循环（`shared_pool = true`）下界分别为：
+   $$N_p^{\text{ind}} = \left\lceil \frac{k_p C_p}{T_{\text{cycle}}} \right\rceil,\quad N_{\text{ind}} = \sum_p N_p^{\text{ind}},\qquad N_{\text{pool}} = \left\lceil \frac{\sum_p k_p C_p}{T_{\text{cycle}}} \right\rceil$$
+   共池模式下须同步通过周期端点接续（每班车到达始发端并完成最小折返后接续下一可用班次）核验精确车底数（见 CR-003）。
 
 ### 3.5 `demand` 客流需求层
 
@@ -146,7 +146,7 @@
 1. 符号 ID 不符合第 1 节正则，或同一类型内 ID 重复。
 2. 拓扑不合法：`y_branch` 不恰好存在 1 个度为 3 的 `junction` 站；交路起讫站不具备 `terminal` 或 `turnback` 角色；`linear_overtaking` 的快慢车交路不存在具备 `overtaking` 角色的公共停靠站。
 3. 物理参数非法：运行时分、停站时分或步行时间为负；间隔 $\le 0$ 或小于区间 `min_headway`；折返停留小于 `min_turnback`；概率之和不为 `1`（P6）；需求时段不连续或越界。
-4. 规模越界：单实例车站数 $> 30$、枢纽数 $> 4$、交路数 $> 3$、单周期单交路班次 $> 40$（超出项目精确求解边界，拒绝进入在线求解）。
+4. 规模越界：单实例车站数 $> 30$、枢纽数 $> 4$、交路数 $> 4$（CR-001）、单周期干线合计班次 $> 40$、或节拍周期不在 $[6, 60]$ min 区间（周期模式），拒绝进入在线求解。
 
 ### 4.2 合理性警告（Warning，允许求解但界面醒目标注）
 1. 单区间单方向开行频率超过 `42` 列/小时（超出自动化地铁现实极限），或市郊配置超过 `16` 列/小时。

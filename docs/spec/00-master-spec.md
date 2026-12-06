@@ -58,7 +58,7 @@
 1. **统一对象与问题体系**（[01-data-model-and-schema.md](01-data-model-and-schema.md)、[02-subproblems-spec.md](02-subproblems-spec.md)）：
    - 所有子问题共享同一个“一条线的运营方案”数据模型，只通过放开不同的决策变量集合加以区分。
    - 按“拓扑（单站 / 线段 / 结构化线路）× 决策时间尺度（规划 / 时段过渡 / 实时）× 变量类型”组织 P0–P7 与行为叠加层 B。
-   - 全部实例规模约束在真实轨道交通运营区间内（单方向峰值一般 15–30 列/小时，自动化线路上限 42 列/小时；单实例站点 ≤ 30、枢纽 ≤ 4、交路 ≤ 3、周期内班次 ≤ 40）。
+   - 全部实例规模约束在真实轨道交通运营区间内（单方向峰值一般 15–30 列/小时，自动化线路上限 42 列/小时；单实例站点 ≤ 30、枢纽 ≤ 4、交路 ≤ 4、单周期干线合计班次 ≤ 40；详见 [CHANGELOG.md](CHANGELOG.md) CR-001）。
 
 2. **高维共性特征与规则提炼**（[03-rule-extraction-spec.md](03-rule-extraction-spec.md)）：
    - 不满足于“100 个算例给 100 个数值解”。每个子问题定义一组无量纲主导参数，经网格或拉丁超立方采样批量精确求解，输出**结构相图**、**方差敏感度（Sobol 指标）**、**边际价值曲线**与**带覆盖率和遗憾值的规则卡**。
@@ -88,7 +88,7 @@
 | 后台计算 | 独立 Python Worker 进程（`multiprocessing` / `ProcessPoolExecutor`） | **采纳**。避免阻塞 Qt 主线程与 WebView 渲染，支持流式进度回报、中途取消与崩溃隔离 |
 
 > [!IMPORTANT]
-> **Python 版本说明**：现有 `pyproject.toml` 标注 `requires-python >= 3.8`。由于 PySide6、SciPy（含完整 HiGHS MILP 接口）与现代科学计算生态在新版本上更稳定，建议核心包保持 `>= 3.10`，桌面与分析扩展作为 `pyproject.toml` 中的 optional-dependencies（`[analysis]`、`[desktop]`）。
+> **Python 版本说明（CR-002）**：统一面向 `Python >= 3.10`（本机开发与测试采用 `py -3.12`）。核心精确算法保持纯 Python 实现以利可复现与移植，SciPy/HiGHS MILP、PyYAML、分析与桌面外壳通过 `pyproject.toml` 的 optional-dependencies（`[milp]`、`[analysis]`、`[desktop]`）分组管理。
 
 ---
 

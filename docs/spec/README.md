@@ -11,6 +11,7 @@
 | [02-subproblems-spec.md](02-subproblems-spec.md) | P0–P7 与行为叠加层 B 的完整数学定义、物理耦合、求解策略、现实参数区间、基准核验与问题陈述模板 | 已定稿 |
 | [03-rule-extraction-spec.md](03-rule-extraction-spec.md) | 无量纲参数实验设计、结构类别标签、全局敏感度分析、规则卡格式与覆盖率/遗憾值检验、F1–F6 检验计划 | 已定稿 |
 | [04-software-and-ui-spec.md](04-software-and-ui-spec.md) | Web-first 双端架构、技术栈细化、统一消息协议（Web Worker / QWebChannel + Python Worker）、视图矩阵、交互与 i18n | 已定稿 |
+| [CHANGELOG.md](CHANGELOG.md) | 规格变更日志（记录实施中与 v1.0 冲突的边界修订及连锁评估，当前至 v1.1） | 持续维护 |
 
 ## 2. 决策日志摘要
 
