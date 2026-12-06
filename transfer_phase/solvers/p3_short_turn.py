@@ -1,4 +1,4 @@
-"""P3 solver: Short-turn / full-length operating plan optimization."""
+"""P3 solver: Short-turn / full-length operating plan optimization (radial + diametral nested & staggered, CR-004)."""
 
 from __future__ import annotations
 
@@ -25,13 +25,15 @@ class P3GroupMetrics:
 
 @dataclass(frozen=True)
 class P3Solution:
-    turnback_station: Optional[str]
+    turnback_station: Optional[str]          # primary turnback label ("S12" or "S4-S14" for nested/staggered)
+    turnback_stations: Tuple[str, ...]       # all interior turnback stations used
     cycle_period: Fraction
     k_full: int
     k_short: int
+    pattern_trips: Dict[str, int]
     offset_short: Fraction
     layover_short_end: Fraction
-    regime_label: str  # full_only | short_1_1 | short_1_2 | short_2_1
+    regime_label: str  # full_only | short_1_1 | short_1_2 | short_2_1 | staggered_1_1_1
     fleet: FleetSummary
     overlap_tph: Fraction
     outer_tph: Fraction
@@ -54,7 +56,9 @@ class P3OptimizationResult:
     dimensionless_drivers: Dict[str, float]
 
 
-def _classify_p3_regime(k_full: int, k_short: int) -> str:
+def _classify_p3_regime(k_full: int, k_short: int, *, is_staggered: bool = False) -> str:
+    if is_staggered:
+        return "staggered_1_1_1"
     if k_short == 0:
         return "full_only"
     if k_full == k_short:
@@ -71,53 +75,51 @@ def _pattern_departures_in_cycle(cycle: Fraction, count: int, phase: Fraction) -
     return [(phase + i * step) % cycle for i in range(count)]
 
 
-def _od_direction_and_group(
-    stops: Sequence[str],
-    origin: str,
-    dest: str,
-    short_stops: Sequence[str],
-) -> Tuple[str, str]:
-    """Return (direction '+'|'-', group 'overlap'|'outer')."""
-    idx_o = stops.index(origin)
-    idx_d = stops.index(dest)
-    direction = "+" if idx_d > idx_o else "-"
-    short_set = set(short_stops)
-    grp = "overlap" if (origin in short_set and dest in short_set) else "outer"
-    return direction, grp
-
-
-def evaluate_p3_plan(
+def evaluate_p3_multi_plan(
     scenario: OperatingScenario,
     *,
     full_pattern: ServicePatternSpec,
-    short_pattern: Optional[ServicePatternSpec],
+    active_patterns: Sequence[Tuple[ServicePatternSpec, int, Fraction, Optional[Fraction]]],
     cycle_period: Fraction,
-    k_full: int,
-    k_short: int,
-    offset_short: Fraction,
-    layover_short_end: Optional[Fraction] = None,
+    regime_override: Optional[str] = None,
 ) -> P3Solution:
-    """Exact evaluation of a short-turn / full-length periodic plan with Overlay B."""
+    """Exact generalized P3 evaluator supporting radial, diametral nested (S4-S14), and staggered (1:1:1) plans.
+
+    Each item in `active_patterns` is (pattern, trips_in_cycle, origin_phase, layover_end_override).
+    """
     infra = scenario.infrastructure
     st_map = infra.station_map()
-    kin_full = compute_pattern_kinematics(infra, full_pattern)
-    kinematics: Dict[str, PatternKinematics] = {full_pattern.id: kin_full}
+    full_stops = full_pattern.stops
+    full_ends = {full_stops[0], full_stops[-1]}
 
-    deps_full = _pattern_departures_in_cycle(cycle_period, k_full, Fraction(0))
-    pat_deps: Dict[str, List[Fraction]] = {full_pattern.id: deps_full}
+    kinematics: Dict[str, PatternKinematics] = {}
+    pat_deps: Dict[str, List[Fraction]] = {}
+    pat_trips: Dict[str, int] = {}
+    used_patterns: List[ServicePatternSpec] = []
+    tb_set: List[str] = []
 
-    kin_short: Optional[PatternKinematics] = None
-    deps_short: List[Fraction] = []
-    tb_station: Optional[str] = None
-    l_short_end = Fraction(0)
-    if short_pattern is not None and k_short > 0:
-        tb_station = short_pattern.stops[-1] if short_pattern.stops[0] == full_pattern.stops[0] else short_pattern.stops[0]
-        min_tb = st_map[short_pattern.stops[-1]].min_turnback or Fraction(3)
-        l_short_end = min_tb if layover_short_end is None else layover_short_end
-        kin_short = compute_pattern_kinematics(infra, short_pattern, layover_end=l_short_end)
-        kinematics[short_pattern.id] = kin_short
-        deps_short = _pattern_departures_in_cycle(cycle_period, k_short, offset_short)
-        pat_deps[short_pattern.id] = deps_short
+    k_full = 0
+    k_short = 0
+    offset_short = Fraction(0)
+    layover_short_end = Fraction(0)
+
+    for pat, k, phase, l_end in active_patterns:
+        if k <= 0:
+            continue
+        kin = compute_pattern_kinematics(infra, pat, layover_end=l_end)
+        kinematics[pat.id] = kin
+        pat_deps[pat.id] = _pattern_departures_in_cycle(cycle_period, k, phase)
+        pat_trips[pat.id] = k
+        used_patterns.append(pat)
+        if pat.id == full_pattern.id:
+            k_full = k
+        else:
+            k_short += k
+            offset_short = phase % cycle_period
+            layover_short_end = kin.layover_end
+            for end_st in (pat.stops[0], pat.stops[-1]):
+                if end_st not in full_ends and end_st not in tb_set:
+                    tb_set.append(end_st)
 
     fleet = compute_periodic_fleet(
         cycle_period,
@@ -126,59 +128,86 @@ def evaluate_p3_plan(
         shared_pool=scenario.service_plan.fleet.shared_pool,
     )
 
-    # Check feasibility: fleet, min tracking headway, min segment freq, turnback capacity
     feasible = True
     if scenario.service_plan.fleet.max_trains is not None and fleet.active_fleet > scenario.service_plan.fleet.max_trains:
         feasible = False
 
-    overlap_tph = Fraction(60) * (k_full + k_short) / cycle_period
-    outer_tph = Fraction(60) * k_full / cycle_period
+    # Segment frequencies and interior turnback capacities (checks BOTH endpoints for diametral nested!)
+    seg_trips: Dict[Tuple[str, str], int] = {}
+    tb_trips: Dict[str, int] = {}
+    for pat in used_patterns:
+        k = pat_trips[pat.id]
+        for a, b in zip(pat.stops, pat.stops[1:]):
+            ek = tuple(sorted((a, b)))
+            seg_trips[ek] = seg_trips.get(ek, 0) + k
+        for end_st in (pat.stops[0], pat.stops[-1]):
+            if end_st not in full_ends:
+                tb_trips[end_st] = tb_trips.get(end_st, 0) + k
 
-    # Check segment frequencies and min headway on overlap
-    short_edges = set()
-    if short_pattern is not None and k_short > 0:
-        for a, b in zip(short_pattern.stops, short_pattern.stops[1:]):
-            short_edges.add(tuple(sorted((a, b))))
-        if tb_station is not None:
-            tb_cap = st_map[tb_station].turnback_max_tph
-            if tb_cap is not None and Fraction(60) * k_short / cycle_period > tb_cap:
-                feasible = False
+    for st_id, cnt in tb_trips.items():
+        if "turnback" not in st_map[st_id].roles:
+            feasible = False
+        cap = st_map[st_id].turnback_max_tph
+        if cap is not None and Fraction(60) * cnt / cycle_period > cap:
+            feasible = False
 
+    max_seg_k = 0
+    min_seg_k = 10**9
     for seg in infra.segments:
-        ekey = tuple(sorted((seg.from_station, seg.to_station)))
-        tph_here = overlap_tph if ekey in short_edges else outer_tph
+        ek = tuple(sorted((seg.from_station, seg.to_station)))
+        cnt = seg_trips.get(ek, 0)
+        max_seg_k = max(max_seg_k, cnt)
+        min_seg_k = min(min_seg_k, cnt)
+        tph_here = Fraction(60) * cnt / cycle_period
         if tph_here < seg.min_freq_tph_fwd or tph_here < seg.min_freq_tph_bwd:
             feasible = False
 
-    # Forward & backward overlap departure schedules at shared anchor station
-    anchor = short_pattern.stops[0] if (short_pattern is not None and k_short > 0) else full_pattern.stops[0]
+    overlap_tph = Fraction(60) * max_seg_k / cycle_period
+    outer_tph = Fraction(60) * (min_seg_k if min_seg_k < 10**9 else k_full) / cycle_period
+
+    # Common core station set: intersection of all active patterns' stop sets
+    core_set = set(full_stops)
+    for pat in used_patterns:
+        core_set &= set(pat.stops)
+    core_ordered = [s for s in full_stops if s in core_set]
+    anchor = core_ordered[len(core_ordered) // 2] if core_ordered else full_stops[0]
+
     fwd_all: List[Fraction] = []
     bwd_all: List[Fraction] = []
-    for d in deps_full:
-        fc, bc = kin_full.station_times(anchor, d)
-        fwd_all.append(fc.departure % cycle_period)
-        bwd_all.append(bc.departure % cycle_period)
-    if kin_short is not None:
-        for d in deps_short:
-            fc, bc = kin_short.station_times(anchor, d)
+    for pat in used_patterns:
+        kin = kinematics[pat.id]
+        if anchor not in kin.stops:
+            continue
+        for d in pat_deps[pat.id]:
+            fc, bc = kin.station_times(anchor, d)
             fwd_all.append(fc.departure % cycle_period)
             bwd_all.append(bc.departure % cycle_period)
 
     st_fwd = evaluate_headway_stats(cycle_period, fwd_all, scenario.behavior.arrival)
     st_bwd = evaluate_headway_stats(cycle_period, bwd_all, scenario.behavior.arrival)
-
     min_h_req = max((s.min_headway for s in infra.segments), default=Fraction(2))
     if (st_fwd.gaps and min(st_fwd.gaps) < min_h_req) or (st_bwd.gaps and min(st_bwd.gaps) < min_h_req):
         feasible = False
 
-    # Evaluate OD blocks with Overlay B
+    # Precompute all physical train runs in cycle
+    trip_records: List[Tuple[str, str, Dict[str, Tuple[Fraction, Fraction]]]] = []
+    for pat in used_patterns:
+        kin = kinematics[pat.id]
+        for d in pat_deps[pat.id]:
+            fwd_map: Dict[str, Tuple[Fraction, Fraction]] = {}
+            bwd_map: Dict[str, Tuple[Fraction, Fraction]] = {}
+            for st in kin.stops:
+                fc, bc = kin.station_times(st, d)
+                fwd_map[st] = (fc.arrival, fc.departure)
+                bwd_map[st] = (bc.arrival, bc.departure)
+            trip_records.append((pat.id, "+", fwd_map))
+            trip_records.append((pat.id, "-", bwd_map))
+
     weights = scenario.optimization.weights
     arr_beh = scenario.behavior.arrival
     ch_beh = scenario.behavior.choice
-    short_stops_tuple = short_pattern.stops if (short_pattern is not None and k_short > 0) else ()
-    full_stops = full_pattern.stops
+    walk_tb = Fraction(1, 2)  # same-platform transfer at interior turnback
 
-    # Pre-cache station departures per pattern and direction
     grp_totals: Dict[str, Dict[str, Fraction]] = {
         "overlap": {"q": Fraction(0), "gen": Fraction(0), "gen_nc": Fraction(0), "wait": Fraction(0), "ride": Fraction(0), "reroute": Fraction(0), "p90": Fraction(0), "max_w": Fraction(0)},
         "outer": {"q": Fraction(0), "gen": Fraction(0), "gen_nc": Fraction(0), "wait": Fraction(0), "ride": Fraction(0), "reroute": Fraction(0), "p90": Fraction(0), "max_w": Fraction(0)},
@@ -188,78 +217,54 @@ def evaluate_p3_plan(
         vol = blk.rate * (blk.t_end - blk.t_start)
         if vol <= 0 or blk.origin == blk.dest:
             continue
-        direction, grp = _od_direction_and_group(full_stops, blk.origin, blk.dest, short_stops_tuple)
+        grp = "overlap" if (blk.origin in core_set and blk.dest in core_set) else "outer"
+        idx_o = full_stops.index(blk.origin)
+        idx_d = full_stops.index(blk.dest)
 
-        # Build direct ServiceOptions
         direct_opts: List[ServiceOption] = []
-        for d in deps_full:
-            fo, bo = kin_full.station_times(blk.origin, d)
-            fd, bd = kin_full.station_times(blk.dest, d)
-            dep_t = fo.departure if direction == "+" else bo.departure
-            arr_t = fd.arrival if direction == "+" else bd.arrival
-            ride = arr_t - dep_t
-            direct_opts.append(ServiceOption(dep_t % cycle_period, weights.ride * ride, False, ride))
+        for _pid, _dir, cmap in trip_records:
+            if blk.origin in cmap and blk.dest in cmap and cmap[blk.origin][1] < cmap[blk.dest][0]:
+                dep_o = cmap[blk.origin][1]
+                ride = cmap[blk.dest][0] - dep_o
+                direct_opts.append(ServiceOption(dep_o % cycle_period, weights.ride * ride, False, ride))
 
+        # Overlay B: transfer at ANY interior turnback lying strictly between origin and dest
         transfer_opts: List[ServiceOption] = []
-        if kin_short is not None and short_pattern is not None:
-            s_set = set(short_pattern.stops)
-            if blk.origin in s_set and blk.dest in s_set:
-                for d in deps_short:
-                    fo, bo = kin_short.station_times(blk.origin, d)
-                    fd, bd = kin_short.station_times(blk.dest, d)
-                    dep_t = fo.departure if direction == "+" else bo.departure
-                    arr_t = fd.arrival if direction == "+" else bd.arrival
-                    ride = arr_t - dep_t
-                    direct_opts.append(ServiceOption(dep_t % cycle_period, weights.ride * ride, False, ride))
-            elif blk.origin in s_set and blk.dest not in s_set and tb_station is not None and tb_station in s_set:
-                # Possible Overlay B transfer: board short-turn to tb_station, wait for next full train to dest
-                # Only meaningful if moving toward tb_station
-                idx_o = full_stops.index(blk.origin)
-                idx_d = full_stops.index(blk.dest)
-                idx_tb = full_stops.index(tb_station)
-                if (idx_o < idx_tb < idx_d) or (idx_d < idx_tb < idx_o):
-                    # Next full-train departures at tb_station in same direction
-                    full_tb_deps = sorted(
-                        (
-                            (kin_full.station_times(tb_station, df)[0 if direction == "+" else 1].departure % cycle_period)
-                            for df in deps_full
-                        )
+        if ch_beh.allow_branch_transfer and tb_set:
+            for x_st in tb_set:
+                idx_x = full_stops.index(x_st)
+                if not ((idx_o < idx_x < idx_d) or (idx_d < idx_x < idx_o)):
+                    continue
+                leg2_deps: List[Tuple[Fraction, Fraction]] = []
+                leg1_runs: List[Tuple[Fraction, Fraction, Fraction]] = []
+                for _pid, _dir, cmap in trip_records:
+                    if blk.origin in cmap and x_st in cmap and blk.dest not in cmap and cmap[blk.origin][1] < cmap[x_st][0]:
+                        leg1_runs.append((cmap[blk.origin][1], cmap[x_st][0], cmap[x_st][0] - cmap[blk.origin][1]))
+                    if x_st in cmap and blk.dest in cmap and cmap[x_st][1] < cmap[blk.dest][0]:
+                        leg2_deps.append((cmap[x_st][1] % cycle_period, cmap[blk.dest][0] - cmap[x_st][1]))
+                if not leg1_runs or not leg2_deps:
+                    continue
+                leg2_deps.sort(key=lambda x: x[0])
+                for dep_o, arr_x, ride1 in leg1_runs:
+                    ready = (arr_x + walk_tb) % cycle_period
+                    chosen = None
+                    for dx, r2 in leg2_deps:
+                        if dx >= ready:
+                            chosen = (dx - ready, r2)
+                            break
+                    if chosen is None:
+                        dx, r2 = leg2_deps[0]
+                        chosen = (dx + cycle_period - ready, r2)
+                    w2, ride2 = chosen
+                    tot_ride = ride1 + ride2
+                    fixed_c = weights.ride * tot_ride + weights.walk * walk_tb + weights.transfer_penalty + weights.wait * w2
+                    transfer_opts.append(
+                        ServiceOption(dep_o % cycle_period, fixed_c, True, tot_ride, transfer_wait=w2, walk_time=walk_tb)
                     )
-                    # Full train ride tb -> dest
-                    tb_call = kin_full.station_times(tb_station, Fraction(0))[0 if direction == "+" else 1]
-                    dst_call = kin_full.station_times(blk.dest, Fraction(0))[0 if direction == "+" else 1]
-                    ride_leg2 = dst_call.arrival - tb_call.departure
-                    walk_tb = Fraction(1, 2)  # same-platform transfer at turnback station
-                    for d in deps_short:
-                        o_call = kin_short.station_times(blk.origin, d)[0 if direction == "+" else 1]
-                        x_call = kin_short.station_times(tb_station, d)[0 if direction == "+" else 1]
-                        ride_leg1 = x_call.arrival - o_call.departure
-                        ready = (x_call.arrival + walk_tb) % cycle_period
-                        # Next full train at tb_station
-                        nxt_w = None
-                        for ft in full_tb_deps:
-                            if ft >= ready:
-                                nxt_w = ft - ready
-                                break
-                        if nxt_w is None:
-                            nxt_w = full_tb_deps[0] + cycle_period - ready
-                        tot_ride = ride_leg1 + ride_leg2
-                        fixed_c = (
-                            weights.ride * tot_ride
-                            + weights.walk * walk_tb
-                            + weights.transfer_penalty
-                            + weights.wait * nxt_w
-                        )
-                        transfer_opts.append(
-                            ServiceOption(
-                                dep_time=o_call.departure % cycle_period,
-                                fixed_cost=fixed_c,
-                                is_transfer=True,
-                                ride_time=tot_ride,
-                                transfer_wait=nxt_w,
-                                walk_time=walk_tb,
-                            )
-                        )
+
+        if not direct_opts and not transfer_opts:
+            feasible = False
+            continue
 
         res = evaluate_od_with_choice(cycle_period, direct_opts, transfer_opts, weights, arr_beh, ch_beh)
         h_stats = evaluate_headway_stats(cycle_period, [o.dep_time for o in direct_opts], arr_beh)
@@ -297,20 +302,24 @@ def evaluate_p3_plan(
     mean_gen = (grp_totals["overlap"]["gen"] + grp_totals["outer"]["gen"]) / total_q if total_q > 0 else Fraction(0)
     mean_gen_nc = (grp_totals["overlap"]["gen_nc"] + grp_totals["outer"]["gen_nc"]) / total_q if total_q > 0 else Fraction(0)
 
-    # Train-minutes per hour (proxy for train-km proportional to operating time)
-    t_min_hr = Fraction(60) * (
-        k_full * (kin_full.fwd_run_total + kin_full.bwd_run_total)
-        + (k_short * (kin_short.fwd_run_total + kin_short.bwd_run_total) if kin_short is not None else Fraction(0))
+    t_min_hr = Fraction(60) * sum(
+        (pat_trips[p.id] * (kinematics[p.id].fwd_run_total + kinematics[p.id].bwd_run_total) for p in used_patterns),
+        Fraction(0),
     ) / cycle_period
 
+    tb_label = "-".join(tb_set) if tb_set else None
+    regime = regime_override or _classify_p3_regime(k_full, k_short, is_staggered=(len(used_patterns) >= 3))
+
     return P3Solution(
-        turnback_station=tb_station,
+        turnback_station=tb_label,
+        turnback_stations=tuple(tb_set),
         cycle_period=cycle_period,
         k_full=k_full,
         k_short=k_short,
-        offset_short=offset_short % cycle_period if k_short > 0 else Fraction(0),
-        layover_short_end=l_short_end,
-        regime_label=_classify_p3_regime(k_full, k_short),
+        pattern_trips=pat_trips,
+        offset_short=offset_short,
+        layover_short_end=layover_short_end,
+        regime_label=regime,
         fleet=fleet,
         overlap_tph=overlap_tph,
         outer_tph=outer_tph,
@@ -325,25 +334,65 @@ def evaluate_p3_plan(
     )
 
 
+def evaluate_p3_plan(
+    scenario: OperatingScenario,
+    *,
+    full_pattern: ServicePatternSpec,
+    short_pattern: Optional[ServicePatternSpec],
+    cycle_period: Fraction,
+    k_full: int,
+    k_short: int,
+    offset_short: Fraction,
+    layover_short_end: Optional[Fraction] = None,
+) -> P3Solution:
+    """Backward-compatible single short-turn wrapper around `evaluate_p3_multi_plan`."""
+    active: List[Tuple[ServicePatternSpec, int, Fraction, Optional[Fraction]]] = [
+        (full_pattern, k_full, Fraction(0), None)
+    ]
+    if short_pattern is not None and k_short > 0:
+        active.append((short_pattern, k_short, offset_short, layover_short_end))
+    return evaluate_p3_multi_plan(
+        scenario,
+        full_pattern=full_pattern,
+        active_patterns=active,
+        cycle_period=cycle_period,
+    )
+
+
 def optimize_p3(
     scenario: OperatingScenario,
     *,
-    ratio_candidates: Sequence[Tuple[int, int]] = ((1, 0), (1, 1), (1, 2), (2, 1)),
+    ratio_candidates: Sequence[Tuple[int, int]] = ((1, 0), (1, 1), (1, 2), (2, 1), (3, 2)),
     offset_step: Optional[Fraction] = None,
+    include_staggered: bool = True,
 ) -> P3OptimizationResult:
-    """Exact optimization over turnback station, ratio, cycle headway, offset, and short layover."""
+    """Exact optimization over radial, diametral nested (S4-S14), and staggered (1:1:1) short-turn plans."""
     infra = scenario.infrastructure
+    st_map = infra.station_map()
     full_pat = next(p for p in scenario.service_plan.patterns if p.service_class == "full")
     short_pats = [p for p in scenario.service_plan.patterns if p.service_class == "short_turn"]
-    # Also auto-discover interior turnback stations if not explicitly listed as short_turn patterns
+
+    # Auto-discover interior turnback patterns if none explicitly supplied
     if not short_pats:
-        st_map = infra.station_map()
-        for idx, s in enumerate(full_pat.stops):
-            if 0 < idx < len(full_pat.stops) - 1 and "turnback" in st_map[s].roles:
+        interior_tbs = [s for s in full_pat.stops[1:-1] if "turnback" in st_map[s].roles]
+        for s in interior_tbs:
+            idx = full_pat.stops.index(s)
+            short_pats.append(
+                ServicePatternSpec(
+                    id=f"A({full_pat.stops[0]}-{s})",
+                    stops=full_pat.stops[: idx + 1],
+                    directions=("+", "-"),
+                    service_class="short_turn",
+                )
+            )
+        if len(interior_tbs) >= 2:
+            i_l = full_pat.stops.index(interior_tbs[0])
+            i_r = full_pat.stops.index(interior_tbs[-1])
+            if i_r > i_l:
                 short_pats.append(
                     ServicePatternSpec(
-                        id=f"A({full_pat.stops[0]}-{s})",
-                        stops=full_pat.stops[: idx + 1],
+                        id=f"A({interior_tbs[0]}-{interior_tbs[-1]})",
+                        stops=full_pat.stops[i_l : i_r + 1],
                         directions=("+", "-"),
                         service_class="short_turn",
                     )
@@ -354,7 +403,6 @@ def optimize_p3(
     cycles = ps.cycle_candidates if ps.cycle_candidates else ((ps.cycle_headway,) if ps.cycle_headway else (Fraction(12),))
     step = offset_step or Fraction(1, 2)
 
-    # Baseline: single full-length pattern at baseline cycle_headway
     base_cycle = ps.cycle_headway or cycles[0]
     base_kf = int(scenario.optimization.baseline.get("k_full", 1))
     base_ks = int(scenario.optimization.baseline.get("k_short", 0))
@@ -369,8 +417,10 @@ def optimize_p3(
     )
 
     candidates: List[P3Solution] = []
+    kin_f = compute_pattern_kinematics(infra, full_pat)
+
     for cycle in cycles:
-        # 1. Full-only options (k_short = 0)
+        # 1. Full-only options
         for kf in (1, 2, 3, 4):
             if (kf, 0) in ratio_candidates or kf <= 2:
                 sol = evaluate_p3_plan(
@@ -385,28 +435,27 @@ def optimize_p3(
                 if sol.feasible:
                     candidates.append(sol)
 
-        # 2. Short-turn combinations
+        # 2. Single short-turn (radial OR diametral nested S_L-S_R)
         for sp in short_pats:
-            st_map = infra.station_map()
             min_tb = st_map[sp.stops[-1]].min_turnback or Fraction(3)
-            kin_f = compute_pattern_kinematics(infra, full_pat)
             kin_s0 = compute_pattern_kinematics(infra, sp)
+            # Offset of full train at short pattern's start station S_L
+            f_at_start = kin_f.fwd_call(sp.stops[0]).departure
+            # Right-tail turnaround coupling at sp.stops[-1]
+            f_at_end_bwd = kin_f.fwd_run_total + kin_f.layover_end + kin_f.bwd_call(sp.stops[-1]).departure
+            s_at_end_bwd0 = f_at_start + kin_s0.fwd_run_total + min_tb
+
             for kf, ks in ratio_candidates:
-                if ks == 0 or kf == 0:
+                if ks == 0 or kf == 0 or kf + ks > 40:
                     continue
-                if kf + ks > 40:
-                    continue
-                # Symmetrized analytical offset + fine grid over [0, cycle / max(kf, ks))
                 period_sym = cycle / max(kf, ks)
-                offsets = {cycle / (kf + ks)}
+                # Anchor offsets relative to full train passing sp.stops[0]
+                offsets = {(f_at_start + cycle / (kf + ks)) % period_sym}
                 v = Fraction(0)
                 while v < period_sym:
                     offsets.add(v)
                     v += step
-                # Candidate short layovers: min_tb and layover that aligns backward offset with forward offset
-                delta_fwd = kin_f.fwd_run_total - kin_s0.fwd_run_total
-                # Backward relative shift is (kin_s.fwd + l_s) - (kin_f.fwd + l_f) mod period_sym
-                target_l = min_tb + ((kin_f.fwd_run_total + kin_f.layover_end - kin_s0.fwd_run_total - min_tb) % period_sym)
+                target_l = min_tb + ((f_at_end_bwd - s_at_end_bwd0) % period_sym)
                 layover_cands = sorted({min_tb, target_l})
 
                 best_local: Optional[P3Solution] = None
@@ -429,6 +478,42 @@ def optimize_p3(
                 if best_local is not None:
                     candidates.append(best_local)
 
+        # 3. Diametral staggered overlapping 1:1:1 (A-E : A-D : B-E), inspired by LEGACY/交路测试.txt (CR-004)
+        if include_staggered:
+            nested = [sp for sp in short_pats if sp.stops[0] != full_pat.stops[0] and sp.stops[-1] != full_pat.stops[-1]]
+            for sp in nested:
+                s_left, s_right = sp.stops[0], sp.stops[-1]
+                idx_l = full_pat.stops.index(s_left)
+                idx_r = full_pat.stops.index(s_right)
+                pat_left = ServicePatternSpec(
+                    id=f"A({full_pat.stops[0]}-{s_right})",
+                    stops=full_pat.stops[: idx_r + 1],
+                    directions=("+", "-"),
+                    service_class="short_turn",
+                )
+                pat_right = ServicePatternSpec(
+                    id=f"A({s_left}-{full_pat.stops[-1]})",
+                    stops=full_pat.stops[idx_l:],
+                    directions=("+", "-"),
+                    service_class="short_turn",
+                )
+                f_at_l = kin_f.fwd_call(s_left).departure
+                # Space 3 departures evenly in core: full at 0, pat_left at T/3, pat_right aligned at (f_at_l + 2T/3)
+                for p1, p2 in ((cycle / 3, (f_at_l + 2 * cycle / 3) % cycle), (2 * cycle / 3, (f_at_l + cycle / 3) % cycle)):
+                    sol = evaluate_p3_multi_plan(
+                        scenario,
+                        full_pattern=full_pat,
+                        active_patterns=[
+                            (full_pat, 1, Fraction(0), None),
+                            (pat_left, 1, p1, None),
+                            (pat_right, 1, p2, None),
+                        ],
+                        cycle_period=cycle,
+                        regime_override="staggered_1_1_1",
+                    )
+                    if sol.feasible:
+                        candidates.append(sol)
+
     if not candidates:
         raise ValueError("P3 在当前车底与区间频率约束下无可行方案")
 
@@ -449,13 +534,11 @@ def optimize_p3(
 
     best = min(candidates, key=lambda s: (s.mean_generalized, s.fleet.active_fleet))
 
-    # Dimensionless drivers (eta_q, eta_L, turnaround_diff_ratio)
     ref_sp = short_pats[0] if short_pats else None
     eta_q = 0.0
     eta_L = 0.0
     dt_mod = 0.0
     if ref_sp is not None:
-        kin_f = compute_pattern_kinematics(infra, full_pat)
         kin_s = compute_pattern_kinematics(infra, ref_sp)
         eta_L = float((kin_f.fwd_run_total - kin_s.fwd_run_total) / kin_f.fwd_run_total) if kin_f.fwd_run_total > 0 else 0.0
         dt_mod = float(((kin_f.turnaround_time - kin_s.turnaround_time) % best.cycle_period) / best.cycle_period)

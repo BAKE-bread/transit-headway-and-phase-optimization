@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p7_express_local",
+    "problem_type": "P7",
+    "scale_profile": "suburban_rail",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "summary": "15 站市郊长线 A（S0-S14）含中点越行站 S7 与主要枢纽 S4/S10 的快慢车停站与越行基准算例"
+  },
+  "infrastructure": {
+    "topology_type": "linear_overtaking",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 5},
+      {"id": "S1", "roles": [], "min_dwell": "1/2"},
+      {"id": "S2", "roles": [], "min_dwell": "1/2"},
+      {"id": "S3", "roles": [], "min_dwell": "1/2"},
+      {"id": "S4", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S5", "roles": [], "min_dwell": "1/2"},
+      {"id": "S6", "roles": [], "min_dwell": "1/2"},
+      {"id": "S7", "roles": ["hub", "overtaking"], "min_dwell": "1/2", "overtaking_clear_time": "3/2"},
+      {"id": "S8", "roles": [], "min_dwell": "1/2"},
+      {"id": "S9", "roles": [], "min_dwell": "1/2"},
+      {"id": "S10", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S11", "roles": [], "min_dwell": "1/2"},
+      {"id": "S12", "roles": [], "min_dwell": "1/2"},
+      {"id": "S13", "roles": [], "min_dwell": "1/2"},
+      {"id": "S14", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 5}
+    ],
+    "segments": [
+      {"from": "S0", "to": "S1", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S1", "to": "S2", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S2", "to": "S3", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S3", "to": "S4", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S4", "to": "S5", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S5", "to": "S6", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S6", "to": "S7", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S7", "to": "S8", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S8", "to": "S9", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S9", "to": "S10", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S10", "to": "S11", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S11", "to": "S12", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S12", "to": "S13", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S13", "to": "S14", "min_run_fwd": 3, "min_run_bwd": 3, "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4}
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {
+        "id": "A(S0-S14)_loc",
+        "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10","S11","S12","S13","S14"],
+        "directions": ["+", "-"],
+        "service_class": "local"
+      },
+      {
+        "id": "A(S0-S14)_exp",
+        "stops": ["S0","S4","S7","S10","S14"],
+        "directions": ["+", "-"],
+        "service_class": "express"
+      }
+    ],
+    "periodic_structure": {
+      "cycle_headway": 20,
+      "cycle_candidates": [15, 20, 30],
+      "ratios": {"A(S0-S14)_loc": 2}
+    },
+    "fleet": {"max_trains": 16, "shared_pool": false, "evaluate_frontier": true}
+  },
+  "timetable": {
+    "mode": "periodic",
+    "direction_coupling": "physical",
+    "periodic": {"skip_saving_per_stop": 1}
+  },
+  "demand": {
+    "od_blocks": [
+      {"t_start": 0, "t_end": 60, "origin": "S0", "dest": "S14", "rate": 24},
+      {"t_start": 0, "t_end": 60, "origin": "S14", "dest": "S0", "rate": 22},
+      {"t_start": 0, "t_end": 60, "origin": "S0", "dest": "S10", "rate": 14},
+      {"t_start": 0, "t_end": 60, "origin": "S4", "dest": "S14", "rate": 14},
+      {"t_start": 0, "t_end": 60, "origin": "S0", "dest": "S7", "rate": 10},
+      {"t_start": 0, "t_end": 60, "origin": "S2", "dest": "S11", "rate": 6},
+      {"t_start": 0, "t_end": 60, "origin": "S3", "dest": "S8", "rate": 5},
+      {"t_start": 0, "t_end": 60, "origin": "S5", "dest": "S12", "rate": 5}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["express_stops", "ratios", "offset", "overtake_dwell"],
+    "weights": {"wait": "3/2", "ride": 1, "walk": "3/2", "transfer_penalty": 3},
+    "baseline": {"k_local": 2}
+  }
+}

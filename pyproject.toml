@@ -24,6 +24,7 @@ packages = [
     "transfer_phase.schema",
     "transfer_phase.eval",
     "transfer_phase.solvers",
+    "transfer_phase.analysis",
     "transfer_phase_examples",
 ]
 

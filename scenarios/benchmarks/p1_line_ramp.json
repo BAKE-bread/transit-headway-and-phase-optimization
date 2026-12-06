@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p1_line_ramp",
+    "problem_type": "P1",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": 2,
+    "horizon": 90,
+    "summary": "13 站线段 A（S0-S12）在 90 分钟平峰转高峰时窗内含全线累计运行滞后与 FIFO 车底约束的非周期发车基准算例"
+  },
+  "infrastructure": {
+    "topology_type": "linear",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4},
+      {"id": "S1", "roles": [], "min_dwell": "1/2"},
+      {"id": "S2", "roles": [], "min_dwell": "1/2"},
+      {"id": "S3", "roles": [], "min_dwell": "1/2"},
+      {"id": "S4", "roles": [], "min_dwell": "1/2"},
+      {"id": "S5", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S6", "roles": [], "min_dwell": "1/2"},
+      {"id": "S7", "roles": [], "min_dwell": "1/2"},
+      {"id": "S8", "roles": [], "min_dwell": "1/2"},
+      {"id": "S9", "roles": [], "min_dwell": "1/2"},
+      {"id": "S10", "roles": [], "min_dwell": "1/2"},
+      {"id": "S11", "roles": [], "min_dwell": "1/2"},
+      {"id": "S12", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4}
+    ],
+    "segments": [
+      {"from": "S0", "to": "S1", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S1", "to": "S2", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S2", "to": "S3", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S3", "to": "S4", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S4", "to": "S5", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S5", "to": "S6", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S6", "to": "S7", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S7", "to": "S8", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S8", "to": "S9", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S9", "to": "S10", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S10", "to": "S11", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S11", "to": "S12", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2}
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {"id": "A(S0-S12)", "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10","S11","S12"], "directions": ["+", "-"], "service_class": "full"}
+    ],
+    "fleet": {"max_trains": 12, "shared_pool": false, "evaluate_frontier": true}
+  },
+  "timetable": {
+    "mode": "aperiodic",
+    "direction_coupling": "physical",
+    "aperiodic": {
+      "step": 2,
+      "min_headway": 4,
+      "max_headway": 12,
+      "trip_budget": 15
+    }
+  },
+  "demand": {
+    "od_blocks": [
+      {"t_start": 0, "t_end": 30, "origin": "S0", "dest": "S10", "rate": 2},
+      {"t_start": 30, "t_end": 65, "origin": "S0", "dest": "S10", "rate": 6},
+      {"t_start": 65, "t_end": 120, "origin": "S0", "dest": "S10", "rate": 2},
+      {"t_start": 0, "t_end": 35, "origin": "S3", "dest": "S11", "rate": 3},
+      {"t_start": 35, "t_end": 75, "origin": "S3", "dest": "S11", "rate": 10},
+      {"t_start": 75, "t_end": 120, "origin": "S3", "dest": "S11", "rate": 3},
+      {"t_start": 0, "t_end": 40, "origin": "S5", "dest": "S12", "rate": 4},
+      {"t_start": 40, "t_end": 78, "origin": "S5", "dest": "S12", "rate": 22},
+      {"t_start": 78, "t_end": 120, "origin": "S5", "dest": "S12", "rate": 4},
+      {"t_start": 0, "t_end": 45, "origin": "S8", "dest": "S12", "rate": 2},
+      {"t_start": 45, "t_end": 85, "origin": "S8", "dest": "S12", "rate": 9},
+      {"t_start": 85, "t_end": 120, "origin": "S8", "dest": "S12", "rate": 2}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["departures"],
+    "weights": {"wait": 1, "ride": 0, "walk": 0, "transfer_penalty": 0},
+    "baseline": {
+      "departures": [6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90]
+    }
+  }
+}

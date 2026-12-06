@@ -1,0 +1,381 @@
+{
+  "problem_type": "P2",
+  "axes_2d": [
+    {
+      "name": "rho",
+      "values": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9,
+        1.0
+      ]
+    },
+    {
+      "name": "gamma",
+      "values": [
+        0.02,
+        0.098,
+        0.176,
+        0.254,
+        0.332,
+        0.41,
+        0.488,
+        0.566,
+        0.644,
+        0.722,
+        0.8
+      ]
+    }
+  ],
+  "regime_grid": [
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "add_supplement",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "sync_all",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_dir",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub",
+    "favor_major_hub"
+  ],
+  "sobol_indices": [
+    {
+      "param": "rho",
+      "s1": 0.7676,
+      "st": 0.7642,
+      "interaction_gap": 0.0,
+      "strongly_coupled": false
+    },
+    {
+      "param": "hub_ratio",
+      "s1": 0.2189,
+      "st": 0.1952,
+      "interaction_gap": 0.0,
+      "strongly_coupled": false
+    },
+    {
+      "param": "gamma",
+      "s1": 0.0251,
+      "st": 0.0062,
+      "interaction_gap": 0.0,
+      "strongly_coupled": false
+    }
+  ],
+  "rule_cards": [
+    {
+      "rule_id": "R-P2-05",
+      "problem_type": "P2",
+      "title": "枢纽权重悬殊时优先对齐主枢纽",
+      "conditions": [
+        {
+          "param": "gamma",
+          "op": ">",
+          "value": 0.243
+        },
+        {
+          "param": "hub_ratio",
+          "op": ">",
+          "value": 1.59
+        },
+        {
+          "param": "rho",
+          "op": ">",
+          "value": 0.148
+        }
+      ],
+      "recommended_regime": "favor_major_hub",
+      "action_summary": "两枢纽客流不对称显著时，相位资源集中对齐主枢纽双向接续。",
+      "validation": {
+        "test_samples": 120,
+        "matched_samples": 46,
+        "coverage": 0.3833,
+        "match_rate": 0.9348,
+        "mean_regret_pct": 0.011,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.481,
+        "grade": "recommended"
+      },
+      "linked_law": "F2",
+      "representative_point": {
+        "rho": 0.538,
+        "gamma": 0.4949,
+        "hub_ratio": 1.9336
+      }
+    },
+    {
+      "rule_id": "R-P2-01",
+      "problem_type": "P2",
+      "title": "低贯通客流下施加运行附加时分凑对称",
+      "conditions": [
+        {
+          "param": "gamma",
+          "op": "<=",
+          "value": 0.243
+        }
+      ],
+      "recommended_regime": "add_supplement",
+      "action_summary": "贯通车上客流相对换乘客流较小时，适度增加区间附加时分换取双向零等待。",
+      "validation": {
+        "test_samples": 120,
+        "matched_samples": 34,
+        "coverage": 0.2833,
+        "match_rate": 0.9706,
+        "mean_regret_pct": 0.0,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.0,
+        "grade": "recommended"
+      },
+      "linked_law": "F2",
+      "representative_point": {
+        "rho": 0.3368,
+        "gamma": 0.1241,
+        "hub_ratio": 1.857
+      }
+    },
+    {
+      "rule_id": "R-P2-02",
+      "problem_type": "P2",
+      "title": "高贯通客流下保持标速并牺牲次要方向",
+      "conditions": [
+        {
+          "param": "gamma",
+          "op": ">",
+          "value": 0.243
+        },
+        {
+          "param": "hub_ratio",
+          "op": "<=",
+          "value": 1.59
+        },
+        {
+          "param": "rho",
+          "op": "<=",
+          "value": 0.542
+        }
+      ],
+      "recommended_regime": "favor_major_dir",
+      "action_summary": "贯通客流大时放慢运行代价过高，应维持标速并用终点折返停留保主方向接续。",
+      "validation": {
+        "test_samples": 120,
+        "matched_samples": 20,
+        "coverage": 0.1667,
+        "match_rate": 0.65,
+        "mean_regret_pct": 0.04,
+        "p95_regret_pct": 0.224,
+        "max_regret_pct": 0.375,
+        "grade": "recommended"
+      },
+      "linked_law": "F2",
+      "representative_point": {
+        "rho": 0.2879,
+        "gamma": 0.5709,
+        "hub_ratio": 1.1662
+      }
+    },
+    {
+      "rule_id": "R-P2-03",
+      "problem_type": "P2",
+      "title": "枢纽权重悬殊时优先对齐主枢纽",
+      "conditions": [
+        {
+          "param": "gamma",
+          "op": ">",
+          "value": 0.243
+        },
+        {
+          "param": "hub_ratio",
+          "op": "<=",
+          "value": 1.59
+        },
+        {
+          "param": "rho",
+          "op": ">",
+          "value": 0.542
+        }
+      ],
+      "recommended_regime": "favor_major_hub",
+      "action_summary": "两枢纽客流不对称显著时，相位资源集中对齐主枢纽双向接续。",
+      "validation": {
+        "test_samples": 120,
+        "matched_samples": 15,
+        "coverage": 0.125,
+        "match_rate": 0.8,
+        "mean_regret_pct": 0.046,
+        "p95_regret_pct": 0.207,
+        "max_regret_pct": 0.69,
+        "grade": "recommended"
+      },
+      "linked_law": "F2",
+      "representative_point": {
+        "rho": 0.7468,
+        "gamma": 0.6312,
+        "hub_ratio": 1.2526
+      }
+    },
+    {
+      "rule_id": "R-P2-04",
+      "problem_type": "P2",
+      "title": "枢纽权重悬殊时优先对齐主枢纽",
+      "conditions": [
+        {
+          "param": "gamma",
+          "op": ">",
+          "value": 0.243
+        },
+        {
+          "param": "hub_ratio",
+          "op": ">",
+          "value": 1.59
+        },
+        {
+          "param": "rho",
+          "op": "<=",
+          "value": 0.148
+        }
+      ],
+      "recommended_regime": "favor_major_hub",
+      "action_summary": "两枢纽客流不对称显著时，相位资源集中对齐主枢纽双向接续。",
+      "validation": {
+        "test_samples": 120,
+        "matched_samples": 5,
+        "coverage": 0.0417,
+        "match_rate": 0.8,
+        "mean_regret_pct": 0.0,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.0,
+        "grade": "recommended"
+      },
+      "linked_law": "F2",
+      "representative_point": {
+        "rho": 0.0959,
+        "gamma": 0.5789,
+        "hub_ratio": 1.9476
+      }
+    }
+  ],
+  "meta": {
+    "grid_points": 121,
+    "sobol_points": 160,
+    "holdout_points": 120,
+    "seed": 2026
+  }
+}

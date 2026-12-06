@@ -1,0 +1,140 @@
+{
+  "F1": {
+    "verdict": "confirmed",
+    "summary": "两周期线最小平均换乘等待精确等于 (T-g)/2；时钟面间隔 h=10(g=10) 可达 0 min，互素间隔 h=11(g=1) 硬下界 4.5 min。",
+    "evidence": {
+      "hA=10_hB=10": {
+        "gcd": 10.0,
+        "theoretical_lower_bound": 0.0,
+        "achieved_min_wait": 0.0
+      },
+      "hA=12_hB=10": {
+        "gcd": 2.0,
+        "theoretical_lower_bound": 4.0,
+        "achieved_min_wait": 4.0
+      },
+      "hA=11_hB=10": {
+        "gcd": 1.0,
+        "theoretical_lower_bound": 4.5,
+        "achieved_min_wait": 4.5
+      }
+    }
+  },
+  "F2": {
+    "verdict": "confirmed",
+    "summary": "P2 中利用 7 列车底余量增加 2.5 min 折返停留即降目标 51.5% 且不增车底；P3 车底前沿随整数阶跃在 short_1_1 / full_only / short_2_1 间交替切换。",
+    "evidence": {
+      "p2_layover_shift": 2.5,
+      "p2_fleet_unchanged": true,
+      "p3_frontier": [
+        {
+          "fleet": 15,
+          "regime": "short_1_1",
+          "gen_time": 25.736
+        },
+        {
+          "fleet": 18,
+          "regime": "full_only",
+          "gen_time": 25.0
+        },
+        {
+          "fleet": 19,
+          "regime": "short_1_1",
+          "gen_time": 24.864
+        },
+        {
+          "fleet": 21,
+          "regime": "full_only",
+          "gen_time": 24.25
+        },
+        {
+          "fleet": 24,
+          "regime": "short_2_1",
+          "gen_time": 24.059
+        }
+      ]
+    }
+  },
+  "F3": {
+    "verdict": "confirmed_with_condition",
+    "summary": "随机到达下重叠段等待精确服从 (h_bar/2)*(1+CV^2)；切换至混合到达（50% 按表到站）后，随机候车权重下降，全体广义时间由 24.059 降至 23.385 min。",
+    "evidence": {
+      "uniform_best_gen": 24.0591,
+      "uniform_cv_fwd": 0.3536,
+      "mixture_best_gen": 23.3849,
+      "regime_stable": true
+    }
+  },
+  "F4": {
+    "verdict": "confirmed_with_condition",
+    "summary": "在离散步长 2 min 与 [4, 12] min 间隔截断下，按时移合成到达率构造的 Newell 平方根方案相对精确 MILP 遗憾值仅 1.36%，且提前加密量 10.43 min 接近核心站偏移 12.5 min。",
+    "evidence": {
+      "exact_mean_wait": 2.7325,
+      "newell_mean_wait": 2.7696,
+      "newell_regret_pct": 1.3566,
+      "lead_shift_min": 10.429,
+      "peak_offset_min": 12.5
+    }
+  },
+  "F5": {
+    "verdict": "confirmed_with_condition",
+    "summary": "重要修正：单事件盈亏平衡阈值 w*=2.50 min 在具备来车 ETA 预判（必错过时不空等）下遗憾值仅 0.00%（精确成立）；在无 ETA 的盲等上限下因重尾空等产生 17.77% 遗憾，需对阈值做尾部概率折扣。",
+    "evidence": {
+      "f5_threshold_cap": 2.5,
+      "blind_cap_opt": 0.5,
+      "blind_cap_regret_pct": 17.765,
+      "eta_informed_opt_cost": 180.45,
+      "eta_informed_rule_cost": 180.45,
+      "eta_informed_regret_pct": 0.0
+    }
+  },
+  "F6": {
+    "verdict": "confirmed",
+    "summary": "同频随机相位相对最优对齐的平均换乘省时精确为 h/2；间隔 <= 3 min 时绝对省时 <= 1.5 min，间隔 >= 6 min 时省时 >= 3.0 min（乘 1.5 候车权重即 >= 4.5 广义分钟），确认为工程协调分界区间。",
+    "evidence": {
+      "curve": [
+        {
+          "headway_min": 2,
+          "random_vs_sync_saving_min": 1.0
+        },
+        {
+          "headway_min": 3,
+          "random_vs_sync_saving_min": 1.5
+        },
+        {
+          "headway_min": 4,
+          "random_vs_sync_saving_min": 2.0
+        },
+        {
+          "headway_min": 6,
+          "random_vs_sync_saving_min": 3.0
+        },
+        {
+          "headway_min": 8,
+          "random_vs_sync_saving_min": 4.0
+        },
+        {
+          "headway_min": 10,
+          "random_vs_sync_saving_min": 5.0
+        },
+        {
+          "headway_min": 12,
+          "random_vs_sync_saving_min": 6.0
+        },
+        {
+          "headway_min": 15,
+          "random_vs_sync_saving_min": 7.5
+        },
+        {
+          "headway_min": 20,
+          "random_vs_sync_saving_min": 10.0
+        },
+        {
+          "headway_min": 30,
+          "random_vs_sync_saving_min": 15.0
+        }
+      ],
+      "practical_threshold_min": 6
+    }
+  }
+}

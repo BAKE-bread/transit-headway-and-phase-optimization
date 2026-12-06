@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p3_diametral_short_turn",
+    "problem_type": "P3",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "summary": "19 站直径线 A（S0-S18）双端低密远郊配中心嵌套小交路 S4-S14 及错位三交路 1:1:1 对照基准算例（CR-004）"
+  },
+  "infrastructure": {
+    "topology_type": "linear_turnback",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4},
+      {"id": "S1", "roles": [], "min_dwell": "1/2"},
+      {"id": "S2", "roles": [], "min_dwell": "1/2"},
+      {"id": "S3", "roles": [], "min_dwell": "1/2"},
+      {"id": "S4", "roles": ["turnback"], "min_dwell": "1/2", "min_turnback": 4, "turnback_max_tph": 20},
+      {"id": "S5", "roles": [], "min_dwell": "1/2"},
+      {"id": "S6", "roles": [], "min_dwell": "1/2"},
+      {"id": "S7", "roles": [], "min_dwell": "1/2"},
+      {"id": "S8", "roles": [], "min_dwell": "1/2"},
+      {"id": "S9", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S10", "roles": [], "min_dwell": "1/2"},
+      {"id": "S11", "roles": [], "min_dwell": "1/2"},
+      {"id": "S12", "roles": [], "min_dwell": "1/2"},
+      {"id": "S13", "roles": [], "min_dwell": "1/2"},
+      {"id": "S14", "roles": ["turnback"], "min_dwell": "1/2", "min_turnback": 4, "turnback_max_tph": 20},
+      {"id": "S15", "roles": [], "min_dwell": "1/2"},
+      {"id": "S16", "roles": [], "min_dwell": "1/2"},
+      {"id": "S17", "roles": [], "min_dwell": "1/2"},
+      {"id": "S18", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4}
+    ],
+    "segments": [
+      {"from": "S0", "to": "S1", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S1", "to": "S2", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S2", "to": "S3", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S3", "to": "S4", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S4", "to": "S5", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S5", "to": "S6", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S6", "to": "S7", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S7", "to": "S8", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S8", "to": "S9", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S9", "to": "S10", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S10", "to": "S11", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S11", "to": "S12", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S12", "to": "S13", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S13", "to": "S14", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2, "min_freq_tph_fwd": 10, "min_freq_tph_bwd": 10},
+      {"from": "S14", "to": "S15", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S15", "to": "S16", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S16", "to": "S17", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4},
+      {"from": "S17", "to": "S18", "min_run_fwd": "5/2", "min_run_bwd": "5/2", "min_headway": 2, "min_freq_tph_fwd": 4, "min_freq_tph_bwd": 4}
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {
+        "id": "A(S0-S18)",
+        "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10","S11","S12","S13","S14","S15","S16","S17","S18"],
+        "directions": ["+", "-"],
+        "service_class": "full"
+      },
+      {
+        "id": "A(S4-S14)",
+        "stops": ["S4","S5","S6","S7","S8","S9","S10","S11","S12","S13","S14"],
+        "directions": ["+", "-"],
+        "service_class": "short_turn"
+      }
+    ],
+    "periodic_structure": {
+      "cycle_headway": 12,
+      "cycle_candidates": [10, 12, 15],
+      "ratios": {"A(S0-S18)": 2}
+    },
+    "fleet": {"max_trains": 24, "shared_pool": false, "evaluate_frontier": true}
+  },
+  "timetable": {
+    "mode": "periodic",
+    "direction_coupling": "physical"
+  },
+  "demand": {
+    "od_blocks": [
+      {"t_start": 0, "t_end": 60, "origin": "S5", "dest": "S13", "rate": 24},
+      {"t_start": 0, "t_end": 60, "origin": "S13", "dest": "S5", "rate": 22},
+      {"t_start": 0, "t_end": 60, "origin": "S6", "dest": "S11", "rate": 20},
+      {"t_start": 0, "t_end": 60, "origin": "S12", "dest": "S7", "rate": 18},
+      {"t_start": 0, "t_end": 60, "origin": "S1", "dest": "S9", "rate": 8},
+      {"t_start": 0, "t_end": 60, "origin": "S9", "dest": "S1", "rate": 7},
+      {"t_start": 0, "t_end": 60, "origin": "S9", "dest": "S17", "rate": 8},
+      {"t_start": 0, "t_end": 60, "origin": "S17", "dest": "S9", "rate": 7},
+      {"t_start": 0, "t_end": 60, "origin": "S1", "dest": "S17", "rate": 3},
+      {"t_start": 0, "t_end": 60, "origin": "S17", "dest": "S1", "rate": 3}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["turnback_station", "ratios", "offset", "layovers"],
+    "weights": {"wait": "3/2", "ride": 1, "walk": "3/2", "transfer_penalty": 3},
+    "baseline": {"k_full": 2, "k_short": 0}
+  }
+}

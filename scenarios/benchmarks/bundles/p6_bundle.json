@@ -1,0 +1,463 @@
+{
+  "problem_type": "P6",
+  "axes_2d": [
+    {
+      "name": "kappa",
+      "values": [
+        0.03,
+        0.065,
+        0.1,
+        0.135,
+        0.17,
+        0.205,
+        0.24,
+        0.275,
+        0.31,
+        0.345,
+        0.38,
+        0.415,
+        0.45
+      ]
+    },
+    {
+      "name": "recovery_over_h",
+      "values": [
+        0.0,
+        0.0292,
+        0.0583,
+        0.0875,
+        0.1167,
+        0.1458,
+        0.175,
+        0.2042,
+        0.2333,
+        0.2625,
+        0.2917,
+        0.3208,
+        0.35
+      ]
+    }
+  ],
+  "regime_grid": [
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "no_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold",
+    "capped_hold"
+  ],
+  "sobol_indices": [
+    {
+      "param": "kappa",
+      "s1": 0.8154,
+      "st": 0.9369,
+      "interaction_gap": 0.1215,
+      "strongly_coupled": false
+    },
+    {
+      "param": "delay_scale",
+      "s1": 0.1779,
+      "st": 0.281,
+      "interaction_gap": 0.1031,
+      "strongly_coupled": false
+    },
+    {
+      "param": "recovery_over_h",
+      "s1": 0.0,
+      "st": 0.0449,
+      "interaction_gap": 0.0449,
+      "strongly_coupled": false
+    }
+  ],
+  "rule_cards": [
+    {
+      "rule_id": "R-P6-06",
+      "problem_type": "P6",
+      "title": "中等客流杠杆采用有限等候上限",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": ">",
+          "value": 0.851
+        },
+        {
+          "param": "kappa",
+          "op": ">",
+          "value": 0.171
+        }
+      ],
+      "recommended_regime": "capped_hold",
+      "action_summary": "设置受控等候上限，吸收轻中度晚点同时切断重尾延误传播。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 78,
+        "coverage": 0.39,
+        "match_rate": 0.9487,
+        "mean_regret_pct": 0.0,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.0,
+        "grade": "recommended"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.3395,
+        "recovery_over_h": 0.1988,
+        "delay_scale": 1.0506
+      }
+    },
+    {
+      "rule_id": "R-P6-02",
+      "problem_type": "P6",
+      "title": "高客流杠杆或强下游缓冲下保底接续",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": "<=",
+          "value": 0.727
+        },
+        {
+          "param": "kappa",
+          "op": ">",
+          "value": 0.122
+        }
+      ],
+      "recommended_regime": "full_protection",
+      "action_summary": "换乘客流占优或下游附加时分足以吸收延误时，优先保障全部接续。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 43,
+        "coverage": 0.215,
+        "match_rate": 0.9302,
+        "mean_regret_pct": 0.129,
+        "p95_regret_pct": 0.793,
+        "max_regret_pct": 2.46,
+        "grade": "recommended"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.258,
+        "recovery_over_h": 0.1547,
+        "delay_scale": 0.5925
+      }
+    },
+    {
+      "rule_id": "R-P6-04",
+      "problem_type": "P6",
+      "title": "低客流杠杆下准点即走",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": ">",
+          "value": 0.851
+        },
+        {
+          "param": "kappa",
+          "op": "<=",
+          "value": 0.135
+        }
+      ],
+      "recommended_regime": "no_hold",
+      "action_summary": "换乘客流相对车上及下游客流偏小时不设等候上限（c=0），避免放大二次延误。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 26,
+        "coverage": 0.13,
+        "match_rate": 1.0,
+        "mean_regret_pct": 0.0,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.0,
+        "grade": "recommended"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.0457,
+        "recovery_over_h": 0.127,
+        "delay_scale": 1.1043
+      }
+    },
+    {
+      "rule_id": "R-P6-03",
+      "problem_type": "P6",
+      "title": "高客流杠杆或强下游缓冲下保底接续",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": ">",
+          "value": 0.727
+        },
+        {
+          "param": "delay_scale",
+          "op": "<=",
+          "value": 0.851
+        },
+        {
+          "param": "kappa",
+          "op": ">",
+          "value": 0.122
+        }
+      ],
+      "recommended_regime": "full_protection",
+      "action_summary": "换乘客流占优或下游附加时分足以吸收延误时，优先保障全部接续。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 22,
+        "coverage": 0.11,
+        "match_rate": 0.6364,
+        "mean_regret_pct": 1.787,
+        "p95_regret_pct": 9.796,
+        "max_regret_pct": 12.453,
+        "grade": "weak_trend"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.2939,
+        "recovery_over_h": 0.1056,
+        "delay_scale": 0.833
+      }
+    },
+    {
+      "rule_id": "R-P6-01",
+      "problem_type": "P6",
+      "title": "低客流杠杆下准点即走",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": "<=",
+          "value": 0.851
+        },
+        {
+          "param": "kappa",
+          "op": "<=",
+          "value": 0.122
+        }
+      ],
+      "recommended_regime": "no_hold",
+      "action_summary": "换乘客流相对车上及下游客流偏小时不设等候上限（c=0），避免放大二次延误。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 22,
+        "coverage": 0.11,
+        "match_rate": 0.5909,
+        "mean_regret_pct": 5.529,
+        "p95_regret_pct": 17.089,
+        "max_regret_pct": 37.031,
+        "grade": "weak_trend"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.0683,
+        "recovery_over_h": 0.1952,
+        "delay_scale": 0.6654
+      }
+    },
+    {
+      "rule_id": "R-P6-05",
+      "problem_type": "P6",
+      "title": "中等客流杠杆采用有限等候上限",
+      "conditions": [
+        {
+          "param": "delay_scale",
+          "op": ">",
+          "value": 0.851
+        },
+        {
+          "param": "kappa",
+          "op": ">",
+          "value": 0.135
+        },
+        {
+          "param": "kappa",
+          "op": "<=",
+          "value": 0.171
+        }
+      ],
+      "recommended_regime": "capped_hold",
+      "action_summary": "设置受控等候上限，吸收轻中度晚点同时切断重尾延误传播。",
+      "validation": {
+        "test_samples": 200,
+        "matched_samples": 9,
+        "coverage": 0.045,
+        "match_rate": 0.6667,
+        "mean_regret_pct": 0.0,
+        "p95_regret_pct": 0.0,
+        "max_regret_pct": 0.0,
+        "grade": "recommended"
+      },
+      "linked_law": "F5",
+      "representative_point": {
+        "kappa": 0.1645,
+        "recovery_over_h": 0.2117,
+        "delay_scale": 1.1252
+      }
+    }
+  ],
+  "meta": {
+    "grid_points": 169,
+    "sobol_points": 320,
+    "holdout_points": 200,
+    "seed": 2026
+  }
+}

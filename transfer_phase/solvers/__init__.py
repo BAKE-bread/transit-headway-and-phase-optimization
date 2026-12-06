@@ -1,4 +1,4 @@
-"""Batch 1 unified solvers package (P0, P2, P3, P4 + legacy regression adapters)."""
+"""Unified solvers package (P0 through P7 + legacy regression adapters)."""
 
 from .p0_dispatch import (
     solve_legacy_chain,
@@ -7,6 +7,7 @@ from .p0_dispatch import (
     solve_p0_choice,
     solve_p0_dispatch,
 )
+from .p1_line_dispatch import P1OptimizationResult, P1Solution, evaluate_p1_departures, optimize_p1
 from .p2_runtime_sync import (
     P2FlowBreakdown,
     P2OptimizationResult,
@@ -19,6 +20,7 @@ from .p3_short_turn import (
     P3GroupMetrics,
     P3OptimizationResult,
     P3Solution,
+    evaluate_p3_multi_plan,
     evaluate_p3_plan,
     optimize_p3,
 )
@@ -32,8 +34,26 @@ from .p4_y_branch import (
     optimize_p4,
     parse_y_topology,
 )
+from .p5_last_train import P5FlowResult, P5OptimizationResult, P5Solution, evaluate_p5_plan, optimize_p5
+from .p6_holding_control import (
+    P6OptimizationResult,
+    P6ScenarioOutcome,
+    P6Solution,
+    compute_f5_threshold_cap,
+    evaluate_p6_policy,
+    optimize_p6,
+)
+from .p7_express_local import (
+    P7GroupMetrics,
+    P7OptimizationResult,
+    P7Solution,
+    evaluate_p7_plan,
+    optimize_p7,
+)
 
 __all__ = [
+    "P1OptimizationResult",
+    "P1Solution",
     "P2FlowBreakdown",
     "P2OptimizationResult",
     "P2Solution",
@@ -43,14 +63,33 @@ __all__ = [
     "P4GroupMetrics",
     "P4OptimizationResult",
     "P4Solution",
+    "P5FlowResult",
+    "P5OptimizationResult",
+    "P5Solution",
+    "P6OptimizationResult",
+    "P6ScenarioOutcome",
+    "P6Solution",
+    "P7GroupMetrics",
+    "P7OptimizationResult",
+    "P7Solution",
     "YTopologyParsed",
+    "compute_f5_threshold_cap",
+    "evaluate_p1_departures",
     "evaluate_p2_solution",
+    "evaluate_p3_multi_plan",
     "evaluate_p3_plan",
     "evaluate_p4_plan",
+    "evaluate_p5_plan",
+    "evaluate_p6_policy",
+    "evaluate_p7_plan",
     "legal_y_patterns",
+    "optimize_p1",
     "optimize_p2",
     "optimize_p3",
     "optimize_p4",
+    "optimize_p5",
+    "optimize_p6",
+    "optimize_p7",
     "parse_y_topology",
     "solve_legacy_chain",
     "solve_legacy_connection",

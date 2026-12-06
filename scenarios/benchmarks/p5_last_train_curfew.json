@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "p5_last_train_curfew",
+    "problem_type": "P5",
+    "scale_profile": "urban_metro",
+    "time_unit": "min",
+    "granularity": "1/2",
+    "horizon": 45,
+    "summary": "主线 A（S0-S10）在 3 座枢纽 S2/S5/S8 衔接外线 B/C/D 末班车与夜间维修天窗约束的基准算例"
+  },
+  "infrastructure": {
+    "topology_type": "linear",
+    "stations": [
+      {"id": "S0", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4},
+      {"id": "S1", "roles": [], "min_dwell": "1/2"},
+      {"id": "S2", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S3", "roles": [], "min_dwell": "1/2"},
+      {"id": "S4", "roles": [], "min_dwell": "1/2"},
+      {"id": "S5", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S6", "roles": [], "min_dwell": "1/2"},
+      {"id": "S7", "roles": [], "min_dwell": "1/2"},
+      {"id": "S8", "roles": ["hub"], "min_dwell": "1/2"},
+      {"id": "S9", "roles": [], "min_dwell": "1/2"},
+      {"id": "S10", "roles": ["terminal"], "min_dwell": 0, "min_turnback": 4}
+    ],
+    "segments": [
+      {"from": "S0", "to": "S1", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S1", "to": "S2", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S2", "to": "S3", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S3", "to": "S4", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S4", "to": "S5", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S5", "to": "S6", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S6", "to": "S7", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S7", "to": "S8", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S8", "to": "S9", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2},
+      {"from": "S9", "to": "S10", "min_run_fwd": 2, "min_run_bwd": 2, "min_headway": 2}
+    ],
+    "external_lines": [
+      {
+        "id": "B",
+        "mode": "last_train",
+        "baseline_headway": 15,
+        "last_departures": [
+          {"station": "S2", "direction": "+", "arrival_offset": 12, "departure_offset": 14},
+          {"station": "S2", "direction": "-", "arrival_offset": 27, "departure_offset": 28}
+        ]
+      },
+      {
+        "id": "C",
+        "mode": "last_train",
+        "baseline_headway": 15,
+        "last_departures": [
+          {"station": "S5", "direction": "+", "arrival_offset": 20, "departure_offset": 22},
+          {"station": "S5", "direction": "-", "arrival_offset": 17, "departure_offset": 18}
+        ]
+      },
+      {
+        "id": "D",
+        "mode": "last_train",
+        "baseline_headway": 15,
+        "last_departures": [
+          {"station": "S8", "direction": "+", "arrival_offset": 31, "departure_offset": 33},
+          {"station": "S8", "direction": "-", "arrival_offset": 11, "departure_offset": 12}
+        ]
+      }
+    ],
+    "transfers": [
+      {"hub": "S2", "from_line": "B", "from_dir": "+", "to_line": "A", "to_dir": "+", "walk_time": 2},
+      {"hub": "S5", "from_line": "C", "from_dir": "+", "to_line": "A", "to_dir": "+", "walk_time": 2},
+      {"hub": "S8", "from_line": "D", "from_dir": "+", "to_line": "A", "to_dir": "+", "walk_time": 2},
+      {"hub": "S8", "from_line": "D", "from_dir": "-", "to_line": "A", "to_dir": "-", "walk_time": 2},
+      {"hub": "S5", "from_line": "C", "from_dir": "-", "to_line": "A", "to_dir": "-", "walk_time": 2},
+      {"hub": "S2", "from_line": "B", "from_dir": "-", "to_line": "A", "to_dir": "-", "walk_time": 2}
+    ]
+  },
+  "service_plan": {
+    "patterns": [
+      {"id": "A(S0-S10)", "stops": ["S0","S1","S2","S3","S4","S5","S6","S7","S8","S9","S10"], "directions": ["+", "-"], "service_class": "full"}
+    ],
+    "fleet": {"shared_pool": false, "evaluate_frontier": false}
+  },
+  "timetable": {
+    "mode": "aperiodic",
+    "direction_coupling": "physical",
+    "aperiodic": {
+      "baseline_dep_fwd": 5,
+      "baseline_dep_bwd": 5,
+      "max_earlier_shift": 5,
+      "max_later_shift": 15,
+      "max_station_hold": 4
+    }
+  },
+  "demand": {
+    "transfer_flows": [
+      {"id": "F1", "hub": "S2", "from_line": "B", "from_dir": "+", "to_line": "A", "to_dir": "+", "weight": 65, "walk_time": 2, "is_last_train": true},
+      {"id": "F2", "hub": "S5", "from_line": "C", "from_dir": "+", "to_line": "A", "to_dir": "+", "weight": 110, "walk_time": 2, "is_last_train": true},
+      {"id": "F3", "hub": "S8", "from_line": "D", "from_dir": "+", "to_line": "A", "to_dir": "+", "weight": 55, "walk_time": 2, "is_last_train": true},
+      {"id": "F4", "hub": "S8", "from_line": "D", "from_dir": "-", "to_line": "A", "to_dir": "-", "weight": 50, "walk_time": 2, "is_last_train": true},
+      {"id": "F5", "hub": "S5", "from_line": "C", "from_dir": "-", "to_line": "A", "to_dir": "-", "weight": 95, "walk_time": 2, "is_last_train": true},
+      {"id": "F6", "hub": "S2", "from_line": "B", "from_dir": "-", "to_line": "A", "to_dir": "-", "weight": 45, "walk_time": 2, "is_last_train": true}
+    ]
+  },
+  "behavior": {
+    "arrival": {"mode": "uniform", "aware_share": 0, "aware_lead_mean": "3/2"},
+    "choice": {"realtime_info_share": 1, "tie_break": "stay", "allow_branch_transfer": false}
+  },
+  "optimization": {
+    "decision_vars": ["last_departures", "station_holds"],
+    "weights": {"wait": 1, "ride": 1, "walk": 1, "transfer_penalty": 0},
+    "constraints": {"maintenance_curfew": 36},
+    "baseline": {"dep_fwd": 5, "dep_bwd": 5}
+  }
+}
