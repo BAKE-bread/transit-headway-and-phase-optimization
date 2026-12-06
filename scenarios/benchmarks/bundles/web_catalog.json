@@ -3006,7 +3006,7 @@
         },
         "branch_layovers": {
           "branch_primary": 4.0,
-          "branch_secondary": 4.0
+          "branch_secondary": 6.5
         },
         "regime_label": "even_branches",
         "fleet_independent": 18,
@@ -3018,28 +3018,28 @@
         "secondary_tph": 6.0,
         "trunk_core_cv_fwd": 0.0,
         "min_junction_gap_fwd": 5.0,
-        "min_junction_gap_bwd": 0.0,
-        "mean_generalized": 24.24299065,
+        "min_junction_gap_bwd": 2.5,
+        "mean_generalized": 23.66471963,
         "junction_turnback_enabled": false,
         "groups": [
           {
             "name": "trunk_core",
             "share": 0.4112,
-            "mean_wait": 3.63636364,
-            "p90_wait": 6.54545455,
-            "max_wait": 10.0,
+            "mean_wait": 2.78409091,
+            "p90_wait": 5.40909091,
+            "max_wait": 7.5,
             "mean_ride": 9.5,
-            "mean_generalized": 14.95454545,
+            "mean_generalized": 13.67613636,
             "transfer_share": 0.0
           },
           {
             "name": "trunk_outer",
             "share": 0.2056,
-            "mean_wait": 3.63636364,
-            "p90_wait": 6.54545455,
-            "max_wait": 10.0,
+            "mean_wait": 2.78409091,
+            "p90_wait": 5.40909091,
+            "max_wait": 7.5,
             "mean_ride": 15.86363636,
-            "mean_generalized": 21.31818182,
+            "mean_generalized": 20.03977273,
             "transfer_share": 0.0
           },
           {
@@ -3065,11 +3065,11 @@
           {
             "name": "branch_to_branch",
             "share": 0.0467,
-            "mean_wait": 9.0,
-            "p90_wait": 13.0,
-            "max_wait": 16.0,
+            "mean_wait": 12.0,
+            "p90_wait": 16.0,
+            "max_wait": 18.5,
             "mean_ride": 15.5,
-            "mean_generalized": 33.5,
+            "mean_generalized": 38.0,
             "transfer_share": 1.0
           }
         ]
@@ -3801,7 +3801,7 @@
         },
         "branch_layovers": {
           "branch_primary": 4.0,
-          "branch_secondary": 4.0
+          "branch_secondary": 6.5
         },
         "regime_label": "even_branches",
         "fleet_independent": 18,
@@ -3813,28 +3813,28 @@
         "secondary_tph": 6.0,
         "trunk_core_cv_fwd": 0.0,
         "min_junction_gap_fwd": 5.0,
-        "min_junction_gap_bwd": 0.0,
-        "mean_generalized": 24.24299065,
+        "min_junction_gap_bwd": 2.5,
+        "mean_generalized": 23.66471963,
         "junction_turnback_enabled": true,
         "groups": [
           {
             "name": "trunk_core",
             "share": 0.4112,
-            "mean_wait": 3.63636364,
-            "p90_wait": 6.54545455,
-            "max_wait": 10.0,
+            "mean_wait": 2.78409091,
+            "p90_wait": 5.40909091,
+            "max_wait": 7.5,
             "mean_ride": 9.5,
-            "mean_generalized": 14.95454545,
+            "mean_generalized": 13.67613636,
             "transfer_share": 0.0
           },
           {
             "name": "trunk_outer",
             "share": 0.2056,
-            "mean_wait": 3.63636364,
-            "p90_wait": 6.54545455,
-            "max_wait": 10.0,
+            "mean_wait": 2.78409091,
+            "p90_wait": 5.40909091,
+            "max_wait": 7.5,
             "mean_ride": 15.86363636,
-            "mean_generalized": 21.31818182,
+            "mean_generalized": 20.03977273,
             "transfer_share": 0.0
           },
           {
@@ -3860,11 +3860,11 @@
           {
             "name": "branch_to_branch",
             "share": 0.0467,
-            "mean_wait": 9.0,
-            "p90_wait": 13.0,
-            "max_wait": 16.0,
+            "mean_wait": 12.0,
+            "p90_wait": 16.0,
+            "max_wait": 18.5,
             "mean_ride": 15.5,
-            "mean_generalized": 33.5,
+            "mean_generalized": 38.0,
             "transfer_share": 1.0
           }
         ]

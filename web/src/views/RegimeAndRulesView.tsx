@@ -1,34 +1,80 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { WEB_CATALOG } from "../bridge/client";
-import type { AnalysisBundle, EvalOutput, ScenarioBundle } from "../evaluator/types";
-import { t } from "../locales";
+import type { AnalysisBundle, DraftControls, EvalOutput, ScenarioBundle } from "../evaluator/types";
 
 const REGIME_META: Record<string, { label: string; color: string }> = {
   sync_all: { label: "四向同步", color: "#15803d" },
   add_supplement: { label: "加运行附加时分", color: "#1d5e8a" },
-  favor_major_dir: { label: "保主方向", color: "#b45309" },
-  favor_major_hub: { label: "保主枢纽", color: "#7c2d12" },
-  no_hold: { label: "准点即走", color: "#4b6158" },
-  capped_hold: { label: "有限等候上限", color: "#124f40" },
-  full_protection: { label: "保底接续", color: "#b45309" },
+  favor_major_dir: { label: "优先保主方向", color: "#b45309" },
+  favor_major_hub: { label: "优先保主枢纽", color: "#7c2d12" },
+  no_hold: { label: "准点发车不等候", color: "#4b6158" },
+  capped_hold: { label: "限时等候", color: "#124f40" },
+  full_protection: { label: "全量保底接续", color: "#b45309" },
 };
+
+const PARAM_LABELS: Record<string, string> = {
+  kappa: "换乘与车上客流比",
+  recovery_over_h: "缓冲时间占比",
+  mean_delay_over_h: "平均晚点占比",
+  delay_scale: "晚点波动幅度",
+  turnaround_diff_mod_ratio: "双枢纽折返相位差",
+  rho: "直通客流占比",
+  gamma: "主次方向客流比",
+  fleet_slack_ratio: "车底余量占比",
+  r_peak: "高峰峰值倍率",
+  h_ratio: "最大最小间隔比",
+  peak_ratio: "高峰倍率",
+  fleet_tightness: "车底紧张度",
+  core_share: "核心段客流占比",
+  outer_share: "外围段客流占比",
+  sigma_core: "干线核心占比",
+  sigma_outer: "干线远郊占比",
+  beta: "主辅支路客流比",
+  sigma_12: "支线间换乘占比",
+  junction_turnback: "分叉站可折返",
+  branch_turnaround_diff_mod: "双支路周转差",
+  curfew_slack_ratio: "天窗富余度",
+  skip_share: "快车直达客流占比",
+  speed_ratio: "快慢车速比",
+};
+
+function labelOf(k: string): string {
+  return PARAM_LABELS[k] ?? k;
+}
+
+/** Map a clicked regime in P2/P6 phase diagram to concrete live parameters on the current scenario. */
+function draftPatchForRegime(pt: string, regime: string): Partial<DraftControls> | null {
+  if (pt === "P2") {
+    if (regime === "sync_all") return { mainHeadway: 10, mainPhase: 1.5, layoverEnd: 8, runSupplements: {} };
+    if (regime === "add_supplement") return { mainHeadway: 10, mainPhase: 1.5, layoverEnd: 6, runSupplements: { "S3-S4": 0.5, "S4-S3": 0.5 } };
+    if (regime === "favor_major_dir") return { mainHeadway: 10, mainPhase: 1.5, layoverEnd: 4, runSupplements: {} };
+    if (regime === "favor_major_hub") return { mainHeadway: 10, mainPhase: 0, layoverEnd: 4, runSupplements: {} };
+  }
+  if (pt === "P6") {
+    if (regime === "no_hold") return { plannedPhase: 1.5, holdCap: 0 };
+    if (regime === "capped_hold") return { plannedPhase: 2.5, holdCap: 1.5 };
+    if (regime === "full_protection") return { plannedPhase: 3.0, holdCap: 5.5 };
+  }
+  return null;
+}
 
 interface Props {
   bundle: ScenarioBundle;
   evalOut: EvalOutput;
+  onApplyParams: (patch: Partial<DraftControls>) => void;
 }
 
-export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
+export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, onApplyParams }) => {
   const frontierRef = useRef<HTMLDivElement | null>(null);
   const regimeRef = useRef<HTMLDivElement | null>(null);
   const sobolRef = useRef<HTMLDivElement | null>(null);
 
   const pt = bundle.scenario.meta.problem_type;
   const analysis: AnalysisBundle | undefined = WEB_CATALOG.analyses[pt];
-  const [clickedCell, setClickedCell] = useState<{ x: number; y: number; regime: string } | null>(null);
+  const [clickedCell, setClickedCell] = useState<{ x: number; y: number; regime: string; applied: boolean } | null>(null);
 
-  // 1. Pareto Frontier / Curfew Marginal Chart
+  // 1. Pareto Frontier Chart
   useEffect(() => {
     if (!frontierRef.current) return;
     const chart = echarts.init(frontierRef.current);
@@ -45,16 +91,17 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
 
     chart.setOption({
       animation: false,
-      grid: { left: 58, right: 24, top: 36, bottom: 42 },
+      grid: { left: 58, right: 24, top: 36, bottom: 44 },
       tooltip: {
         trigger: "item",
-        formatter: (p: any) => `${p.seriesName}<br/>${bundle.frontier_axes.x}: ${p.value[0]}<br/>${bundle.frontier_axes.y}: ${Number(p.value[1]).toFixed(3)}${p.value[2] ? `<br/>${p.value[2]}` : ""}`,
+        formatter: (p: any) =>
+          `${p.seriesName}<br/>${bundle.frontier_axes.x}: ${p.value[0]}<br/>${bundle.frontier_axes.y}: ${Number(p.value[1]).toFixed(2)}${p.value[2] ? `<br/>${p.value[2]}` : ""}`,
       },
       xAxis: { type: "value", name: bundle.frontier_axes.x, nameLocation: "middle", nameGap: 26, scale: true },
       yAxis: { type: "value", name: bundle.frontier_axes.y, scale: true },
       series: [
         {
-          name: "最优帕累托前沿",
+          name: "最优边界",
           type: "line",
           step: pt === "P5" ? "end" : false,
           data: pts,
@@ -81,7 +128,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
     };
   }, [bundle, evalOut, pt]);
 
-  // 2. 2D Regime Phase Map (when precomputed analysis bundle exists)
+  // 2. 2D Regime Phase Map
   useEffect(() => {
     if (!regimeRef.current || !analysis) return;
     const chart = echarts.init(regimeRef.current);
@@ -98,21 +145,36 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
     }
     chart.setOption({
       animation: false,
-      grid: { left: 56, right: 20, top: 36, bottom: 56 },
+      grid: { left: 60, right: 16, top: 34, bottom: 76 },
       tooltip: {
         formatter: (p: any) => {
           const [xi, yi, ri] = p.value;
           const rg = regimes[ri];
-          return `${axX.name}=${axX.values[xi]}<br/>${axY.name}=${axY.values[yi]}<br/>最优结构: <b>${REGIME_META[rg]?.label ?? rg}</b>`;
+          return `${labelOf(axX.name)} = ${axX.values[xi]}<br/>${labelOf(axY.name)} = ${axY.values[yi]}<br/>最优策略：<b>${REGIME_META[rg]?.label ?? rg}</b><br/>点击载入该区典型参数`;
         },
       },
-      xAxis: { type: "category", data: axX.values.map((v) => v.toFixed(2)), name: axX.name, nameLocation: "middle", nameGap: 26 },
-      yAxis: { type: "category", data: axY.values.map((v) => v.toFixed(2)), name: axY.name },
+      xAxis: {
+        type: "category",
+        data: axX.values.map((v) => v.toFixed(2)),
+        name: labelOf(axX.name),
+        nameLocation: "middle",
+        nameGap: 24,
+      },
+      yAxis: {
+        type: "category",
+        data: axY.values.map((v) => v.toFixed(2)),
+        name: labelOf(axY.name),
+        nameTextStyle: { align: "left", padding: [0, 0, 0, -24] },
+      },
       visualMap: {
         type: "piecewise",
         orient: "horizontal",
-        bottom: 0,
+        bottom: 2,
         left: "center",
+        itemWidth: 12,
+        itemHeight: 10,
+        itemGap: 8,
+        textStyle: { fontSize: 10.5 },
         pieces: regimes.map((rg, i) => ({
           value: i,
           label: REGIME_META[rg]?.label ?? rg,
@@ -124,7 +186,10 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
     chart.on("click", (params: any) => {
       if (Array.isArray(params.value)) {
         const [xi, yi, ri] = params.value;
-        setClickedCell({ x: axX.values[xi], y: axY.values[yi], regime: regimes[ri] });
+        const rg = regimes[ri];
+        const patch = draftPatchForRegime(pt, rg);
+        if (patch) onApplyParams(patch);
+        setClickedCell({ x: axX.values[xi], y: axY.values[yi], regime: rg, applied: Boolean(patch) });
       }
     });
     const onResize = () => chart.resize();
@@ -133,23 +198,23 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
       window.removeEventListener("resize", onResize);
       chart.dispose();
     };
-  }, [analysis]);
+  }, [analysis, pt, onApplyParams]);
 
-  // 3. Sobol Sensitivity Bar Chart
+  // 3. Sobol Global Sensitivity Bar Chart
   useEffect(() => {
     if (!sobolRef.current || !analysis) return;
     const chart = echarts.init(sobolRef.current);
     const items = analysis.sobol_indices;
     chart.setOption({
       animation: false,
-      grid: { left: 105, right: 20, top: 24, bottom: 32 },
+      grid: { left: 118, right: 18, top: 28, bottom: 28 },
       legend: { top: 0, right: 8, textStyle: { fontSize: 11 } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
       xAxis: { type: "value", max: 1 },
-      yAxis: { type: "category", data: items.map((s) => s.param) },
+      yAxis: { type: "category", data: items.map((s) => labelOf(s.param)) },
       series: [
-        { name: "一阶主效应 S1", type: "bar", data: items.map((s) => s.s1), itemStyle: { color: "#124f40" } },
-        { name: "总效应 ST", type: "bar", data: items.map((s) => s.st), itemStyle: { color: "#b45309" } },
+        { name: "独立影响 (S1)", type: "bar", data: items.map((s) => s.s1), itemStyle: { color: "#124f40" } },
+        { name: "含交互总影响 (ST)", type: "bar", data: items.map((s) => s.st), itemStyle: { color: "#b45309" } },
       ],
     });
     const onResize = () => chart.resize();
@@ -162,53 +227,54 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
 
   return (
     <div className="space-y-4">
-      {/* Pareto Frontier + Drivers */}
+      {/* Pareto Frontier + Key Feature Drivers */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-[#ccd8d1] bg-white p-4 lg:col-span-2">
-          <h3 className="mb-1 text-sm font-semibold text-[#172822]">{t("views.frontierTitle")}</h3>
+          <h3 className="mb-1 text-sm font-semibold text-[#172822]">资源与效益权衡曲线</h3>
           <div ref={frontierRef} className="h-60 w-full" />
         </div>
         <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-          <h3 className="mb-2 text-sm font-semibold text-[#172822]">当前算例无量纲特征</h3>
+          <h3 className="mb-2 text-sm font-semibold text-[#172822]">当前场景关键比例特征</h3>
           <div className="space-y-2 text-xs tabular-nums">
             {Object.entries(bundle.drivers).map(([k, v]) => (
-              <div key={k} className="flex items-center justify-between rounded bg-[#f4f6f4] px-2.5 py-1.5">
-                <span className="font-mono text-[#4b6158]">{k}</span>
-                <span className="font-semibold text-[#172822]">{Number(v).toFixed(3)}</span>
+              <div key={k} className="flex items-center justify-between gap-2 rounded bg-[#f4f6f4] px-2.5 py-1.5">
+                <span className="text-[#4b6158]">{labelOf(k)}</span>
+                <span className="font-mono font-semibold text-[#172822]">{Number(v).toFixed(2)}</span>
               </div>
             ))}
           </div>
           {bundle.rule_f5_cap !== undefined && (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
-              <b>F5 阈值对照：</b>单事件盈亏平衡上限 w* = {bundle.rule_f5_cap} min；无 ETA 盲等下遗憾 {bundle.rule_f5_regret_pct}%，有 ETA 预判下遗憾 0.00%。
+              <b>盈亏平衡等候上限：</b>w* = {bundle.rule_f5_cap} min（未知晚点盲等时距最优差 {bundle.rule_f5_regret_pct}%，已知晚点实时预判时差距 0.00%）。
             </div>
           )}
         </div>
       </div>
 
-      {/* 2D Phase Diagram + Sobol + Rule Cards */}
-      {analysis ? (
+      {/* 2D Phase Map + Sensitivity + Rule Cards */}
+      {analysis && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-              <div className="mb-1 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-[#172822]">{t("views.regimeTitle")}（{pt}）</h3>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#172822]">二维最优策略分区图</h3>
                 {clickedCell && (
-                  <span className="rounded bg-[#e9f2ec] px-2 py-0.5 text-xs font-medium text-[#124f40] tabular-nums">
-                    选中: ({clickedCell.x.toFixed(2)}, {clickedCell.y.toFixed(2)}) → {REGIME_META[clickedCell.regime]?.label ?? clickedCell.regime}
+                  <span className="rounded bg-[#e9f2ec] px-2 py-0.5 text-[11px] font-medium text-[#124f40]">
+                    {REGIME_META[clickedCell.regime]?.label ?? clickedCell.regime}
+                    {clickedCell.applied ? "（已载入典型参数）" : ""}
                   </span>
                 )}
               </div>
-              <p className="mb-2 text-xs text-[#4b6158]">{t("views.clickRegimeHint")}</p>
-              <div ref={regimeRef} className="h-64 w-full" />
+              <p className="mb-2 text-xs text-[#4b6158]">点击任一色块，右侧参数面板同步载入该分区典型方案并高亮下方规则。</p>
+              <div ref={regimeRef} className="h-72 w-full" />
             </div>
 
             <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-              <h3 className="mb-1 text-sm font-semibold text-[#172822]">Sobol 全局方差敏感度排序（主导变量识别）</h3>
+              <h3 className="mb-1 text-sm font-semibold text-[#172822]">主导变量敏感度排序</h3>
               <p className="mb-2 text-xs text-[#4b6158]">
-                基样本 {analysis.meta.sobol_points} 点精确求解；独立 LHS 外样本 {analysis.meta.holdout_points} 点遗憾值审计
+                基于 {analysis.meta.sobol_points} 组样本分解各参数影响力，另以 {analysis.meta.holdout_points} 组独立外样本检验误差
               </p>
-              <div ref={sobolRef} className="h-64 w-full" />
+              <div ref={sobolRef} className="h-72 w-full" />
             </div>
           </div>
 
@@ -216,6 +282,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
             {analysis.rule_cards.map((rc) => {
               const isRec = rc.validation.grade === "recommended";
               const highlighted = clickedCell?.regime === rc.recommended_regime;
+              const patch = draftPatchForRegime(pt, rc.recommended_regime);
               return (
                 <div
                   key={rc.rule_id}
@@ -223,53 +290,47 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut }) => {
                     highlighted ? "border-[#124f40] bg-[#e9f2ec]/60 ring-2 ring-[#124f40]/20" : "border-[#ccd8d1] bg-white"
                   }`}
                 >
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold text-[#124f40]">{rc.rule_id} · {rc.linked_law}</span>
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#124f40]">{REGIME_META[rc.recommended_regime]?.label ?? rc.recommended_regime}</span>
                     <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isRec ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"}`}>
-                      {isRec ? t("rules.recommended") : t("rules.weak_trend")}
+                      {isRec ? "推荐规则" : "参考趋势"}
                     </span>
                   </div>
                   <h4 className="text-sm font-semibold text-[#172822]">{rc.title}</h4>
-                  <p className="mt-1 text-xs text-[#4b6158]">{rc.action_summary}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#4b6158]">{rc.action_summary}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {rc.conditions.map((c, idx) => (
-                      <span key={idx} className="rounded bg-[#f4f6f4] px-2 py-0.5 font-mono text-[11px] text-[#172822]">
-                        {c.param} {c.op} {c.value}
+                      <span key={idx} className="break-all rounded bg-[#f4f6f4] px-2 py-0.5 text-[11px] text-[#172822]">
+                        {labelOf(c.param)} {c.op} {c.value}
                       </span>
                     ))}
                   </div>
-                  <div className="mt-2.5 grid grid-cols-4 gap-2 border-t border-[#e5ece8] pt-2 text-[11px] tabular-nums">
-                    <div>
-                      <span className="block text-[#4b6158]">{t("rules.coverage")}</span>
-                      <b>{(rc.validation.coverage * 100).toFixed(1)}%</b>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5ece8] pt-2 text-[11px] tabular-nums">
+                    <div className="flex gap-3 text-[#4b6158]">
+                      <span>覆盖 <b>{(rc.validation.coverage * 100).toFixed(0)}%</b></span>
+                      <span>命中 <b>{(rc.validation.match_rate * 100).toFixed(0)}%</b></span>
+                      <span>距最优均值 <b>{rc.validation.mean_regret_pct.toFixed(2)}%</b></span>
                     </div>
-                    <div>
-                      <span className="block text-[#4b6158]">{t("rules.matchRate")}</span>
-                      <b>{(rc.validation.match_rate * 100).toFixed(1)}%</b>
-                    </div>
-                    <div>
-                      <span className="block text-[#4b6158]">{t("rules.meanRegret")}</span>
-                      <b>{rc.validation.mean_regret_pct.toFixed(2)}%</b>
-                    </div>
-                    <div>
-                      <span className="block text-[#4b6158]">{t("rules.p95Regret")}</span>
-                      <b>{rc.validation.p95_regret_pct.toFixed(2)}%</b>
-                    </div>
+                    {patch && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyParams(patch)}
+                        className="rounded border border-[#124f40]/40 bg-[#f4f8f6] px-2 py-0.5 text-[11px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+                      >
+                        载入典型参数
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
-      ) : (
-        <div className="rounded-xl border border-[#ccd8d1] bg-white p-4 text-xs text-[#4b6158]">
-          离线网页版当前内置了 <b>P2</b> 与 <b>P6</b> 的完整二维相图与 Sobol 规则卡包；在桌面计算版（PySide6 + Python Worker）中可对当前 {pt} 场景发起自定义批量扫描并实时生成新相图。下方展示全项目跨子问题规律 F1–F6 实测总览。
-        </div>
       )}
 
       {/* Cross-problem laws F1-F6 */}
       <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-        <h3 className="mb-3 text-sm font-semibold text-[#172822]">{t("views.lawsTitle")}</h3>
+        <h3 className="mb-3 text-sm font-semibold text-[#172822]">跨场景通用规律检验</h3>
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
           {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
             <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">

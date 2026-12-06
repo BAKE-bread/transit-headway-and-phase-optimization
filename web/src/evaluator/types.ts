@@ -235,6 +235,7 @@ export interface ClockMarker {
 export interface EvalOutput {
   problemType: string;
   feasible: boolean;
+  infeasibilityReasons: string[];
   primaryMetricLabel: string;
   primaryMetricValue: number;
   lowerIsBetter: boolean;
@@ -255,6 +256,9 @@ export interface EvalOutput {
   totalWeight?: number;
   overtakingOccurred?: boolean;
   cycleOrHorizon: number;
+  playbackWindow: number;
+  demandProfile?: { tStart: number; tEnd: number; rate: number }[];
+  stationDemandRates?: Record<string, number>;
   groups: GroupBreakdownRow[];
   flows: FlowWaitRow[];
   trainRuns: TrainRunLine[];

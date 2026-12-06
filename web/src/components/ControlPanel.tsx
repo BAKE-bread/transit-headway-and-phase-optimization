@@ -1,12 +1,15 @@
-import React, { useRef } from "react";
-import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, HelpCircle } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
+import { parseTime } from "../evaluator/core";
 import type { PinnedSnapshot } from "../store/useAppStore";
 import { t } from "../locales";
 
 interface Props {
   scenario: OperatingScenario;
   draft: DraftControls;
+  baselineDraft: DraftControls;
+  optimalDraft: DraftControls;
   evalOut: EvalOutput;
   optimalOut: EvalOutput;
   snapshot: PinnedSnapshot | null;
@@ -19,13 +22,23 @@ interface Props {
   onPinSnapshot: () => void;
   onClearSnapshot: () => void;
   onClearPersonalBests: () => void;
-  onWhyOptimal: () => void;
+  onCompareOptimal: () => void;
   onImportScenario: (raw: OperatingScenario) => void;
 }
+
+const P4_CLASS_LABELS: Record<string, string> = {
+  branch_primary: "主支全程班次",
+  branch_secondary: "辅支全程班次",
+  trunk_core_short: "干线核心小交路",
+  junction_turnback: "分叉站区间车",
+  branch_shuttle: "辅支穿梭车",
+};
 
 export const ControlPanel: React.FC<Props> = ({
   scenario,
   draft,
+  baselineDraft,
+  optimalDraft,
   evalOut,
   optimalOut,
   snapshot,
@@ -38,11 +51,62 @@ export const ControlPanel: React.FC<Props> = ({
   onPinSnapshot,
   onClearSnapshot,
   onClearPersonalBests,
-  onWhyOptimal,
+  onCompareOptimal,
   onImportScenario,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const pt = scenario.meta.problem_type;
+  const [p01Blend, setP01Blend] = useState(0);
+  const [p01Shift, setP01Shift] = useState(0);
+
+  // Sync P0/P1 blend estimate when departures match baseline or optimal
+  const currentBlendDisplay = useMemo(() => {
+    if (pt !== "P0" && pt !== "P1") return 0;
+    const b = baselineDraft.departures ?? [];
+    const o = optimalDraft.departures ?? [];
+    const c = draft.departures ?? [];
+    if (b.length !== o.length || b.length !== c.length || b.length < 2) return p01Blend;
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < b.length - 1; i++) {
+      const diff = o[i] - b[i];
+      num += (c[i] - b[i]) * diff;
+      den += diff * diff;
+    }
+    if (den < 1e-6) return p01Blend;
+    return Math.max(0, Math.min(100, Math.round((num / den) * 100)));
+  }, [pt, baselineDraft.departures, optimalDraft.departures, draft.departures, p01Blend]);
+
+  const applyP01Transform = (blendPct: number, shiftMin: number) => {
+    setP01Blend(blendPct);
+    setP01Shift(shiftMin);
+    const b = baselineDraft.departures ?? [];
+    const o = optimalDraft.departures ?? [];
+    const horizon = evalOut.cycleOrHorizon;
+    const alpha = blendPct / 100;
+    const next: number[] = [];
+    for (let i = 0; i < b.length; i++) {
+      if (i === b.length - 1) {
+        next.push(horizon);
+      } else {
+        const baseVal = b[i];
+        const optVal = o[i] ?? baseVal;
+        const raw = baseVal + alpha * (optVal - baseVal) + shiftMin;
+        const snapped = Math.round(raw * 2) / 2;
+        const lo = i === 0 ? 1 : next[i - 1] + 1;
+        const hi = horizon - (b.length - 1 - i);
+        next.push(Math.max(lo, Math.min(hi, snapped)));
+      }
+    }
+    onUpdateDraft({ departures: next });
+  };
+
+  // Scenario-specific P6 planned phase bounds (exact match with solver search space)
+  const p6PhaseBounds = useMemo(() => {
+    const raw = (scenario.timetable.perturbation?.phases as (number | string)[] | undefined) ?? [1.5, 3];
+    const nums = raw.map((v) => parseTime(v, 1.5));
+    return { min: Math.min(...nums), max: Math.max(...nums) };
+  }, [scenario]);
 
   const optVal = optimalOut.primaryMetricValue;
   const curVal = evalOut.primaryMetricValue;
@@ -84,6 +148,7 @@ export const ControlPanel: React.FC<Props> = ({
     min,
     max,
     step,
+    suffix = "",
     onChange,
   }: {
     label: string;
@@ -91,12 +156,16 @@ export const ControlPanel: React.FC<Props> = ({
     min: number;
     max: number;
     step: number;
+    suffix?: string;
     onChange: (v: number) => void;
   }) => (
     <label className="block space-y-1 text-xs">
-      <div className="flex justify-between">
+      <div className="flex justify-between gap-2">
         <span className="font-medium text-[#172822]">{label}</span>
-        <span className="font-mono font-semibold text-[#124f40] tabular-nums">{value.toFixed(step < 1 ? 2 : 0)}</span>
+        <span className="font-mono font-semibold text-[#124f40] tabular-nums">
+          {value.toFixed(step < 1 ? (step <= 0.25 ? 2 : 1) : 0)}
+          {suffix}
+        </span>
       </div>
       <input
         type="range"
@@ -147,6 +216,32 @@ export const ControlPanel: React.FC<Props> = ({
         </div>
 
         <div className="space-y-3">
+          {(pt === "P0" || pt === "P1") && (
+            <>
+              <SliderRow
+                label="高峰加密程度"
+                value={currentBlendDisplay}
+                min={0}
+                max={100}
+                step={5}
+                suffix="%"
+                onChange={(v) => applyP01Transform(v, p01Shift)}
+              />
+              <SliderRow
+                label="发车整体提前 / 推迟"
+                value={p01Shift}
+                min={-4}
+                max={4}
+                step={0.5}
+                suffix="m"
+                onChange={(v) => applyP01Transform(currentBlendDisplay, v)}
+              />
+              <div className="rounded-lg bg-[#f4f6f4] p-2 text-[11px] text-[#4b6158]">
+                共 {draft.departures?.length ?? 0} 班发车，可在左侧运行图拖动单个圆点微调。
+              </div>
+            </>
+          )}
+
           {pt === "P2" && (
             <>
               <div className="text-xs">
@@ -212,8 +307,8 @@ export const ControlPanel: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
-              <SliderRow label="每周期全程大交路班次 k_F" value={draft.kFull ?? 2} min={1} max={3} step={1} onChange={(v) => onUpdateDraft({ kFull: v })} />
-              <SliderRow label="每周期小交路班次 k_S" value={draft.kShort ?? 0} min={0} max={2} step={1} onChange={(v) => onUpdateDraft({ kShort: v })} />
+              <SliderRow label="每周期全程大交路班次" value={draft.kFull ?? 2} min={1} max={3} step={1} onChange={(v) => onUpdateDraft({ kFull: v })} />
+              <SliderRow label="每周期小交路班次" value={draft.kShort ?? 0} min={0} max={2} step={1} onChange={(v) => onUpdateDraft({ kShort: v })} />
               {(draft.kShort ?? 0) > 0 && (
                 <>
                   <SliderRow
@@ -259,7 +354,7 @@ export const ControlPanel: React.FC<Props> = ({
               {scenario.service_plan.patterns.map((p) => (
                 <SliderRow
                   key={p.id}
-                  label={`${p.id} 班次/节拍`}
+                  label={P4_CLASS_LABELS[p.service_class] ?? p.id}
                   value={draft.p4PatternTrips?.[p.id] ?? 0}
                   min={0}
                   max={4}
@@ -272,6 +367,16 @@ export const ControlPanel: React.FC<Props> = ({
                   }
                 />
               ))}
+              <SliderRow
+                label="辅支终点折返停留 (min)"
+                value={draft.p4BranchLayovers?.branch_secondary ?? 4}
+                min={3}
+                max={15}
+                step={0.5}
+                onChange={(v) =>
+                  onUpdateDraft({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: v } })
+                }
+              />
             </>
           )}
 
@@ -285,7 +390,14 @@ export const ControlPanel: React.FC<Props> = ({
 
           {pt === "P6" && (
             <>
-              <SliderRow label={t("controls.plannedPhase")} value={draft.plannedPhase ?? 1.5} min={1.5} max={5} step={0.25} onChange={(v) => onUpdateDraft({ plannedPhase: v })} />
+              <SliderRow
+                label={t("controls.plannedPhase")}
+                value={Math.min(p6PhaseBounds.max, Math.max(p6PhaseBounds.min, draft.plannedPhase ?? p6PhaseBounds.min))}
+                min={p6PhaseBounds.min}
+                max={p6PhaseBounds.max}
+                step={0.25}
+                onChange={(v) => onUpdateDraft({ plannedPhase: v })}
+              />
               <SliderRow label={t("controls.holdCap")} value={draft.holdCap ?? 0} min={0} max={6} step={0.25} onChange={(v) => onUpdateDraft({ holdCap: v })} />
             </>
           )}
@@ -309,8 +421,8 @@ export const ControlPanel: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
-              <SliderRow label="每周期快车班次 k_E" value={draft.kExpress ?? 0} min={0} max={2} step={1} onChange={(v) => onUpdateDraft({ kExpress: v })} />
-              <SliderRow label="每周期慢车班次 k_L" value={draft.kLocal ?? 2} min={1} max={3} step={1} onChange={(v) => onUpdateDraft({ kLocal: v })} />
+              <SliderRow label="每周期快车班次" value={draft.kExpress ?? 0} min={0} max={2} step={1} onChange={(v) => onUpdateDraft({ kExpress: v })} />
+              <SliderRow label="每周期慢车班次" value={draft.kLocal ?? 2} min={1} max={3} step={1} onChange={(v) => onUpdateDraft({ kLocal: v })} />
               {(draft.kExpress ?? 0) > 0 && (
                 <>
                   <SliderRow label={t("controls.expressOffset")} value={draft.expressOffset ?? 0} min={0} max={(draft.cyclePeriod ?? 20) - 0.5} step={0.5} onChange={(v) => onUpdateDraft({ expressOffset: v })} />
@@ -327,17 +439,7 @@ export const ControlPanel: React.FC<Props> = ({
             </>
           )}
 
-          {(pt === "P0" || pt === "P1") && (
-            <div className="space-y-2 text-xs text-[#4b6158]">
-              <p>当前发车时刻序列（共 {draft.departures?.length ?? 0} 班）：</p>
-              <div className="rounded bg-[#f4f6f4] p-2 font-mono text-[11px] text-[#172822] tabular-nums">
-                {(draft.departures ?? []).join(", ")}
-              </div>
-              <p className="text-[11px]">点击下方“载入参考最优”与“重置基线”即可在运行图与间隔条中直观对照高峰加密偏移。</p>
-            </div>
-          )}
-
-          {/* Behavior Overlay B + Fleet Pool toggles */}
+          {/* Passenger Behavior Assumptions */}
           {["P2", "P3", "P4", "P7"].includes(pt) && (
             <div className="space-y-1.5 border-t border-[#e5ece8] pt-2.5 text-xs">
               <div className="font-semibold text-[#172822]">{t("controls.behaviorTitle")}</div>
@@ -351,36 +453,45 @@ export const ControlPanel: React.FC<Props> = ({
                 />
               </label>
               {["P3", "P4"].includes(pt) && (
-                <>
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-[#4b6158]">{t("controls.choiceTransfer")}</span>
-                    <input
-                      type="checkbox"
-                      checked={draft.allowBranchTransfer}
-                      onChange={(e) => onUpdateDraft({ allowBranchTransfer: e.target.checked })}
-                      className="h-4 w-4 accent-[#124f40]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-[#4b6158]">{t("controls.sharedPool")}</span>
-                    <input
-                      type="checkbox"
-                      checked={draft.sharedPool}
-                      onChange={(e) => onUpdateDraft({ sharedPool: e.target.checked })}
-                      className="h-4 w-4 accent-[#124f40]"
-                    />
-                  </label>
-                </>
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[#4b6158]">{t("controls.choiceTransfer")}</span>
+                  <input
+                    type="checkbox"
+                    checked={draft.allowBranchTransfer}
+                    onChange={(e) => onUpdateDraft({ allowBranchTransfer: e.target.checked })}
+                    className="h-4 w-4 accent-[#124f40]"
+                  />
+                </label>
               )}
+            </div>
+          )}
+
+          {/* Separate Fleet Turnaround Rule */}
+          {["P3", "P4"].includes(pt) && (
+            <div className="space-y-1.5 border-t border-[#e5ece8] pt-2.5 text-xs">
+              <div className="font-semibold text-[#172822]">{t("controls.fleetRuleTitle")}</div>
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-[#4b6158]">{t("controls.sharedPool")}</span>
+                <input
+                  type="checkbox"
+                  checked={draft.sharedPool}
+                  onChange={(e) => onUpdateDraft({ sharedPool: e.target.checked })}
+                  className="h-4 w-4 accent-[#124f40]"
+                />
+              </label>
             </div>
           )}
         </div>
 
-        {/* Action buttons */}
+        {/* Declarative Action Buttons */}
         <div className="mt-3 grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            onClick={onApplyOptimal}
+            onClick={() => {
+              setP01Blend(100);
+              setP01Shift(0);
+              onApplyOptimal();
+            }}
             className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30]"
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -388,7 +499,11 @@ export const ControlPanel: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={onApplyBaseline}
+            onClick={() => {
+              setP01Blend(0);
+              setP01Shift(0);
+              onApplyBaseline();
+            }}
             className="rounded-lg border border-[#ccd8d1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#172822] hover:bg-[#f4f6f4]"
           >
             {t("controls.applyBaseline")}
@@ -403,16 +518,16 @@ export const ControlPanel: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={onWhyOptimal}
+            onClick={onCompareOptimal}
             className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#124f40]/40 bg-[#e9f2ec] px-2.5 py-1.5 text-xs font-semibold text-[#124f40] hover:bg-[#d8ebdf]"
           >
-            <HelpCircle className="h-3.5 w-3.5" />
-            {t("controls.whyOptimal")}
+            <GitCompare className="h-3.5 w-3.5" />
+            {t("controls.compareOptimal")}
           </button>
         </div>
       </div>
 
-      {/* Live Metrics & Distance-to-Optimal */}
+      {/* Live Metrics & Explicit Constraint Diagnostics */}
       <div className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-bold text-[#172822]">{t("metrics.title")}</h2>
@@ -425,9 +540,18 @@ export const ControlPanel: React.FC<Props> = ({
           </span>
         </div>
 
+        {/* Exact infeasibility reasons */}
+        {!evalOut.feasible && evalOut.infeasibilityReasons.length > 0 && (
+          <div className="mb-2.5 rounded-lg border border-red-200 bg-red-50 p-2 text-[11px] text-red-800">
+            {evalOut.infeasibilityReasons.map((r, i) => (
+              <div key={i}>{r}</div>
+            ))}
+          </div>
+        )}
+
         {/* Primary KPI & Distance bar */}
         <div className="rounded-lg bg-[#f4f6f4] p-2.5 tabular-nums">
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2">
             <span className="text-xs text-[#4b6158]">{evalOut.primaryMetricLabel}</span>
             <span className="text-xl font-bold text-[#172822]">{evalOut.primaryMetricValue.toFixed(2)}</span>
           </div>
@@ -450,7 +574,7 @@ export const ControlPanel: React.FC<Props> = ({
           <div className="mt-2 rounded-lg border border-[#1d5e8a]/30 bg-[#eef5fa] p-2 text-xs tabular-nums">
             <div className="flex justify-between font-medium text-[#1d5e8a]">
               <span>{t("metrics.snapshot")}</span>
-              <span>{snapshot.output.primaryMetricValue.toFixed(2)}（车底 {snapshot.output.fleetActive} 列）</span>
+              <span>{snapshot.output.primaryMetricValue.toFixed(2)}（{snapshot.output.fleetActive} 列）</span>
             </div>
           </div>
         )}
@@ -484,16 +608,22 @@ export const ControlPanel: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Group breakdown */}
+        {/* Group breakdown (fixed formatting for P5 & P6) */}
         {evalOut.groups.length > 0 && (
           <div className="mt-2.5 border-t border-[#e5ece8] pt-2">
             <div className="mb-1 text-xs font-semibold text-[#172822]">{t("metrics.groupBreakdown")}</div>
             <div className="space-y-1 text-[11px] tabular-nums">
               {evalOut.groups.slice(0, 5).map((g, i) => (
-                <div key={i} className="flex items-center justify-between text-[#2f453c]">
-                  <span className="truncate pr-2">{g.name}</span>
+                <div key={i} className="flex items-center justify-between gap-2 text-[#2f453c]">
+                  <span className="truncate">{g.name}</span>
                   <span className="shrink-0 font-mono">
-                    等 {g.meanWait < 90 ? `${g.meanWait.toFixed(2)}m` : "滞留"}
+                    {pt === "P6"
+                      ? `代价 ${g.meanGeneralized.toFixed(1)}`
+                      : pt === "P5"
+                        ? g.meanWait < 90
+                          ? `余量 ${g.meanWait.toFixed(1)}m`
+                          : "未接上"
+                        : `等 ${g.meanWait.toFixed(2)}m`}
                   </span>
                 </div>
               ))}
@@ -501,10 +631,10 @@ export const ControlPanel: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Local personal best transparency */}
+        {/* Personal best footer (clean, no localStorage jargon) */}
         <div className="mt-2.5 flex items-center justify-between border-t border-[#e5ece8] pt-2 text-[11px] text-[#4b6158]">
           <span className="tabular-nums">
-            {t("metrics.personalBest")}: <b>{personalBest !== undefined ? personalBest.toFixed(2) : "—"}</b>（{t("metrics.storageNote")}）
+            {t("metrics.personalBest")}：<b>{personalBest !== undefined ? personalBest.toFixed(2) : "—"}</b>
           </span>
           <button type="button" onClick={onClearPersonalBests} title={t("metrics.clearRecords")} className="text-[#4b6158] hover:text-[#b91c1c]">
             <Trash2 className="h-3.5 w-3.5" />

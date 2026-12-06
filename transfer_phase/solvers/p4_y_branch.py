@@ -588,7 +588,13 @@ def optimize_p4(
     assert ps is not None
     cycles = ps.cycle_candidates if ps.cycle_candidates else ((ps.cycle_headway,) if ps.cycle_headway else (Fraction(20),))
 
-    # Baseline: 1:1 even branches at baseline cycle
+    st_map = scenario.infrastructure.station_map()
+    kin_b1 = compute_pattern_kinematics(scenario.infrastructure, pats["branch_primary"])
+    kin_b2 = compute_pattern_kinematics(scenario.infrastructure, pats["branch_secondary"])
+    min_tb1 = st_map[topo.primary_terminal].min_turnback or Fraction(3)
+    min_tb2 = st_map[topo.secondary_terminal].min_turnback or Fraction(3)
+
+    # Baseline: 1:1 even branches at baseline cycle (with return-merge stagger if needed for feasibility)
     base_cycle = ps.cycle_headway or cycles[0]
     base_counts = {"branch_primary": int(scenario.optimization.baseline.get("branch_primary", 2)), "branch_secondary": int(scenario.optimization.baseline.get("branch_secondary", 2))}
     base_seq = _spread_interleaving(base_counts, ("branch_primary", "branch_secondary"))
@@ -602,12 +608,27 @@ def optimize_p4(
         trunk_interleaving=base_seq,
         trunk_departures=base_deps,
     )
-
-    st_map = scenario.infrastructure.station_map()
-    kin_b1 = compute_pattern_kinematics(scenario.infrastructure, pats["branch_primary"])
-    kin_b2 = compute_pattern_kinematics(scenario.infrastructure, pats["branch_secondary"])
-    min_tb1 = st_map[topo.primary_terminal].min_turnback or Fraction(3)
-    min_tb2 = st_map[topo.secondary_terminal].min_turnback or Fraction(3)
+    if not baseline.feasible and base_counts.get("branch_secondary", 0) > 0:
+        slot = base_cycle / len(base_seq)
+        j_b1_bwd = kin_b1.fwd_run_total + kin_b1.layover_end + kin_b1.bwd_call(topo.junction).arrival
+        j_b2_bwd0 = kin_b2.fwd_run_total + min_tb2 + kin_b2.bwd_call(topo.junction).arrival
+        delta_m = (j_b1_bwd - j_b2_bwd0) % slot
+        for ex in sorted({(slot / 2 - delta_m) % slot, (delta_m + slot / 2) % slot, delta_m}):
+            if ex <= 0:
+                continue
+            cand_base = evaluate_p4_plan(
+                scenario,
+                topo,
+                pats,
+                cycle_period=base_cycle,
+                role_counts=base_counts,
+                trunk_interleaving=base_seq,
+                trunk_departures=base_deps,
+                branch_layovers={"branch_secondary": min_tb2 + ex},
+            )
+            if cand_base.feasible:
+                baseline = cand_base
+                break
 
     # Candidate role count templates covering all 5 regimes within CR-001 (<= 4 active patterns)
     # Build templates parameterized by small Takt trip counts
