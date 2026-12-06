@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+:root {
+  --surface-page: #f4f6f4;
+  --surface-card: #ffffff;
+  --surface-soft: #e9f2ec;
+  --ink-primary: #172822;
+  --ink-muted: #4b6158;
+  --border-subtle: #ccd8d1;
+  --accent-main: #124f40;
+  --accent-hover: #0d3c30;
+  --accent-warn: #b45309;
+  --accent-danger: #b91c1c;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

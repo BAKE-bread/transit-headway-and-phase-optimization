@@ -1,0 +1,1432 @@
+import type {
+  ClockMarker,
+  DraftControls,
+  EvalOutput,
+  FlowWaitRow,
+  GroupBreakdownRow,
+  HeadwayStripSegment,
+  OperatingScenario,
+  ServicePatternSpec,
+  TimeLike,
+  TrainRunLine,
+} from "./types";
+
+const EPS = 1e-10;
+
+export function parseTime(v: TimeLike | undefined | null, fallback = 0): number {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v === "number") return v;
+  const s = v.trim();
+  if (s.includes("/")) {
+    const [num, den] = s.split("/").map(Number);
+    return num / den;
+  }
+  return Number(s);
+}
+
+function intGcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
+/** Exact GCD on 1/120-min (0.5 s) rational clock grid, matching Python Fraction gcd for all planning times. */
+export function fracGcd(a: number, b: number): number {
+  const scale = 120;
+  return intGcd(a * scale, b * scale) / scale;
+}
+
+export function posMod(x: number, m: number): number {
+  if (m <= 0) return 0;
+  const r = ((x % m) + m) % m;
+  return Math.abs(r - m) < 1e-11 ? 0 : r;
+}
+
+export interface StationOffset {
+  station: string;
+  arrival: number;
+  departure: number;
+}
+
+export interface PatternKinematics {
+  patternId: string;
+  stops: string[];
+  fwd: StationOffset[];
+  bwd: StationOffset[];
+  fwdTotal: number;
+  bwdTotal: number;
+  layoverEnd: number;
+  layoverStart: number;
+  turnaround: number;
+}
+
+export function computePatternKinematics(
+  scenario: OperatingScenario,
+  pattern: ServicePatternSpec,
+  runSupplements: Record<string, number> = {},
+  layoverStart?: number,
+  layoverEnd?: number,
+): PatternKinematics {
+  const stMap = new Map(scenario.infrastructure.stations.map((s) => [s.id, s]));
+  const segMap = new Map<string, { run: number }>();
+  for (const seg of scenario.infrastructure.segments) {
+    segMap.set(`${seg.from}-${seg.to}`, { run: parseTime(seg.min_run_fwd) });
+    segMap.set(`${seg.to}-${seg.from}`, { run: parseTime(seg.min_run_bwd ?? seg.min_run_fwd) });
+  }
+
+  const stops = pattern.stops;
+  if (stops.length < 2) {
+    const only = stops.length === 1 ? [{ station: stops[0], arrival: 0, departure: 0 }] : [];
+    return { patternId: pattern.id, stops, fwd: only, bwd: only, fwdTotal: 0, bwdTotal: 0, layoverEnd: 0, layoverStart: 0, turnaround: 0 };
+  }
+
+  const fwd: StationOffset[] = [{ station: stops[0], arrival: 0, departure: 0 }];
+  let t = 0;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const u = stops[i];
+    const v = stops[i + 1];
+    const base = segMap.get(`${u}-${v}`)?.run ?? 2;
+    const supp = runSupplements[`${u}-${v}`] ?? 0;
+    t += base + supp;
+    const dwell = i + 1 === stops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5);
+    fwd.push({ station: v, arrival: t, departure: t + dwell });
+    t += dwell;
+  }
+  const fwdTotal = fwd[fwd.length - 1].arrival;
+
+  const rev = [...stops].reverse();
+  const bwd: StationOffset[] = [{ station: rev[0], arrival: 0, departure: 0 }];
+  t = 0;
+  for (let i = 0; i < rev.length - 1; i++) {
+    const u = rev[i];
+    const v = rev[i + 1];
+    const base = segMap.get(`${u}-${v}`)?.run ?? 2;
+    const supp = runSupplements[`${u}-${v}`] ?? 0;
+    t += base + supp;
+    const dwell = i + 1 === rev.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5);
+    bwd.push({ station: v, arrival: t, departure: t + dwell });
+    t += dwell;
+  }
+  const bwdTotal = bwd[bwd.length - 1].arrival;
+
+  const minEnd = parseTime(stMap.get(stops[stops.length - 1])?.min_turnback, 3);
+  const minStart = parseTime(stMap.get(stops[0])?.min_turnback, 3);
+  const lEnd = layoverEnd ?? minEnd;
+  const lStart = layoverStart ?? minStart;
+  return {
+    patternId: pattern.id,
+    stops,
+    fwd,
+    bwd,
+    fwdTotal,
+    bwdTotal,
+    layoverEnd: lEnd,
+    layoverStart: lStart,
+    turnaround: fwdTotal + lEnd + bwdTotal + lStart,
+  };
+}
+
+function stationTimes(kin: PatternKinematics, station: string, fwdOriginDep: number): { fwd: StationOffset; bwd: StationOffset } {
+  const fc = kin.fwd.find((c) => c.station === station)!;
+  const bc = kin.bwd.find((c) => c.station === station)!;
+  const bwdOrigin = fwdOriginDep + kin.fwdTotal + kin.layoverEnd;
+  return {
+    fwd: { station, arrival: fwdOriginDep + fc.arrival, departure: fwdOriginDep + fc.departure },
+    bwd: { station, arrival: bwdOrigin + bc.arrival, departure: bwdOrigin + bc.departure },
+  };
+}
+
+export function exactPeriodicPooledFleet(cyclePeriod: number, trips: [number, number][]): number {
+  if (trips.length === 0) return 0;
+  const T = cyclePeriod;
+  let baseWraps = 0;
+  const events: [number, number][] = [];
+  for (const [dep, dur] of trips) {
+    if (dur <= EPS) continue;
+    const full = Math.floor((dur + EPS) / T);
+    const rem = Math.max(0, dur - full * T);
+    baseWraps += full;
+    if (rem <= EPS) continue;
+    const a = posMod(dep, T);
+    const b = a + rem;
+    if (b <= T + EPS) {
+      events.push([a, +1]);
+      events.push([Math.min(T, b), -1]);
+    } else {
+      baseWraps += 1;
+      events.push([b - T, -1]);
+      events.push([a, +1]);
+    }
+  }
+  if (events.length === 0) return baseWraps;
+  events.sort((x, y) => (Math.abs(x[0] - y[0]) > 1e-9 ? x[0] - y[0] : x[1] - y[1]));
+  let cur = baseWraps;
+  let peak = cur;
+  let i = 0;
+  while (i < events.length) {
+    const tv = events[i][0];
+    while (i < events.length && Math.abs(events[i][0] - tv) <= 1e-9) {
+      cur += events[i][1];
+      i++;
+    }
+    if (cur > peak) peak = cur;
+  }
+  return peak;
+}
+
+export function exactTwoLineTransferWait(
+  arrH: number,
+  arrOff: number,
+  depH: number,
+  depOff: number,
+  walk: number,
+): { meanWait: number; maxWait: number; p90Wait: number } {
+  const g = fracGcd(arrH, depH);
+  const u = posMod(depOff - arrOff - walk, g);
+  const steps = Math.max(1, Math.round(depH / g));
+  const meanWait = u + (depH - g) / 2;
+  const maxWait = u + depH - g;
+  const ceilIdx = Math.max(0, Math.min(steps - 1, Math.floor((9 * steps + 9) / 10) - 1));
+  const p90Wait = u + ceilIdx * g;
+  return { meanWait, maxWait, p90Wait };
+}
+
+export function cyclicGaps(cyclePeriod: number, departures: number[]): number[] {
+  if (departures.length === 0) return [];
+  const norm = departures.map((d) => posMod(d, cyclePeriod)).sort((a, b) => a - b);
+  const gaps: number[] = [];
+  for (let i = 0; i < norm.length - 1; i++) gaps.push(norm[i + 1] - norm[i]);
+  gaps.push(norm[0] + cyclePeriod - norm[norm.length - 1]);
+  return gaps;
+}
+
+export function evaluateHeadwayStats(
+  cyclePeriod: number,
+  departures: number[],
+  arrivalMode: "uniform" | "mixture" = "uniform",
+  awareShare = 0.5,
+  awareLead = 1.5,
+): { gaps: number[]; meanWait: number; cv: number; p90Wait: number; maxWait: number } {
+  const gaps = cyclicGaps(cyclePeriod, departures);
+  if (gaps.length === 0) return { gaps: [], meanWait: 0, cv: 0, p90Wait: 0, maxWait: 0 };
+  const m = gaps.length;
+  const meanH = cyclePeriod / m;
+  const sumSq = gaps.reduce((acc, g) => acc + g * g, 0);
+  const meanUnif = sumSq / (2 * cyclePeriod);
+  const varH = gaps.reduce((acc, g) => acc + (g - meanH) ** 2, 0) / m;
+  const cv = meanH > 0 ? Math.sqrt(varH) / meanH : 0;
+
+  // Exact analytical P90
+  const sorted = [...gaps].sort((a, b) => a - b);
+  let target = 0.9 * cyclePeriod;
+  let cum = 0;
+  let prev = 0;
+  let p90 = sorted[sorted.length - 1];
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const active = sorted.length - idx;
+    const delta = sorted[idx] - prev;
+    const area = delta * active;
+    if (cum + area >= target - 1e-11) {
+      p90 = prev + (target - cum) / active;
+      break;
+    }
+    cum += area;
+    prev = sorted[idx];
+  }
+
+  let meanEff = meanUnif;
+  if (arrivalMode === "mixture" && awareShare > 0) {
+    const awareW = gaps.reduce((acc, g) => acc + g * Math.min(awareLead, g / 2), 0) / cyclePeriod;
+    meanEff = (1 - awareShare) * meanUnif + awareShare * awareW;
+  }
+  return { gaps, meanWait: meanEff, cv, p90Wait: p90, maxWait: sorted[sorted.length - 1] };
+}
+
+interface ServiceOpt {
+  dep: number;
+  fixedCost: number;
+  isTransfer: boolean;
+  ride: number;
+  transferWait: number;
+}
+
+function evalOdChoice(
+  T: number,
+  direct: ServiceOpt[],
+  transfer: ServiceOpt[],
+  wWait: number,
+  arrivalMode: "uniform" | "mixture",
+  allowTransfer: boolean,
+): { gen: number; wait: number; ride: number; xferShare: number } {
+  const qAware = arrivalMode === "mixture" ? 0.5 : 0;
+  const lead = 1.5;
+
+  const evalFirst = (opts: ServiceOpt[]) => {
+    const ordered = [...opts].sort((a, b) => posMod(a.dep, T) - posMod(b.dep, T));
+    const n = ordered.length;
+    let tGen = 0;
+    let tWait = 0;
+    let tRide = 0;
+    let tXfer = 0;
+    for (let i = 0; i < n; i++) {
+      const prev = posMod(ordered[(i - 1 + n) % n].dep, T);
+      const cur = posMod(ordered[i].dep, T);
+      let gap = posMod(cur - prev, T);
+      if (gap <= EPS && n === 1) gap = T;
+      if (gap <= EPS) continue;
+      const opt = ordered[i];
+      const wEff = (1 - qAware) * (gap / 2) + qAware * Math.min(lead, gap / 2);
+      tGen += gap * (wWait * wEff + opt.fixedCost);
+      tWait += gap * (wEff + opt.transferWait);
+      tRide += gap * opt.ride;
+      if (opt.isTransfer) tXfer += gap;
+    }
+    return { gen: tGen / T, wait: tWait / T, ride: tRide / T, xferShare: tXfer / T };
+  };
+
+  const base = direct.length > 0 ? evalFirst(direct) : evalFirst(transfer);
+  if (!allowTransfer || direct.length === 0 || transfer.length === 0) return base;
+
+  const combined = [...direct, ...transfer];
+  const pts = Array.from(new Set(combined.map((o) => Math.round(posMod(o.dep, T) * 1e6) / 1e6))).sort((a, b) => a - b);
+  let tGen = 0;
+  let tWait = 0;
+  let tRide = 0;
+  let tXfer = 0;
+  for (let idx = 0; idx < pts.length; idx++) {
+    const ta = pts[idx];
+    const tb = idx + 1 < pts.length ? pts[idx + 1] : pts[0] + T;
+    const gap = tb - ta;
+    if (gap <= EPS) continue;
+    const tMid = (ta + tb) / 2;
+    let best = combined[0];
+    let bestScore = Infinity;
+    for (const o of combined) {
+      const sc = wWait * posMod(o.dep - tMid, T) + o.fixedCost;
+      if (sc < bestScore - 1e-11 || (Math.abs(sc - bestScore) <= 1e-11 && best.isTransfer && !o.isTransfer)) {
+        bestScore = sc;
+        best = o;
+      }
+    }
+    let wLeft = posMod(best.dep - ta, T);
+    if (wLeft <= EPS) wLeft = T;
+    const wUnif = (wLeft + (wLeft - gap)) / 2;
+    const wEff = (1 - qAware) * wUnif + qAware * Math.min(lead, wUnif);
+    tGen += gap * (wWait * wEff + best.fixedCost);
+    tWait += gap * (wEff + best.transferWait);
+    tRide += gap * best.ride;
+    if (best.isTransfer) tXfer += gap;
+  }
+  return { gen: tGen / T, wait: tWait / T, ride: tRide / T, xferShare: tXfer / T };
+}
+
+function intervalWait(blocks: { ts: number; te: number; rate: number }[], a: number, b: number): [number, number] {
+  if (b <= a) return [0, 0];
+  let w = 0;
+  let q = 0;
+  for (const blk of blocks) {
+    const lo = Math.max(a, blk.ts);
+    const hi = Math.min(b, blk.te);
+    if (hi > lo) {
+      const cnt = blk.rate * (hi - lo);
+      w += cnt * (b - (lo + hi) / 2);
+      q += cnt;
+    }
+  }
+  return [w, q];
+}
+
+function fifoFleet(departures: number[], turnaround: number): number {
+  const ordered = [...departures].sort((a, b) => a - b);
+  let peak = 0;
+  let left = 0;
+  for (let r = 0; r < ordered.length; r++) {
+    while (ordered[left] <= ordered[r] - turnaround + 1e-9) left++;
+    peak = Math.max(peak, r - left + 1);
+  }
+  return peak;
+}
+
+export function defaultDraftFromBundle(
+  scenario: OperatingScenario,
+  source: Record<string, any>,
+): DraftControls {
+  const pt = scenario.meta.problem_type;
+  const base: DraftControls = {
+    arrivalMode: scenario.behavior?.arrival?.mode ?? "uniform",
+    allowBranchTransfer: scenario.behavior?.choice?.allow_branch_transfer ?? false,
+    sharedPool: scenario.service_plan.fleet?.shared_pool ?? false,
+  };
+  if (pt === "P0" || pt === "P1") {
+    base.departures = [...(source.departures ?? [10, 20, 30, 40, 50, 60])];
+  } else if (pt === "P2") {
+    base.mainHeadway = Number(source.main_headway ?? 10);
+    base.mainPhase = Number(source.main_phase ?? 0);
+    base.layoverEnd = Number(source.layover_end ?? 4);
+    base.runSupplements = { ...(source.run_supplements ?? {}) };
+  } else if (pt === "P3") {
+    base.cyclePeriod = Number(source.cycle_period ?? 12);
+    base.kFull = Number(source.k_full ?? 2);
+    base.kShort = Number(source.k_short ?? 0);
+    const shortPats = scenario.service_plan.patterns.filter((p) => p.service_class === "short_turn");
+    const matched = shortPats.find((p) =>
+      source.turnback_station ? p.id.includes(source.turnback_station) : false,
+    );
+    base.shortPatternId = matched?.id ?? (shortPats[0]?.id ?? null);
+    base.offsetShort = Number(source.offset_short ?? 6);
+    base.layoverShortEnd = Number(source.layover_short_end ?? 4);
+  } else if (pt === "P4") {
+    base.cyclePeriod = Number(source.cycle_period ?? 20);
+    base.p4PatternTrips = { ...(source.pattern_trips ?? {}) };
+    base.p4PatternDepartures = Object.fromEntries(
+      Object.entries(source.pattern_departures ?? {}).map(([k, v]) => [k, [...(v as number[])]]),
+    );
+    base.p4BranchLayovers = { ...(source.branch_layovers ?? {}) };
+  } else if (pt === "P5") {
+    base.depFwd = Number(source.dep_fwd ?? 5);
+    base.depBwd = Number(source.dep_bwd ?? 5);
+    base.extraHoldsFwd = { ...(source.extra_holds_fwd ?? {}) };
+    base.extraHoldsBwd = { ...(source.extra_holds_bwd ?? {}) };
+    base.curfew = Number(source.curfew ?? parseTime(scenario.optimization.constraints?.maintenance_curfew, 36));
+  } else if (pt === "P6") {
+    base.plannedPhase = Number(source.phase ?? 1.5);
+    base.holdCap = Number(source.hold_cap ?? 0);
+  } else if (pt === "P7") {
+    base.cyclePeriod = Number(source.cycle_period ?? 20);
+    base.kExpress = Number(source.k_express ?? 0);
+    base.kLocal = Number(source.k_local ?? 2);
+    base.expressStops = [...(source.express_stops ?? scenario.service_plan.patterns[0].stops)];
+    base.expressOffset = Number(source.express_offset ?? 0);
+    base.overtakeDwell = { ...(source.local_overtake_dwell ?? {}) };
+  }
+  return base;
+}
+
+/** Main unified TypeScript closed-form evaluator for P0 through P7. */
+export function evaluateScenario(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const pt = scenario.meta.problem_type;
+  switch (pt) {
+    case "P0":
+    case "P1":
+      return evaluateP0P1(scenario, draft);
+    case "P2":
+      return evaluateP2(scenario, draft);
+    case "P3":
+      return evaluateP3(scenario, draft);
+    case "P4":
+      return evaluateP4(scenario, draft);
+    case "P5":
+      return evaluateP5(scenario, draft);
+    case "P6":
+      return evaluateP6(scenario, draft);
+    case "P7":
+      return evaluateP7(scenario, draft);
+    default:
+      return evaluateP2(scenario, draft);
+  }
+}
+
+function evaluateP0P1(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const pt = scenario.meta.problem_type;
+  const horizon = parseTime(scenario.meta.horizon, 90);
+  const pat = scenario.service_plan.patterns[0];
+  const kin = computePatternKinematics(scenario, pat);
+  const stops = pat.stops;
+  const ap = scenario.timetable.aperiodic ?? {};
+  const hMin = parseTime(ap.min_headway, 3);
+  const hMax = parseTime(ap.max_headway, 12);
+  const deps = [...(draft.departures ?? [horizon])].sort((a, b) => a - b);
+
+  const bySt = new Map<string, { ts: number; te: number; rate: number }[]>();
+  for (const blk of scenario.demand.od_blocks ?? []) {
+    const arr = bySt.get(blk.origin) ?? [];
+    arr.push({ ts: parseTime(blk.t_start, 0), te: parseTime(blk.t_end), rate: parseTime(blk.rate) });
+    bySt.set(blk.origin, arr);
+  }
+
+  let prev = 0;
+  let totalW = 0;
+  let totalQ = 0;
+  let feasible = true;
+  const strip: HeadwayStripSegment[] = [];
+  const gaps: number[] = [];
+
+  for (const d of deps) {
+    const gap = d - prev;
+    if (gap < hMin - EPS || gap > hMax + EPS) feasible = false;
+    gaps.push(gap);
+    strip.push({ patternId: pat.id, serviceClass: "full", departure: d, gap });
+    for (const [st, blks] of bySt.entries()) {
+      const off = pt === "P0" ? 0 : kin.fwd.find((c) => c.station === st)?.departure ?? 0;
+      const [w, q] = intervalWait(blks, prev + off, d + off);
+      totalW += w;
+      totalQ += q;
+    }
+    prev = d;
+  }
+
+  const fleetUsed = pt === "P0" ? deps.length : fifoFleet(deps, kin.turnaround);
+  const maxFl = scenario.service_plan.fleet?.max_trains;
+  if (pt === "P1" && maxFl !== undefined && fleetUsed > maxFl) feasible = false;
+  const meanW = totalQ > 0 ? totalW / totalQ : 0;
+  const meanH = gaps.length > 0 ? horizon / gaps.length : 0;
+  const cv = meanH > 0 ? Math.sqrt(gaps.reduce((a, g) => a + (g - meanH) ** 2, 0) / gaps.length) / meanH : 0;
+
+  const trainRuns: TrainRunLine[] = deps.map((d, idx) => ({
+    id: `${pat.id}#${idx + 1}`,
+    patternId: pat.id,
+    serviceClass: "full",
+    direction: "+",
+    points: kin.fwd.map((c) => ({ station: c.station, arrival: d + c.arrival, departure: d + c.departure })),
+  }));
+
+  return {
+    problemType: pt,
+    feasible,
+    primaryMetricLabel: "平均候车 (min)",
+    primaryMetricValue: meanW,
+    lowerIsBetter: true,
+    meanWait: meanW,
+    meanGeneralized: meanW,
+    fleetIndependent: fleetUsed,
+    fleetPooled: fleetUsed,
+    fleetActive: fleetUsed,
+    fleetMax: maxFl,
+    turnaroundTime: kin.turnaround,
+    maxTph: gaps.length > 0 ? 60 / Math.min(...gaps) : 0,
+    cv,
+    cycleOrHorizon: horizon,
+    groups: [{ name: "全线乘客", share: 1, meanWait: meanW, maxWait: Math.max(...gaps, 0), meanGeneralized: meanW }],
+    flows: [],
+    trainRuns,
+    headwayStrip: strip,
+    clockMarkers: [],
+    stationOrder: stops,
+    extraMetrics: { trips: deps.length, totalWaitPaxMin: Math.round(totalW * 10) / 10 },
+  };
+}
+
+function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const pat = scenario.service_plan.patterns[0];
+  const hMain = draft.mainHeadway ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 10);
+  const phiMain = draft.mainPhase ?? 0;
+  const lEnd = draft.layoverEnd ?? parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1].min_turnback, 4);
+  const supps = draft.runSupplements ?? {};
+
+  const kin = computePatternKinematics(scenario, pat, supps, undefined, lEnd);
+  const fleetMain = Math.ceil((kin.turnaround - EPS) / hMain);
+  const fleetSlack = fleetMain * hMain - kin.turnaround;
+  const maxFl = scenario.service_plan.fleet?.max_trains;
+  let feasible = maxFl === undefined || fleetMain <= maxFl;
+
+  const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
+  const wRide = parseTime(scenario.optimization.weights?.ride, 1);
+  const extMap = new Map((scenario.infrastructure.external_lines ?? []).map((l) => [l.id, l]));
+
+  let weightedWait = 0;
+  let totalFlowW = 0;
+  const flows: FlowWaitRow[] = [];
+  const clockMarkers: ClockMarker[] = [];
+  const seenHubs = new Set<string>();
+
+  for (const fl of scenario.demand.transfer_flows ?? []) {
+    const walk = parseTime(fl.walk_time, 0);
+    const stT = stationTimes(kin, fl.hub, phiMain);
+    const wt = parseTime(fl.weight);
+    let arrH = hMain;
+    let arrOff = 0;
+    let depH = hMain;
+    let depOff = 0;
+
+    if (fl.from_line === "A") {
+      const ext = extMap.get(fl.to_line)!;
+      arrH = hMain;
+      arrOff = fl.from_dir === "+" ? stT.fwd.arrival : stT.bwd.arrival;
+      depH = parseTime(ext.baseline_headway);
+      const call = (ext.hub_calls ?? []).find((c) => c.station === fl.hub && c.direction === fl.to_dir)!;
+      depOff = parseTime(ext.baseline_phase, 0) + parseTime(call.departure_offset ?? call.arrival_offset);
+    } else {
+      const ext = extMap.get(fl.from_line)!;
+      arrH = parseTime(ext.baseline_headway);
+      const call = (ext.hub_calls ?? []).find((c) => c.station === fl.hub && c.direction === fl.from_dir)!;
+      arrOff = parseTime(ext.baseline_phase, 0) + parseTime(call.arrival_offset);
+      depH = hMain;
+      depOff = fl.to_dir === "+" ? stT.fwd.departure : stT.bwd.departure;
+    }
+
+    const m = exactTwoLineTransferWait(arrH, arrOff, depH, depOff, walk);
+    if (fl.max_wait !== undefined && m.maxWait > parseTime(fl.max_wait) + EPS) feasible = false;
+    weightedWait += wt * m.meanWait;
+    totalFlowW += wt;
+    flows.push({
+      id: fl.id,
+      hub: fl.hub,
+      from: `${fl.from_line}${fl.from_dir}`,
+      to: `${fl.to_line}${fl.to_dir}`,
+      weight: wt,
+      meanWait: m.meanWait,
+      maxWait: m.maxWait,
+    });
+
+    if (!seenHubs.has(fl.hub)) {
+      seenHubs.add(fl.hub);
+      clockMarkers.push({ label: `${fl.hub} A+`, line: "A", direction: "+", minuteInCycle: posMod(stT.fwd.arrival, hMain), kind: "main_arr" });
+      clockMarkers.push({ label: `${fl.hub} A-`, line: "A", direction: "-", minuteInCycle: posMod(stT.bwd.departure, hMain), kind: "main_dep" });
+    }
+    clockMarkers.push({
+      label: `${fl.id} ${fl.hub}`,
+      line: fl.from_line === "A" ? fl.to_line : fl.from_line,
+      direction: fl.from_line === "A" ? fl.to_dir : fl.from_dir,
+      minuteInCycle: posMod(fl.from_line === "A" ? depOff : arrOff + walk, hMain),
+      kind: fl.from_line === "A" ? "ext_dep" : "ext_arr",
+    });
+  }
+
+  let ridePen = 0;
+  for (const [ek, sval] of Object.entries(supps)) {
+    if (sval > 0) ridePen += wRide * parseTime(scenario.demand.through_loads?.[ek], 0) * sval;
+  }
+
+  const qEntry = parseTime(scenario.demand.entry_weights?.["A"], 0);
+  const entryW = draft.arrivalMode === "mixture" ? 0.5 * (hMain / 2) + 0.5 * Math.min(1.5, hMain / 2) : hMain / 2;
+  const entryCost = wWait * qEntry * entryW;
+  const totalObj = wWait * weightedWait + ridePen + entryCost;
+  const meanXferW = totalFlowW > 0 ? weightedWait / totalFlowW : 0;
+
+  // Build 4 cycles of bidirectional train runs for V1/V2/V7
+  const trainRuns: TrainRunLine[] = [];
+  for (let k = 0; k < 4; k++) {
+    const d = phiMain + k * hMain;
+    trainRuns.push({
+      id: `A+${k + 1}`,
+      patternId: pat.id,
+      serviceClass: "full",
+      direction: "+",
+      points: kin.fwd.map((c) => ({ station: c.station, arrival: d + c.arrival, departure: d + c.departure })),
+    });
+    const bd = d + kin.fwdTotal + kin.layoverEnd;
+    trainRuns.push({
+      id: `A-${k + 1}`,
+      patternId: pat.id,
+      serviceClass: "full",
+      direction: "-",
+      points: kin.bwd.map((c) => ({ station: c.station, arrival: bd + c.arrival, departure: bd + c.departure })),
+    });
+  }
+
+  return {
+    problemType: "P2",
+    feasible,
+    primaryMetricLabel: "广义总代价",
+    primaryMetricValue: totalObj,
+    lowerIsBetter: true,
+    meanWait: meanXferW,
+    meanGeneralized: totalObj,
+    fleetIndependent: fleetMain,
+    fleetPooled: fleetMain,
+    fleetActive: fleetMain,
+    fleetMax: maxFl,
+    fleetSlack,
+    turnaroundTime: kin.turnaround,
+    maxTph: 60 / hMain,
+    cv: 0,
+    cycleOrHorizon: hMain,
+    groups: flows.map((f) => ({ name: `${f.id} (${f.hub} ${f.from}→${f.to})`, share: totalFlowW > 0 ? f.weight / totalFlowW : 0, meanWait: f.meanWait, maxWait: f.maxWait, meanGeneralized: wWait * f.meanWait })),
+    flows,
+    trainRuns,
+    headwayStrip: [{ patternId: pat.id, serviceClass: "full", departure: phiMain, gap: hMain }],
+    clockMarkers,
+    stationOrder: pat.stops,
+    extraMetrics: { ridePenalty: Math.round(ridePen * 100) / 100, entryCost: Math.round(entryCost * 100) / 100 },
+  };
+}
+
+function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const fullPat = scenario.service_plan.patterns.find((p) => p.service_class === "full")!;
+  const shortPat = draft.shortPatternId
+    ? scenario.service_plan.patterns.find((p) => p.id === draft.shortPatternId)
+    : scenario.service_plan.patterns.find((p) => p.service_class === "short_turn");
+  const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 12);
+  const kFull = Math.max(1, Math.round(draft.kFull ?? 2));
+  const kShort = Math.max(0, Math.round(draft.kShort ?? 0));
+  const offShort = draft.offsetShort ?? T / 2;
+
+  const kinF = computePatternKinematics(scenario, fullPat);
+  const depsF = Array.from({ length: kFull }, (_, i) => posMod((i * T) / kFull, T));
+  const kinS = shortPat && kShort > 0 ? computePatternKinematics(scenario, shortPat, {}, undefined, draft.layoverShortEnd) : null;
+  const depsS = shortPat && kShort > 0 ? Array.from({ length: kShort }, (_, i) => posMod(offShort + (i * T) / kShort, T)) : [];
+
+  const nFull = exactPeriodicPooledFleet(T, depsF.map((d) => [d, kinF.turnaround]));
+  const nShort = kinS ? exactPeriodicPooledFleet(T, depsS.map((d) => [d, kinS.turnaround])) : 0;
+  const nInd = nFull + nShort;
+  const sameOrigin = shortPat && shortPat.stops[0] === fullPat.stops[0];
+  const nPool =
+    kinS && sameOrigin
+      ? exactPeriodicPooledFleet(T, [...depsF.map((d): [number, number] => [d, kinF.turnaround]), ...depsS.map((d): [number, number] => [d, kinS.turnaround])])
+      : nInd;
+  const activeFleet = draft.sharedPool ? nPool : nInd;
+  const maxFl = scenario.service_plan.fleet?.max_trains;
+
+  let feasible = maxFl === undefined || activeFleet <= maxFl;
+
+  const coreSet = new Set(kinS && shortPat ? shortPat.stops : fullPat.stops);
+  const anchor = kinS && shortPat ? shortPat.stops[Math.floor(shortPat.stops.length / 2)] : fullPat.stops[0];
+  const anchorDeps: { dep: number; pid: string; cls: string }[] = [];
+  const bwdDeps: number[] = [];
+  for (const d of depsF) {
+    const st = stationTimes(kinF, anchor, d);
+    anchorDeps.push({ dep: posMod(st.fwd.departure, T), pid: fullPat.id, cls: "full" });
+    bwdDeps.push(posMod(st.bwd.departure, T));
+  }
+  if (kinS && shortPat) {
+    for (const d of depsS) {
+      const st = stationTimes(kinS, anchor, d);
+      anchorDeps.push({ dep: posMod(st.fwd.departure, T), pid: shortPat.id, cls: "short_turn" });
+      bwdDeps.push(posMod(st.bwd.departure, T));
+    }
+  }
+  anchorDeps.sort((a, b) => a.dep - b.dep);
+  const stFwd = evaluateHeadwayStats(T, anchorDeps.map((x) => x.dep), draft.arrivalMode);
+  const stBwd = evaluateHeadwayStats(T, bwdDeps, draft.arrivalMode);
+  const minH = Math.max(...scenario.infrastructure.segments.map((s) => parseTime(s.min_headway, 2)), 2);
+  if ((stFwd.gaps.length > 0 && Math.min(...stFwd.gaps) < minH - EPS) || (stBwd.gaps.length > 0 && Math.min(...stBwd.gaps) < minH - EPS)) {
+    feasible = false;
+  }
+
+  // Frequency constraint check
+  const shortEdges = new Set<string>();
+  if (kinS && shortPat) {
+    for (let i = 0; i < shortPat.stops.length - 1; i++) {
+      shortEdges.add([shortPat.stops[i], shortPat.stops[i + 1]].sort().join("-"));
+    }
+  }
+  const ovTph = (60 * (kFull + kShort)) / T;
+  const outTph = (60 * kFull) / T;
+  for (const seg of scenario.infrastructure.segments) {
+    const ek = [seg.from, seg.to].sort().join("-");
+    const tphHere = shortEdges.has(ek) ? ovTph : outTph;
+    if (tphHere < parseTime(seg.min_freq_tph_fwd, 0) - EPS || tphHere < parseTime(seg.min_freq_tph_bwd, 0) - EPS) feasible = false;
+  }
+
+  const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
+  const wRide = parseTime(scenario.optimization.weights?.ride, 1);
+  const wWalk = parseTime(scenario.optimization.weights?.walk, 1.5);
+  const xferPen = parseTime(scenario.optimization.weights?.transfer_penalty, 3);
+
+  // Build trip maps
+  const trips: { cmap: Map<string, [number, number]> }[] = [];
+  const pushPat = (kin: PatternKinematics, deps: number[]) => {
+    for (const d of deps) {
+      const fm = new Map<string, [number, number]>();
+      const bm = new Map<string, [number, number]>();
+      for (const s of kin.stops) {
+        const st = stationTimes(kin, s, d);
+        fm.set(s, [st.fwd.arrival, st.fwd.departure]);
+        bm.set(s, [st.bwd.arrival, st.bwd.departure]);
+      }
+      trips.push({ cmap: fm }, { cmap: bm });
+    }
+  };
+  pushPat(kinF, depsF);
+  if (kinS) pushPat(kinS, depsS);
+
+  const tbEnds = kinS && shortPat
+    ? [shortPat.stops[0], shortPat.stops[shortPat.stops.length - 1]].filter((s) => s !== fullPat.stops[0] && s !== fullPat.stops[fullPat.stops.length - 1])
+    : [];
+
+  const acc = {
+    overlap: { q: 0, gen: 0, wait: 0, ride: 0, p90: 0, maxW: 0, xfer: 0 },
+    outer: { q: 0, gen: 0, wait: 0, ride: 0, p90: 0, maxW: 0, xfer: 0 },
+  };
+  for (const blk of scenario.demand.od_blocks ?? []) {
+    const vol = parseTime(blk.rate) * (parseTime(blk.t_end) - parseTime(blk.t_start, 0));
+    if (vol <= 0 || blk.origin === blk.dest) continue;
+    const grp = coreSet.has(blk.origin) && coreSet.has(blk.dest) ? "overlap" : "outer";
+    const direct: ServiceOpt[] = [];
+    for (const tr of trips) {
+      const oc = tr.cmap.get(blk.origin);
+      const dc = tr.cmap.get(blk.dest);
+      if (oc && dc && oc[1] < dc[0]) {
+        const ride = dc[0] - oc[1];
+        direct.push({ dep: posMod(oc[1], T), fixedCost: wRide * ride, isTransfer: false, ride, transferWait: 0 });
+      }
+    }
+    const xfer: ServiceOpt[] = [];
+    if (draft.allowBranchTransfer && tbEnds.length > 0) {
+      const io = fullPat.stops.indexOf(blk.origin);
+      const id = fullPat.stops.indexOf(blk.dest);
+      for (const xb of tbEnds) {
+        const ix = fullPat.stops.indexOf(xb);
+        if (!((io < ix && ix < id) || (id < ix && ix < io))) continue;
+        const l1: [number, number, number][] = [];
+        const l2: [number, number][] = [];
+        for (const tr of trips) {
+          const oc = tr.cmap.get(blk.origin);
+          const xc = tr.cmap.get(xb);
+          const dc = tr.cmap.get(blk.dest);
+          if (oc && xc && !dc && oc[1] < xc[0]) l1.push([oc[1], xc[0], xc[0] - oc[1]]);
+          if (xc && dc && xc[1] < dc[0]) l2.push([posMod(xc[1], T), dc[0] - xc[1]]);
+        }
+        l2.sort((a, b) => a[0] - b[0]);
+        for (const [depO, arrX, r1] of l1) {
+          if (l2.length === 0) continue;
+          const ready = posMod(arrX + 0.5, T);
+          const found = l2.find(([d2]) => d2 >= ready - EPS) ?? [l2[0][0] + T, l2[0][1]];
+          const w2 = found[0] - ready;
+          const totR = r1 + found[1];
+          xfer.push({ dep: posMod(depO, T), fixedCost: wRide * totR + wWalk * 0.5 + xferPen + wWait * w2, isTransfer: true, ride: totR, transferWait: w2 });
+        }
+      }
+    }
+    const r = evalOdChoice(T, direct, xfer, wWait, draft.arrivalMode, draft.allowBranchTransfer);
+    const hs = evaluateHeadwayStats(T, direct.map((o) => o.dep), draft.arrivalMode);
+    const g = acc[grp];
+    g.q += vol;
+    g.gen += vol * r.gen;
+    g.wait += vol * r.wait;
+    g.ride += vol * r.ride;
+    g.p90 += vol * hs.p90Wait;
+    g.maxW = Math.max(g.maxW, hs.maxWait);
+    g.xfer += vol * r.xferShare;
+  }
+
+  const totQ = acc.overlap.q + acc.outer.q;
+  const meanGen = totQ > 0 ? (acc.overlap.gen + acc.outer.gen) / totQ : 0;
+  const meanWait = totQ > 0 ? (acc.overlap.wait + acc.outer.wait) / totQ : 0;
+  const groups: GroupBreakdownRow[] = (["overlap", "outer"] as const)
+    .filter((k) => acc[k].q > 0)
+    .map((k) => ({
+      name: k === "overlap" ? "重叠核心段" : "外围区段",
+      share: acc[k].q / totQ,
+      meanWait: acc[k].wait / acc[k].q,
+      p90Wait: acc[k].p90 / acc[k].q,
+      maxWait: acc[k].maxW,
+      meanRide: acc[k].ride / acc[k].q,
+      meanGeneralized: acc[k].gen / acc[k].q,
+      transferShare: acc[k].xfer / acc[k].q,
+    }));
+
+  const trainRuns: TrainRunLine[] = [];
+  for (let c = 0; c < 2; c++) {
+    depsF.forEach((d, idx) => {
+      const t0 = d + c * T;
+      trainRuns.push({ id: `F+${c}_${idx}`, patternId: fullPat.id, serviceClass: "full", direction: "+", points: kinF.fwd.map((p) => ({ station: p.station, arrival: t0 + p.arrival, departure: t0 + p.departure })) });
+      const tb = t0 + kinF.fwdTotal + kinF.layoverEnd;
+      trainRuns.push({ id: `F-${c}_${idx}`, patternId: fullPat.id, serviceClass: "full", direction: "-", points: kinF.bwd.map((p) => ({ station: p.station, arrival: tb + p.arrival, departure: tb + p.departure })) });
+    });
+    if (kinS && shortPat) {
+      depsS.forEach((d, idx) => {
+        const t0 = d + c * T;
+        trainRuns.push({ id: `S+${c}_${idx}`, patternId: shortPat.id, serviceClass: "short_turn", direction: "+", points: kinS.fwd.map((p) => ({ station: p.station, arrival: t0 + p.arrival, departure: t0 + p.departure })) });
+        const tb = t0 + kinS.fwdTotal + kinS.layoverEnd;
+        trainRuns.push({ id: `S-${c}_${idx}`, patternId: shortPat.id, serviceClass: "short_turn", direction: "-", points: kinS.bwd.map((p) => ({ station: p.station, arrival: tb + p.arrival, departure: tb + p.departure })) });
+      });
+    }
+  }
+
+  const strip: HeadwayStripSegment[] = anchorDeps.map((item, i) => ({
+    patternId: item.pid,
+    serviceClass: item.cls,
+    departure: item.dep,
+    gap: stFwd.gaps[i] ?? 0,
+  }));
+
+  return {
+    problemType: "P3",
+    feasible,
+    primaryMetricLabel: "平均广义时间 (min)",
+    primaryMetricValue: meanGen,
+    lowerIsBetter: true,
+    meanWait,
+    meanGeneralized: meanGen,
+    fleetIndependent: nInd,
+    fleetPooled: nPool,
+    fleetActive: activeFleet,
+    fleetMax: maxFl,
+    turnaroundTime: kinF.turnaround,
+    maxTph: ovTph,
+    cv: stFwd.cv,
+    cycleOrHorizon: T,
+    groups,
+    flows: [],
+    trainRuns,
+    headwayStrip: strip,
+    clockMarkers: anchorDeps.map((a, i) => ({ label: `${a.pid} #${i + 1}`, line: a.cls === "full" ? "A" : "B", direction: "+", minuteInCycle: a.dep, kind: a.cls === "full" ? "main_dep" : "ext_dep" })),
+    stationOrder: fullPat.stops,
+    extraMetrics: { overlapTph: Math.round(ovTph * 10) / 10, outerTph: Math.round(outTph * 10) / 10, cvBwd: Math.round(stBwd.cv * 1000) / 1000 },
+  };
+}
+
+function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 20);
+  const patMap = new Map(scenario.service_plan.patterns.map((p) => [p.id, p]));
+  const junction = scenario.infrastructure.stations.find((s) => s.roles.includes("junction"))?.id ?? "S10";
+  const juncWalk = parseTime(scenario.infrastructure.transfers?.find((t) => t.hub === junction)?.walk_time, 1);
+
+  // Ensure junction_turnback pattern is constructible if present in draft
+  const tripsMap = draft.p4PatternTrips ?? {};
+  const depsMap = draft.p4PatternDepartures ?? {};
+  const layMap = draft.p4BranchLayovers ?? {};
+
+  const kinMap = new Map<string, PatternKinematics>();
+  const byOrigin = new Map<string, [number, number][]>();
+  let nInd = 0;
+  const activePats: ServicePatternSpec[] = [];
+
+  for (const [pid, cnt] of Object.entries(tripsMap)) {
+    if (cnt <= 0) continue;
+    let pat = patMap.get(pid);
+    if (!pat) continue;
+    activePats.push(pat);
+    const lEnd = layMap[pat.service_class];
+    const kin = computePatternKinematics(scenario, pat, {}, undefined, lEnd);
+    kinMap.set(pid, kin);
+    const deps = depsMap[pid] && depsMap[pid].length === cnt ? depsMap[pid] : Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
+    const intervals = deps.map((d): [number, number] => [d, kin.turnaround]);
+    nInd += exactPeriodicPooledFleet(T, intervals);
+    const org = pat.stops[0];
+    byOrigin.set(org, [...(byOrigin.get(org) ?? []), ...intervals]);
+  }
+  let nPool = 0;
+  for (const ivs of byOrigin.values()) nPool += exactPeriodicPooledFleet(T, ivs);
+  const activeFleet = draft.sharedPool ? nPool : nInd;
+  const maxFl = scenario.service_plan.fleet?.max_trains;
+  let feasible = maxFl === undefined || activeFleet <= maxFl;
+
+  const tripRecs: { pat: ServicePatternSpec; cmap: Map<string, [number, number]> }[] = [];
+  const trainRuns: TrainRunLine[] = [];
+  const coreDeps: { dep: number; pid: string; cls: string }[] = [];
+  const juncFwd: number[] = [];
+  const juncBwd: number[] = [];
+
+  for (const pat of activePats) {
+    const kin = kinMap.get(pat.id)!;
+    const cnt = tripsMap[pat.id];
+    const deps = depsMap[pat.id] && depsMap[pat.id].length === cnt ? depsMap[pat.id] : Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
+    deps.forEach((d, idx) => {
+      const fm = new Map<string, [number, number]>();
+      const bm = new Map<string, [number, number]>();
+      for (const s of kin.stops) {
+        const st = stationTimes(kin, s, d);
+        fm.set(s, [st.fwd.arrival, st.fwd.departure]);
+        bm.set(s, [st.bwd.arrival, st.bwd.departure]);
+      }
+      tripRecs.push({ pat, cmap: fm }, { pat, cmap: bm });
+      if (pat.stops[0] === "S0") {
+        coreDeps.push({ dep: posMod(d, T), pid: pat.id, cls: pat.service_class });
+      }
+      if (pat.stops.includes(junction) && pat.service_class !== "branch_shuttle") {
+        const sj = stationTimes(kin, junction, d);
+        juncFwd.push(posMod(sj.fwd.departure, T));
+        juncBwd.push(posMod(sj.bwd.arrival, T));
+      }
+      for (let c = 0; c < 2; c++) {
+        const t0 = d + c * T;
+        trainRuns.push({ id: `${pat.id}+${c}_${idx}`, patternId: pat.id, serviceClass: pat.service_class, direction: "+", points: kin.fwd.map((p) => ({ station: p.station, arrival: t0 + p.arrival, departure: t0 + p.departure })) });
+        const tb = t0 + kin.fwdTotal + kin.layoverEnd;
+        trainRuns.push({ id: `${pat.id}-${c}_${idx}`, patternId: pat.id, serviceClass: pat.service_class, direction: "-", points: kin.bwd.map((p) => ({ station: p.station, arrival: tb + p.arrival, departure: tb + p.departure })) });
+      }
+    });
+  }
+
+  coreDeps.sort((a, b) => a.dep - b.dep);
+  const stCore = evaluateHeadwayStats(T, coreDeps.map((x) => x.dep), draft.arrivalMode);
+  const stJF = evaluateHeadwayStats(T, juncFwd);
+  const stJB = evaluateHeadwayStats(T, juncBwd);
+  const minJuncH = parseTime(scenario.infrastructure.stations.find((s) => s.id === junction)?.junction_min_headway, 2);
+  if ((stJF.gaps.length > 0 && Math.min(...stJF.gaps) < minJuncH - EPS) || (stJB.gaps.length > 0 && Math.min(...stJB.gaps) < minJuncH - EPS)) {
+    feasible = false;
+  }
+
+  const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
+  const wRide = parseTime(scenario.optimization.weights?.ride, 1);
+  const wWalk = parseTime(scenario.optimization.weights?.walk, 1.5);
+  const xferPen = parseTime(scenario.optimization.weights?.transfer_penalty, 3);
+
+  let totQ = 0;
+  let totGen = 0;
+  let totWait = 0;
+  const grpMap = new Map<string, { q: number; gen: number; wait: number; xfer: number }>();
+
+  for (const blk of scenario.demand.od_blocks ?? []) {
+    const vol = parseTime(blk.rate) * (parseTime(blk.t_end) - parseTime(blk.t_start, 0));
+    if (vol <= 0 || blk.origin === blk.dest) continue;
+    const direct: ServiceOpt[] = [];
+    const l1: [number, number, number][] = [];
+    const l2: [number, number][] = [];
+    for (const tr of tripRecs) {
+      const oc = tr.cmap.get(blk.origin);
+      const dc = tr.cmap.get(blk.dest);
+      const jc = tr.cmap.get(junction);
+      if (oc && dc && oc[1] < dc[0]) {
+        const r = dc[0] - oc[1];
+        direct.push({ dep: posMod(oc[1], T), fixedCost: wRide * r, isTransfer: false, ride: r, transferWait: 0 });
+      } else if (oc && jc && !dc && oc[1] < jc[0]) {
+        l1.push([oc[1], jc[0], jc[0] - oc[1]]);
+      }
+      if (jc && dc && jc[1] < dc[0]) {
+        l2.push([posMod(jc[1], T), dc[0] - jc[1]]);
+      }
+    }
+    l2.sort((a, b) => a[0] - b[0]);
+    const xfer: ServiceOpt[] = [];
+    for (const [depO, arrJ, r1] of l1) {
+      if (l2.length === 0) continue;
+      const ready = posMod(arrJ + juncWalk, T);
+      const found = l2.find(([d2]) => d2 >= ready - EPS) ?? [l2[0][0] + T, l2[0][1]];
+      const w2 = found[0] - ready;
+      const totR = r1 + found[1];
+      xfer.push({ dep: posMod(depO, T), fixedCost: wRide * totR + wWalk * juncWalk + xferPen + wWait * w2, isTransfer: true, ride: totR, transferWait: w2 });
+    }
+    if (direct.length === 0 && xfer.length === 0) {
+      feasible = false;
+      continue;
+    }
+    const r = evalOdChoice(T, direct, xfer, wWait, draft.arrivalMode, draft.allowBranchTransfer);
+    totQ += vol;
+    totGen += vol * r.gen;
+    totWait += vol * r.wait;
+
+    const oi = Number(blk.origin.slice(1));
+    const di = Number(blk.dest.slice(1));
+    const gname =
+      (oi > 10 && oi <= 15 && di > 15) || (di > 10 && di <= 15 && oi > 15)
+        ? "支线间换乘"
+        : oi > 15 || di > 15
+          ? "辅支线客流"
+          : oi > 10 || di > 10
+            ? "主支线客流"
+            : oi <= 6 && di <= 6
+              ? "干线核心段"
+              : "干线远郊段";
+    const acc = grpMap.get(gname) ?? { q: 0, gen: 0, wait: 0, xfer: 0 };
+    acc.q += vol;
+    acc.gen += vol * r.gen;
+    acc.wait += vol * r.wait;
+    acc.xfer += vol * r.xferShare;
+    grpMap.set(gname, acc);
+  }
+
+  const groups: GroupBreakdownRow[] = Array.from(grpMap.entries()).map(([name, g]) => ({
+    name,
+    share: totQ > 0 ? g.q / totQ : 0,
+    meanWait: g.wait / g.q,
+    meanGeneralized: g.gen / g.q,
+    transferShare: g.xfer / g.q,
+  }));
+
+  const strip: HeadwayStripSegment[] = coreDeps.map((item, i) => ({
+    patternId: item.pid,
+    serviceClass: item.cls,
+    departure: item.dep,
+    gap: stCore.gaps[i] ?? 0,
+  }));
+
+  return {
+    problemType: "P4",
+    feasible,
+    primaryMetricLabel: "平均广义时间 (min)",
+    primaryMetricValue: totQ > 0 ? totGen / totQ : 0,
+    lowerIsBetter: true,
+    meanWait: totQ > 0 ? totWait / totQ : 0,
+    meanGeneralized: totQ > 0 ? totGen / totQ : 0,
+    fleetIndependent: nInd,
+    fleetPooled: nPool,
+    fleetActive: activeFleet,
+    fleetMax: maxFl,
+    maxTph: (60 * coreDeps.length) / T,
+    cv: stCore.cv,
+    cycleOrHorizon: T,
+    groups,
+    flows: [],
+    trainRuns,
+    headwayStrip: strip,
+    clockMarkers: coreDeps.map((c, i) => ({ label: `${c.pid} #${i + 1}`, line: c.cls === "branch_primary" ? "A" : c.cls === "branch_secondary" ? "B" : "C", direction: "+", minuteInCycle: c.dep, kind: "main_dep" })),
+    stationOrder: scenario.infrastructure.stations.map((s) => s.id),
+    extraMetrics: {
+      minJuncGapFwd: stJF.gaps.length ? Math.round(Math.min(...stJF.gaps) * 100) / 100 : T,
+      minJuncGapBwd: stJB.gaps.length ? Math.round(Math.min(...stJB.gaps) * 100) / 100 : T,
+    },
+  };
+}
+
+function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const pat = scenario.service_plan.patterns[0];
+  const kin = computePatternKinematics(scenario, pat);
+  const depF = draft.depFwd ?? 5;
+  const depB = draft.depBwd ?? 5;
+  const hf = draft.extraHoldsFwd ?? {};
+  const hb = draft.extraHoldsBwd ?? {};
+  const curfew = draft.curfew ?? parseTime(scenario.optimization.constraints?.maintenance_curfew, 36);
+
+  const fwdMap = new Map<string, [number, number]>();
+  let cum = 0;
+  for (const c of kin.fwd) {
+    const arr = depF + c.arrival + cum;
+    const h = hf[c.station] ?? 0;
+    const dep = depF + c.departure + cum + h;
+    fwdMap.set(c.station, [arr, dep]);
+    cum += h;
+  }
+  const termF = fwdMap.get(pat.stops[pat.stops.length - 1])![0];
+
+  const bwdMap = new Map<string, [number, number]>();
+  cum = 0;
+  for (const c of kin.bwd) {
+    const arr = depB + c.arrival + cum;
+    const h = hb[c.station] ?? 0;
+    const dep = depB + c.departure + cum + h;
+    bwdMap.set(c.station, [arr, dep]);
+    cum += h;
+  }
+  const termB = bwdMap.get(pat.stops[0])![0];
+  const slack = curfew - Math.max(termF, termB);
+  const feasible = slack >= -EPS;
+
+  const extMap = new Map((scenario.infrastructure.external_lines ?? []).map((l) => [l.id, l]));
+  const flows: FlowWaitRow[] = [];
+  let reached = 0;
+  let total = 0;
+  for (const fl of scenario.demand.transfer_flows ?? []) {
+    const walk = parseTime(fl.walk_time, 2);
+    const wt = parseTime(fl.weight);
+    const ext = extMap.get(fl.from_line === "A" ? fl.to_line : fl.from_line)!;
+    const calls = ext.last_departures ?? ext.hub_calls ?? [];
+    const call = calls.find((c) => c.station === fl.hub && c.direction === (fl.from_line === "A" ? fl.to_dir : fl.from_dir))!;
+    let margin = 0;
+    if (fl.from_line === "A") {
+      const aArr = (fl.from_dir === "+" ? fwdMap : bwdMap).get(fl.hub)![0];
+      margin = parseTime(call.departure_offset ?? call.arrival_offset) - (aArr + walk);
+    } else {
+      const aDep = (fl.to_dir === "+" ? fwdMap : bwdMap).get(fl.hub)![1];
+      margin = aDep - (parseTime(call.arrival_offset) + walk);
+    }
+    const ok = margin >= -EPS;
+    total += wt;
+    if (ok) reached += wt;
+    flows.push({ id: fl.id, hub: fl.hub, from: `${fl.from_line}${fl.from_dir}`, to: `${fl.to_line}${fl.to_dir}`, weight: wt, meanWait: ok ? margin : 99, connected: ok, margin });
+  }
+
+  const trainRuns: TrainRunLine[] = [
+    { id: "A+末班", patternId: pat.id, serviceClass: "full", direction: "+", points: pat.stops.map((s) => ({ station: s, arrival: fwdMap.get(s)![0], departure: fwdMap.get(s)![1] })) },
+    { id: "A-末班", patternId: pat.id, serviceClass: "full", direction: "-", points: [...pat.stops].reverse().map((s) => ({ station: s, arrival: bwdMap.get(s)![0], departure: bwdMap.get(s)![1] })) },
+  ];
+
+  return {
+    problemType: "P5",
+    feasible,
+    primaryMetricLabel: "末班可达客流 (人)",
+    primaryMetricValue: reached,
+    lowerIsBetter: false,
+    meanWait: 0,
+    meanGeneralized: reached,
+    fleetIndependent: 2,
+    fleetPooled: 2,
+    fleetActive: 2,
+    maxTph: 4,
+    cv: 0,
+    reachRate: total > 0 ? reached / total : 1,
+    reachedWeight: reached,
+    totalWeight: total,
+    cycleOrHorizon: curfew,
+    groups: flows.map((f) => ({ name: `${f.id} (${f.hub} ${f.from}→${f.to})`, share: total > 0 ? f.weight / total : 0, meanWait: f.connected ? f.margin ?? 0 : 99, meanGeneralized: f.connected ? 0 : 1 })),
+    flows,
+    trainRuns,
+    headwayStrip: [],
+    clockMarkers: [],
+    stationOrder: pat.stops,
+    extraMetrics: { curfewSlack: Math.round(slack * 100) / 100, termArrFwd: Math.round(termF * 100) / 100, termArrBwd: Math.round(termB * 100) / 100 },
+  };
+}
+
+function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const pert = scenario.timetable.perturbation ?? {};
+  const hB = parseTime(pert.headway, 10);
+  const walk = parseTime(pert.walk, 1.5);
+  const ph = draft.plannedPhase ?? walk;
+  const cap = draft.holdCap ?? 0;
+
+  const ob = scenario.demand.onboard_and_downstream ?? {};
+  const nOn = parseTime(ob.onboard_passengers, 0);
+  const lamDown = parseTime(ob.downstream_arrival_rate, 0);
+  const rec = parseTime(ob.recovery_budget, 0);
+  const nT = parseTime(scenario.demand.transfer_flows?.[0]?.weight, 1);
+  const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
+  const wRide = parseTime(scenario.optimization.weights?.ride, 1);
+
+  let expTot = 0;
+  let expTW = 0;
+  let expTC = 0;
+  let expOC = 0;
+  let expDC = 0;
+  let expHold = 0;
+  let catchP = 0;
+  const flows: FlowWaitRow[] = [];
+
+  for (const [idx, sc] of (pert.delay_scenarios ?? []).entries()) {
+    const delay = parseTime(sc.delay);
+    const prob = parseTime(sc.probability);
+    const ready = delay + walk;
+    let hold = 0;
+    let caught = false;
+    let tw = 0;
+    if (ready <= ph + EPS) {
+      hold = 0;
+      caught = true;
+      tw = Math.max(0, ph - ready);
+    } else if (ready <= ph + cap + EPS) {
+      hold = ready - ph;
+      caught = true;
+      tw = 0;
+    } else {
+      hold = cap;
+      caught = false;
+      tw = ph + hB - ready;
+    }
+    const netD = Math.max(0, hold - rec);
+    const tc = wWait * nT * tw;
+    const oc = wRide * nOn * hold;
+    const dc = wWait * lamDown * netD * netD;
+    expTot += prob * (tc + oc + dc);
+    expTW += prob * tw;
+    expTC += prob * tc;
+    expOC += prob * oc;
+    expDC += prob * dc;
+    expHold += prob * hold;
+    if (caught) catchP += prob;
+    flows.push({
+      id: `S${idx + 1}(Δ=${delay})`,
+      hub: "S1",
+      from: "A+",
+      to: "B+",
+      weight: prob * 100,
+      meanWait: tw,
+      connected: caught,
+      margin: hold,
+    });
+  }
+
+  return {
+    problemType: "P6",
+    feasible: true,
+    primaryMetricLabel: "期望总广义代价",
+    primaryMetricValue: expTot,
+    lowerIsBetter: true,
+    meanWait: expTW,
+    meanGeneralized: expTot,
+    fleetIndependent: 1,
+    fleetPooled: 1,
+    fleetActive: 1,
+    maxTph: 60 / hB,
+    cv: 0,
+    catchProbability: catchP,
+    expectedHold: expHold,
+    cycleOrHorizon: hB,
+    groups: [
+      { name: "换乘客流候车代价", share: expTot > 0 ? expTC / expTot : 0, meanWait: expTW, meanGeneralized: expTC },
+      { name: "车上既有乘客线性延误", share: expTot > 0 ? expOC / expTot : 0, meanWait: expHold, meanGeneralized: expOC },
+      { name: "下游随机客流二次代价", share: expTot > 0 ? expDC / expTot : 0, meanWait: Math.max(0, expHold - rec), meanGeneralized: expDC },
+    ],
+    flows,
+    trainRuns: [],
+    headwayStrip: [],
+    clockMarkers: [
+      { label: "B+ 计划发车", line: "B", direction: "+", minuteInCycle: posMod(ph, hB), kind: "ext_dep" },
+      { label: "B+ 最晚等候", line: "B", direction: "+", minuteInCycle: posMod(ph + cap, hB), kind: "main_dep" },
+    ],
+    stationOrder: ["S0", "S1", "S2"],
+    extraMetrics: { transferCost: Math.round(expTC * 100) / 100, onboardCost: Math.round(expOC * 100) / 100, downstreamCost: Math.round(expDC * 100) / 100 },
+  };
+}
+
+function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
+  const localPat = scenario.service_plan.patterns.find((p) => p.service_class === "local" || p.service_class === "full")!;
+  const fullStops = localPat.stops;
+  const expStops = draft.expressStops ?? scenario.service_plan.patterns.find((p) => p.service_class === "express")?.stops ?? fullStops;
+  const expSet = new Set(expStops);
+  const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 20);
+  const kExp = Math.max(0, Math.round(draft.kExpress ?? 0));
+  const kLoc = Math.max(1, Math.round(draft.kLocal ?? 2));
+  const offExp = draft.expressOffset ?? 0;
+  const ovDwell = draft.overtakeDwell ?? {};
+  const skipSaving = parseTime(scenario.timetable.periodic?.skip_saving_per_stop, 1);
+
+  const stMap = new Map(scenario.infrastructure.stations.map((s) => [s.id, s]));
+  const segMap = new Map<string, number>();
+  for (const s of scenario.infrastructure.segments) segMap.set(`${s.from}-${s.to}`, parseTime(s.min_run_fwd));
+
+  const locFwd = new Map<string, [number, number]>();
+  locFwd.set(fullStops[0], [0, 0]);
+  let t = 0;
+  for (let i = 0; i < fullStops.length - 1; i++) {
+    const u = fullStops[i];
+    const v = fullStops[i + 1];
+    t += segMap.get(`${u}-${v}`) ?? 3;
+    const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5) + (ovDwell[v] ?? 0);
+    locFwd.set(v, [t, t + dw]);
+    t += dw;
+  }
+  const locTot = locFwd.get(fullStops[fullStops.length - 1])![0];
+
+  const expFwd = new Map<string, [number, number]>();
+  expFwd.set(fullStops[0], [0, 0]);
+  t = 0;
+  for (let i = 0; i < fullStops.length - 1; i++) {
+    const u = fullStops[i];
+    const v = fullStops[i + 1];
+    let run = segMap.get(`${u}-${v}`) ?? 3;
+    if (!expSet.has(v)) {
+      run = Math.max(0.5, run - skipSaving);
+      t += run;
+      expFwd.set(v, [t, t]);
+    } else {
+      t += run;
+      const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5);
+      expFwd.set(v, [t, t + dw]);
+      t += dw;
+    }
+  }
+  const expTot = expFwd.get(fullStops[fullStops.length - 1])![0];
+
+  const locDeps = Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
+  const expDeps = Array.from({ length: kExp }, (_, i) => posMod(offExp + (i * T) / kExp, T));
+  const minH = Math.max(...scenario.infrastructure.segments.map((s) => parseTime(s.min_headway, 2)), 2);
+  const ovStations = new Set(scenario.infrastructure.stations.filter((s) => s.roles.includes("overtaking")).map((s) => s.id));
+  const ovClearList = Array.from(ovStations).map((id) => parseTime(stMap.get(id)?.overtaking_clear_time, minH));
+  const clearT = ovClearList.length > 0 ? Math.max(...ovClearList) : minH;
+
+  let feasible = true;
+  let overtook = false;
+  if (kExp > 0 && kLoc > 0) {
+    outer: for (const ld of locDeps) {
+      for (const ed of expDeps) {
+        for (const shift of [-T, 0, T]) {
+          const eds = ed + shift;
+          let prevGap = eds - ld;
+          if (Math.abs(prevGap) < minH - EPS) {
+            feasible = false;
+            break outer;
+          }
+          for (let i = 1; i < fullStops.length; i++) {
+            const st = fullStops[i];
+            const [la, ld2] = [ld + locFwd.get(st)![0], ld + locFwd.get(st)![1]];
+            const [ea, ed2] = [eds + expFwd.get(st)![0], eds + expFwd.get(st)![1]];
+            const gArr = ea - la;
+            const gDep = ed2 - ld2;
+            if ((prevGap > 0 && gArr < minH - EPS) || (prevGap < 0 && gArr > -minH + EPS)) {
+              feasible = false;
+              break outer;
+            }
+            if (prevGap > 0 && gDep < 0) {
+              if (!ovStations.has(st) || ea - la < clearT - EPS || ld2 - ed2 < clearT - EPS) {
+                feasible = false;
+                break outer;
+              }
+              overtook = true;
+            } else if (prevGap < 0 && gDep > 0) {
+              feasible = false;
+              break outer;
+            } else if (Math.abs(gDep) < minH - EPS) {
+              feasible = false;
+              break outer;
+            }
+            prevGap = gDep;
+          }
+        }
+      }
+    }
+  }
+
+  const tb0 = parseTime(stMap.get(fullStops[0])?.min_turnback, 5);
+  const tb1 = parseTime(stMap.get(fullStops[fullStops.length - 1])?.min_turnback, 5);
+  const cLoc = 2 * locTot + tb0 + tb1;
+  const cExp = 2 * expTot + tb0 + tb1;
+  const nLoc = exactPeriodicPooledFleet(T, locDeps.map((d) => [d, cLoc]));
+  const nExp = kExp > 0 ? exactPeriodicPooledFleet(T, expDeps.map((d) => [d, cExp])) : 0;
+  const nInd = nLoc + nExp;
+  const nPool = exactPeriodicPooledFleet(T, [...locDeps.map((d): [number, number] => [d, cLoc]), ...expDeps.map((d): [number, number] => [d, cExp])]);
+  const activeFl = draft.sharedPool ? nPool : nInd;
+  const maxFl = scenario.service_plan.fleet?.max_trains;
+  if (maxFl !== undefined && activeFl > maxFl) feasible = false;
+
+  const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
+  const wRide = parseTime(scenario.optimization.weights?.ride, 1);
+
+  const acc = { exp: { q: 0, gen: 0, wait: 0, ride: 0 }, loc: { q: 0, gen: 0, wait: 0, ride: 0 } };
+  for (const blk of scenario.demand.od_blocks ?? []) {
+    const vol = parseTime(blk.rate) * (parseTime(blk.t_end) - parseTime(blk.t_start, 0));
+    if (vol <= 0 || blk.origin === blk.dest) continue;
+    const io = fullStops.indexOf(blk.origin);
+    const id = fullStops.indexOf(blk.dest);
+    const [oSt, dSt] = id > io ? [blk.origin, blk.dest] : [blk.dest, blk.origin];
+    const direct: ServiceOpt[] = [];
+    const rLoc = locFwd.get(dSt)![0] - locFwd.get(oSt)![1];
+    for (const ld of locDeps) direct.push({ dep: posMod(ld + locFwd.get(oSt)![1], T), fixedCost: wRide * rLoc, isTransfer: false, ride: rLoc, transferWait: 0 });
+    const expOk = kExp > 0 && expSet.has(oSt) && expSet.has(dSt);
+    if (expOk) {
+      const rExp = expFwd.get(dSt)![0] - expFwd.get(oSt)![1];
+      for (const ed of expDeps) direct.push({ dep: posMod(ed + expFwd.get(oSt)![1], T), fixedCost: wRide * rExp, isTransfer: false, ride: rExp, transferWait: 0 });
+    }
+    const r = evalOdChoice(T, direct, [], wWait, draft.arrivalMode, false);
+    const g = expOk ? acc.exp : acc.loc;
+    g.q += vol;
+    g.gen += vol * r.gen;
+    g.wait += vol * r.wait;
+    g.ride += vol * r.ride;
+  }
+
+  const totQ = acc.exp.q + acc.loc.q;
+  const meanGen = totQ > 0 ? (acc.exp.gen + acc.loc.gen) / totQ : 0;
+  const meanWait = totQ > 0 ? (acc.exp.wait + acc.loc.wait) / totQ : 0;
+
+  const trainRuns: TrainRunLine[] = [];
+  for (let c = 0; c < 2; c++) {
+    locDeps.forEach((d, idx) => {
+      const t0 = d + c * T;
+      trainRuns.push({ id: `L+${c}_${idx}`, patternId: localPat.id, serviceClass: "local", direction: "+", points: fullStops.map((s) => ({ station: s, arrival: t0 + locFwd.get(s)![0], departure: t0 + locFwd.get(s)![1] })) });
+    });
+    expDeps.forEach((d, idx) => {
+      const t0 = d + c * T;
+      trainRuns.push({ id: `E+${c}_${idx}`, patternId: "express", serviceClass: "express", direction: "+", points: fullStops.map((s) => ({ station: s, arrival: t0 + expFwd.get(s)![0], departure: t0 + expFwd.get(s)![1] })) });
+    });
+  }
+
+  const allDeps = [
+    ...locDeps.map((d) => ({ dep: d, pid: localPat.id, cls: "local" })),
+    ...expDeps.map((d) => ({ dep: d, pid: "express", cls: "express" })),
+  ].sort((a, b) => a.dep - b.dep);
+  const hs = evaluateHeadwayStats(T, allDeps.map((x) => x.dep), draft.arrivalMode);
+
+  return {
+    problemType: "P7",
+    feasible,
+    primaryMetricLabel: "平均广义时间 (min)",
+    primaryMetricValue: meanGen,
+    lowerIsBetter: true,
+    meanWait,
+    meanGeneralized: meanGen,
+    fleetIndependent: nInd,
+    fleetPooled: nPool,
+    fleetActive: activeFl,
+    fleetMax: maxFl,
+    overtakingOccurred: overtook,
+    maxTph: (60 * (kLoc + kExp)) / T,
+    cv: hs.cv,
+    cycleOrHorizon: T,
+    groups: [
+      ...(acc.exp.q > 0 ? [{ name: "快车直达大站客流", share: acc.exp.q / totQ, meanWait: acc.exp.wait / acc.exp.q, meanRide: acc.exp.ride / acc.exp.q, meanGeneralized: acc.exp.gen / acc.exp.q }] : []),
+      ...(acc.loc.q > 0 ? [{ name: "慢车小站客流", share: acc.loc.q / totQ, meanWait: acc.loc.wait / acc.loc.q, meanRide: acc.loc.ride / acc.loc.q, meanGeneralized: acc.loc.gen / acc.loc.q }] : []),
+    ],
+    flows: [],
+    trainRuns,
+    headwayStrip: allDeps.map((d, i) => ({ patternId: d.pid, serviceClass: d.cls, departure: d.dep, gap: hs.gaps[i] ?? 0 })),
+    clockMarkers: [],
+    stationOrder: fullStops,
+    extraMetrics: { localRunTime: locTot, expressRunTime: expTot, overtaking: overtook ? "发生物理越行" : "无越行" },
+  };
+}
