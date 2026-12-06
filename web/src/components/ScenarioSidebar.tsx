@@ -29,7 +29,7 @@ export const SCENARIO_META: Record<string, { title: string; cue: string; goal: s
   p2_dual_hub_sync: {
     title: "双换乘站同步",
     cue: "相位、折返与车底阶跃",
-    goal: "主线同时衔接 S3、S5 两个换乘站，调相位与折返平衡换乘等待和车底数。",
+    goal: "主线同时衔接 S3、S7 两个换乘站，调相位、折返与附加时分平衡换乘等待和车底数。",
   },
   p3_short_turn: {
     title: "单端大小交路",
@@ -43,28 +43,28 @@ export const SCENARIO_META: Record<string, { title: string; cue: string; goal: s
   },
   p4_y_branch_mode1: {
     title: "Y 形线（终点折返）",
-    cue: "主辅支路比例与汇合",
-    goal: "分叉站 S10 不可折返，协调两条支路的开行比例与返程汇合安全间隔。",
+    cue: "S4-S10 核心段与主辅支路",
+    goal: "分叉站 S10 不可折返，协调主辅支路与核心段 S4-S10 的开行比例和汇合间隔。",
   },
   p4_y_branch_mode2: {
     title: "Y 形线（分叉可折返）",
-    cue: "辅支穿梭与干线加密",
-    goal: "分叉站 S10 允许折返，可用辅支穿梭车或区间车释放干线运力与车底。",
+    cue: "S4-S10 核心小交路与穿梭",
+    goal: "分叉站 S10 允许折返，可开行 S4-S10 干线核心小交路与 S10-S20 辅支穿梭车。",
   },
   p5_last_train_curfew: {
     title: "末班车与维修天窗",
-    cue: "换乘可达与收车截止",
-    goal: "推迟末班车能接住更多夜间换乘客流，但必须在维修天窗前到达终点。",
+    cue: "23:00 后换乘与收车截止",
+    goal: "推迟末班车能接住 S2/S5/S8 外线换乘客流，但必须在 23:36 维修天窗前到达终点。",
   },
   p6_holding_full_cost: {
     title: "晚点等车权衡",
-    cue: "接驳等待与全车延误",
-    goal: "接驳车等得越久，晚点换乘接上率越高，但车上与下游乘客延误随之上升。",
+    cue: "A 车晚点与 B 车等候代价",
+    goal: "A 车晚点时，B 车在 S1 多等能接上 45 名换乘乘客，但会使车上 180 人与下游车站延误。",
   },
   p7_express_local: {
     title: "快慢车越行",
-    cue: "跨站提速与待避越行",
-    goal: "快车跳停小站缩短长途耗时，慢车在越行站 S7 待避让行以避免追尾。",
+    cue: "S4/S10 双越行与最大候车",
+    goal: "快车跳停小站缩短长途耗时，慢车在 S4 或 S10 越行线按需待避，同时控制小站最大等车时间。",
   },
 };
 

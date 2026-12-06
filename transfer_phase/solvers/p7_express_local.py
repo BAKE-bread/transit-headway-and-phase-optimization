@@ -30,13 +30,15 @@ class P7Solution:
     express_offset: Fraction
     local_overtake_dwell: Dict[str, Fraction]
     overtaking_occurred: bool
-    regime_label: str  # all_local | exp_loc_1_1 | exp_loc_1_2 | skip_hub_only
+    regime_label: str  # all_local | exp_loc_1_1 | exp_loc_1_2 | exp_loc_macro_uneven | skip_hub_only
     fleet: FleetSummary
     mean_generalized: Fraction
     mean_generalized_no_choice: Fraction
     rerouting_gain: Fraction
     groups: Tuple[P7GroupMetrics, ...]
     feasible: bool
+    local_departures: Tuple[Fraction, ...] = ()
+    max_local_gap: Fraction = Fraction(0)
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,7 @@ def _check_overtaking_feasibility(
     cycle_period: Fraction,
     full_stops: Sequence[str],
     overtaking_stations: Sequence[str],
-    loc_fwd: Mapping[str, Tuple[Fraction, Fraction]],
+    loc_fwds: Sequence[Mapping[str, Tuple[Fraction, Fraction]]],
     exp_fwd: Mapping[str, Tuple[Fraction, Fraction]],
     loc_deps: Sequence[Fraction],
     exp_deps: Sequence[Fraction],
@@ -108,17 +110,16 @@ def _check_overtaking_feasibility(
 ) -> Tuple[bool, bool]:
     """Check that express & local trajectories never violate min_h on non-overtaking segments,
     and any crossing occurs cleanly inside an overtaking station with >= clear_time buffer.
+    Supports per-local timetables so only overtaken locals take extra dwell.
     Returns (feasible, overtaking_occurred).
     """
     T = cycle_period
     ov_set = set(overtaking_stations)
     overtook = False
-    # Check each pair (local run, express run) shifted across adjacent cycles (-1, 0, +1)
-    for ld in loc_deps:
+    for ld, loc_fwd in zip(loc_deps, loc_fwds):
         for ed in exp_deps:
             for shift in (-T, Fraction(0), T):
                 ed_s = ed + shift
-                # Relative gap (express - local) at S0 departure
                 prev_gap = (ed_s + exp_fwd[full_stops[0]][1]) - (ld + loc_fwd[full_stops[0]][1])
                 if abs(prev_gap) < min_h:
                     return False, False
@@ -128,19 +129,16 @@ def _check_overtaking_feasibility(
                     e_arr, e_dep = ed_s + exp_fwd[st][0], ed_s + exp_fwd[st][1]
                     gap_arr = e_arr - l_arr
                     gap_dep = e_dep - l_dep
-                    # Check segment crossing between i-1 departure and i arrival
                     if (prev_gap > 0 and gap_arr < min_h) or (prev_gap < 0 and gap_arr > -min_h):
                         return False, False
-                    # At station st: can express overtake local while local dwells?
                     if prev_gap > 0 and gap_dep < 0:
                         if st not in ov_set:
                             return False, False
-                        # Local arrived at l_arr <= e_arr - clear_time AND departs l_dep >= e_dep + clear_time
                         if e_arr - l_arr < clear_time or l_dep - e_dep < clear_time:
                             return False, False
                         overtook = True
                     elif prev_gap < 0 and gap_dep > 0:
-                        return False, False  # Local cannot overtake express
+                        return False, False
                     else:
                         if abs(gap_dep) < min_h:
                             return False, False
@@ -158,44 +156,76 @@ def evaluate_p7_plan(
     k_local: int,
     express_offset: Fraction,
     local_extra_dwell: Optional[Mapping[str, Fraction]] = None,
+    local_departures: Optional[Sequence[Fraction]] = None,
+    selective_overtake: bool = True,
 ) -> P7Solution:
-    """Exact evaluation of an express/local periodic schedule (symmetric bidirectional)."""
+    """Exact evaluation of an express/local periodic schedule (supports uneven locals & selective overtaking)."""
     infra = scenario.infrastructure
     st_map = infra.station_map()
     skip_saving = parse_time(scenario.timetable.periodic.get("skip_saving_per_stop", 1), "skip_saving_per_stop")
     extra_d = dict(local_extra_dwell or {})
 
-    loc_fwd, exp_fwd, loc_tot, exp_tot = _build_express_local_timetables(
+    loc_fwd_base, exp_fwd, loc_tot_base, exp_tot = _build_express_local_timetables(
+        scenario, full_stops, express_stops, skip_saving, {}
+    )
+    loc_fwd_ov, _, loc_tot_ov, _ = _build_express_local_timetables(
         scenario, full_stops, express_stops, skip_saving, extra_d
     )
 
-    loc_deps = [i * cycle_period / k_local for i in range(k_local)] if k_local > 0 else []
+    if local_departures is not None and len(local_departures) == k_local:
+        loc_deps = sorted(d % cycle_period for d in local_departures)
+    else:
+        loc_deps = [i * cycle_period / k_local for i in range(k_local)] if k_local > 0 else []
     exp_deps = [(express_offset + i * cycle_period / k_express) % cycle_period for i in range(k_express)] if k_express > 0 else []
 
     min_h = max((s.min_headway for s in infra.segments), default=Fraction(2))
     ov_stations = [s.id for s in infra.stations if "overtaking" in s.roles]
     clear_t = max((st_map[s].overtaking_clear_time or min_h for s in ov_stations), default=min_h)
 
+    # Selective overtaking: only assign extra dwell to local runs that actually need to be overtaken
+    loc_fwds: List[Dict[str, Tuple[Fraction, Fraction]]] = []
+    loc_tots: List[Fraction] = []
+    if extra_d and k_express > 0 and selective_overtake:
+        for ld in loc_deps:
+            ok_plain, _ = _check_overtaking_feasibility(
+                cycle_period, full_stops, ov_stations, [loc_fwd_base], exp_fwd, [ld], exp_deps, min_h, clear_t
+            )
+            if ok_plain:
+                loc_fwds.append(loc_fwd_base)
+                loc_tots.append(loc_tot_base)
+            else:
+                loc_fwds.append(loc_fwd_ov)
+                loc_tots.append(loc_tot_ov)
+    else:
+        for _ in loc_deps:
+            loc_fwds.append(loc_fwd_ov if extra_d else loc_fwd_base)
+            loc_tots.append(loc_tot_ov if extra_d else loc_tot_base)
+
     feasible = True
     overtook = False
     if k_express > 0 and k_local > 0:
         ok_ov, overtook = _check_overtaking_feasibility(
-            cycle_period, full_stops, ov_stations, loc_fwd, exp_fwd, loc_deps, exp_deps, min_h, clear_t
+            cycle_period, full_stops, ov_stations, loc_fwds, exp_fwd, loc_deps, exp_deps, min_h, clear_t
         )
         if not ok_ov:
             feasible = False
-    elif k_local > 1 and cycle_period / k_local < min_h:
+
+    # Local-to-local headway & max wait constraint
+    loc_gaps = evaluate_headway_stats(cycle_period, loc_deps).gaps if loc_deps else ()
+    max_loc_gap = max(loc_gaps) if loc_gaps else cycle_period
+    if loc_gaps and min(loc_gaps) < min_h:
+        feasible = False
+    max_wait_lim = scenario.optimization.constraints.get("max_local_wait") or scenario.timetable.periodic.get("max_local_wait")
+    if max_wait_lim is not None and max_loc_gap > parse_time(max_wait_lim, "max_local_wait"):
         feasible = False
 
     # Fleet calculation (symmetric turnaround using min_turnback at terminals)
     tb0 = st_map[full_stops[0]].min_turnback or Fraction(4)
     tb1 = st_map[full_stops[-1]].min_turnback or Fraction(4)
-    C_loc = 2 * loc_tot + tb0 + tb1
     C_exp = 2 * exp_tot + tb0 + tb1
 
-    # Construct kinematics-compatible objects via exact_periodic_pooled_fleet
     from ..eval.physics import FleetSummary, exact_periodic_pooled_fleet
-    trips_loc = [(d, C_loc) for d in loc_deps]
+    trips_loc = [(d, 2 * tot + tb0 + tb1) for d, tot in zip(loc_deps, loc_tots)]
     trips_exp = [(d, C_exp) for d in exp_deps]
     n_loc = exact_periodic_pooled_fleet(cycle_period, trips_loc) if k_local > 0 else 0
     n_exp = exact_periodic_pooled_fleet(cycle_period, trips_exp) if k_express > 0 else 0
@@ -207,7 +237,7 @@ def evaluate_p7_plan(
         fleet_pooled=n_pool,
         active_fleet=active_fl,
         by_pattern={"local": n_loc, "express": n_exp},
-        turnarounds={"local": C_loc, "express": C_exp},
+        turnarounds={"local": max((2 * t + tb0 + tb1 for t in loc_tots), default=Fraction(0)), "express": C_exp},
         fleet_slack_by_pattern={},
     )
     if scenario.service_plan.fleet.max_trains is not None and active_fl > scenario.service_plan.fleet.max_trains:
@@ -219,7 +249,7 @@ def evaluate_p7_plan(
         if tot_tph < seg.min_freq_tph_fwd or tot_tph < seg.min_freq_tph_bwd:
             feasible = False
 
-    # Evaluate OD blocks (forward direction; mirror backward symmetrically by index)
+    # Evaluate OD blocks
     exp_set = set(express_stops)
     weights = scenario.optimization.weights
     arr_beh = scenario.behavior.arrival
@@ -237,23 +267,19 @@ def evaluate_p7_plan(
             continue
         io = full_stops.index(blk.origin)
         id_ = full_stops.index(blk.dest)
-        # Handle both + and - symmetrically (since run times are symmetric or mirrored)
         o_st, d_st = (blk.origin, blk.dest) if id_ > io else (blk.dest, blk.origin)
         grp = "express_served" if (blk.origin in exp_set and blk.dest in exp_set and k_express > 0) else "local_only"
 
         direct_opts: List[ServiceOption] = []
-        # Local serves every OD
-        r_loc = loc_fwd[d_st][0] - loc_fwd[o_st][1]
-        for ld in loc_deps:
-            direct_opts.append(ServiceOption((ld + loc_fwd[o_st][1]) % cycle_period, weights.ride * r_loc, False, r_loc))
+        for ld, lf in zip(loc_deps, loc_fwds):
+            r_loc = lf[d_st][0] - lf[o_st][1]
+            direct_opts.append(ServiceOption((ld + lf[o_st][1]) % cycle_period, weights.ride * r_loc, False, r_loc))
 
-        # Express serves OD if both stops in express_stops
         if k_express > 0 and o_st in exp_set and d_st in exp_set:
             r_exp = exp_fwd[d_st][0] - exp_fwd[o_st][1]
             for ed in exp_deps:
                 direct_opts.append(ServiceOption((ed + exp_fwd[o_st][1]) % cycle_period, weights.ride * r_exp, False, r_exp))
 
-        # Overlay B: local -> express transfer at overtaking station strictly between o_st and d_st
         xfer_opts: List[ServiceOption] = []
         if ch_beh.allow_branch_transfer and k_express > 0 and o_st not in exp_set and d_st in exp_set:
             i_o = full_stops.index(o_st)
@@ -264,11 +290,11 @@ def evaluate_p7_plan(
                 i_ov = full_stops.index(ov)
                 if not (i_o < i_ov < i_d):
                     continue
-                r1 = loc_fwd[ov][0] - loc_fwd[o_st][1]
                 r2 = exp_fwd[d_st][0] - exp_fwd[ov][1]
                 exp_ov_deps = sorted((ed + exp_fwd[ov][1]) % cycle_period for ed in exp_deps)
-                for ld in loc_deps:
-                    ready = (ld + loc_fwd[ov][0] + walk_ov) % cycle_period
+                for ld, lf in zip(loc_deps, loc_fwds):
+                    r1 = lf[ov][0] - lf[o_st][1]
+                    ready = (ld + lf[ov][0] + walk_ov) % cycle_period
                     w2 = None
                     for ed_ov in exp_ov_deps:
                         if ed_ov >= ready:
@@ -278,7 +304,7 @@ def evaluate_p7_plan(
                         w2 = exp_ov_deps[0] + cycle_period - ready
                     tot_r = r1 + r2
                     fc = weights.ride * tot_r + weights.walk * walk_ov + weights.transfer_penalty + weights.wait * w2
-                    xfer_opts.append(ServiceOption((ld + loc_fwd[o_st][1]) % cycle_period, fc, True, tot_r, transfer_wait=w2, walk_time=walk_ov))
+                    xfer_opts.append(ServiceOption((ld + lf[o_st][1]) % cycle_period, fc, True, tot_r, transfer_wait=w2, walk_time=walk_ov))
 
         res = evaluate_od_with_choice(cycle_period, direct_opts, xfer_opts, weights, arr_beh, ch_beh)
         g = acc[grp]
@@ -331,6 +357,8 @@ def evaluate_p7_plan(
         rerouting_gain=mean_gen_nc - mean_gen,
         groups=tuple(groups_out),
         feasible=feasible,
+        local_departures=tuple(loc_deps),
+        max_local_gap=max_loc_gap,
     )
 
 
@@ -370,7 +398,8 @@ def optimize_p7(scenario: OperatingScenario) -> P7OptimizationResult:
     candidates: List[P7Solution] = []
     for cycle in cycles:
         # 1. All-local options
-        for kl in (1, 2, 3, 4):
+        kl_range = (6, 8, 9, 10) if cycle >= 60 else (1, 2, 3, 4)
+        for kl in kl_range:
             sol = evaluate_p7_plan(
                 scenario,
                 full_stops=full_stops,
@@ -383,34 +412,47 @@ def optimize_p7(scenario: OperatingScenario) -> P7OptimizationResult:
             if sol.feasible:
                 candidates.append(sol)
 
-        # 2. Express + local options
+        # 2. Express + local options (including 60m macro cycle with uniform 15m express + uneven locals)
+        ratios = ((4, 4), (4, 6), (4, 8)) if cycle >= 60 else ((1, 1), (1, 2), (2, 2), (1, 3))
         for exp_stops in stop_sets:
-            for ke, kl in ((1, 1), (1, 2), (2, 2), (1, 3)):
-                step = Fraction(1, 2)
-                period_sym = cycle / max(ke, kl)
-                # Overtaking dwell candidates at overtaking stations (0 = no overtake, 3/4/5 min = clean overtake)
+            for ke, kl in ratios:
+                step = Fraction(1) if cycle >= 60 else Fraction(1, 2)
+                period_sym = cycle / ke
+                # Overtaking dwell candidates (0 = no overtake; 4/4.5/5/6 = clean >= 2+0.5+2=4.5m total dwell)
                 dwell_cands: List[Dict[str, Fraction]] = [{}]
                 for ov in ov_stations:
-                    for dw in (Fraction(3), Fraction(4), Fraction(5)):
+                    for dw in (Fraction(4), Fraction(5), Fraction(6)):
                         dwell_cands.append({ov: dw})
+                if len(ov_stations) >= 2:
+                    dwell_cands.append({ov_stations[0]: Fraction(4), ov_stations[1]: Fraction(4)})
+                    dwell_cands.append({ov_stations[0]: Fraction(5), ov_stations[1]: Fraction(5)})
+
+                # Candidate local departure patterns (even + slightly uneven avoiding express slots)
+                loc_dep_cands: List[Optional[List[Fraction]]] = [None]
+                if cycle == 60 and ke == 4 and kl == 8:
+                    # 15m express + 2 uneven locals per 15m sub-cycle (e.g. +0, +6.5 -> gaps 6.5m & 8.5m)
+                    for sub_gap in (Fraction(6), Fraction(13, 2), Fraction(7)):
+                        loc_dep_cands.append([Fraction(15 * b) + d for b in range(4) for d in (Fraction(0), sub_gap)])
 
                 best_local: Optional[P7Solution] = None
                 for dw_map in dwell_cands:
-                    off = Fraction(0)
-                    while off < period_sym:
-                        sol = evaluate_p7_plan(
-                            scenario,
-                            full_stops=full_stops,
-                            express_stops=exp_stops,
-                            cycle_period=cycle,
-                            k_express=ke,
-                            k_local=kl,
-                            express_offset=off,
-                            local_extra_dwell=dw_map,
-                        )
-                        if sol.feasible and (best_local is None or sol.mean_generalized < best_local.mean_generalized):
-                            best_local = sol
-                        off += step
+                    for ld_cand in loc_dep_cands:
+                        off = Fraction(0)
+                        while off < period_sym:
+                            sol = evaluate_p7_plan(
+                                scenario,
+                                full_stops=full_stops,
+                                express_stops=exp_stops,
+                                cycle_period=cycle,
+                                k_express=ke,
+                                k_local=kl,
+                                express_offset=off,
+                                local_extra_dwell=dw_map,
+                                local_departures=ld_cand,
+                            )
+                            if sol.feasible and (best_local is None or sol.mean_generalized < best_local.mean_generalized):
+                                best_local = sol
+                            off += step
                 if best_local is not None:
                     candidates.append(best_local)
 

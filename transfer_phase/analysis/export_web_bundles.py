@@ -78,7 +78,7 @@ def _export_p1(scen: OperatingScenario) -> Dict[str, Any]:
             {"x": s.fleet_used, "y": _f(s.mean_wait), "label": f"{s.fleet_used} 列 / {s.trips} 班"}
             for s in res.fleet_frontier
         ],
-        "frontier_axes": {"x": "FIFO 车底数 (列)", "y": "全线平均候车 (min)"},
+        "frontier_axes": {"x": "所需列车数 (列)", "y": "全线平均候车 (min)"},
         "drivers": res.dimensionless_drivers,
     }
 
@@ -114,15 +114,22 @@ def _export_p2(scen: OperatingScenario) -> Dict[str, Any]:
                 for f in s.flow_breakdown
             ],
         }
+    by_h: Dict[str, Any] = {}
+    for cand in res.by_headway:
+        hk = str(int(cand.main_headway)) if cand.main_headway.denominator == 1 else str(float(cand.main_headway))
+        prev = by_h.get(hk)
+        if prev is None or cand.total_objective < prev.total_objective:
+            by_h[hk] = cand
     return {
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
+        "optimal_by_headway": {hk: _ser(sol) for hk, sol in by_h.items()},
         "frontier": [
             {"x": s.fleet_main, "y": _f(s.total_objective), "label": f"{s.fleet_main} 列 (h={float(s.main_headway):g})"}
             for s in res.fleet_frontier
         ],
-        "frontier_axes": {"x": "主线车底数 (列)", "y": "广义总代价"},
+        "frontier_axes": {"x": "占用车底数 (列)", "y": "换乘与出行总耗时"},
         "drivers": res.dimensionless_drivers,
     }
 
@@ -306,6 +313,8 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
             "k_local": s.k_local,
             "express_offset": float(s.express_offset),
             "local_overtake_dwell": {k: float(v) for k, v in s.local_overtake_dwell.items()},
+            "local_departures": [float(d) for d in s.local_departures],
+            "max_local_gap": float(s.max_local_gap),
             "overtaking_occurred": s.overtaking_occurred,
             "regime_label": s.regime_label,
             "fleet_independent": s.fleet.fleet_independent,
@@ -367,7 +376,19 @@ def export_all_web_bundles() -> Path:
             catalog["analyses"][key] = json.loads(p.read_text(encoding="utf-8"))
     laws_path = out_dir / "laws_f1_f6_verification.json"
     if laws_path.exists():
-        catalog["laws"] = json.loads(laws_path.read_text(encoding="utf-8"))
+        raw_laws = json.loads(laws_path.read_text(encoding="utf-8"))
+        plain_summaries = {
+            "F1": "两条不同间隔线路在换乘站衔接时，无论怎样调整发车时刻，平均等车时间都存在无法消除的最小底线，由两线间隔的最大公约数决定。",
+            "F2": "车底数按整数阶梯跳变：只要整圈周转时间未跨过下一档上限，增加折返停留或微调速度都不会多占车底；一旦越界就会突然多出 1 列。",
+            "F3": "同样平均发车间隔下，发车越不均匀，乘客平均等车越长；交错排布大小交路与支线班次使共线段均匀，可明显缩短核心段候车。",
+            "F4": "早高峰加密应按客流到达率的平方根比例调整发车密度，且始发站须按到达高峰大站的行车时间提前加车。",
+            "F5": "列车晚点时，接驳车等候上限取决于换乘人数与车上、下游乘客的权衡；若能提前获知晚点时长再决定等或走，几乎不产生误判损失。",
+            "F6": "Y 形分叉站若允许折返，可在车底紧张时改开辅支穿梭车，把省下的列车投入干线核心段，降低全线人均出行耗时。",
+        }
+        for lid, obj in raw_laws.items():
+            if lid in plain_summaries:
+                obj["summary"] = plain_summaries[lid]
+        catalog["laws"] = raw_laws
 
     out_path = out_dir / "web_catalog.json"
     out_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

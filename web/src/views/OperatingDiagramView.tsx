@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import type { DraftControls, EvalOutput, OperatingScenario, TrainRunLine } from "../evaluator/types";
+import { autoStaggerP4Departures, formatClockTime, parseTime, posMod } from "../evaluator/core";
 import { CLASS_STYLE } from "./SchematicView";
 
 interface Props {
@@ -14,7 +15,9 @@ interface Props {
 interface DragState {
   startX: number;
   baseVal: number;
+  baseArr?: number[];
   kind: string;
+  patternId?: string;
   depIndex?: number;
   label: string;
   liveVal: number;
@@ -25,11 +28,11 @@ interface DragState {
 const DRAG_HINT_BY_PT: Record<string, string> = {
   P0: "左右拖动圆点移动单班发车时刻",
   P1: "左右拖动起点圆点移动单班发车时刻",
-  P2: "拖动起点圆点调正向相位，拖动终点圆点调折返停留",
-  P3: "左右拖动蓝色圆点调整小交路错位时刻",
-  P4: "左右拖动辅支折返圆点错开 S10 返程汇合",
-  P5: "左右拖动首末站圆点或红色天窗线调整末班时刻",
-  P7: "左右拖动橙色圆点调整快车发车偏移",
+  P2: "拖起点调相位，拖终点调折返，拖中段橙菱调附加时分",
+  P3: "拖蓝色起点调小交路错位，拖蓝色返程点调折返停留",
+  P4: "拖动任意交路起点圆点调相位，拖 S20 圆点调辅支折返",
+  P5: "拖动首末站圆点对准外线换乘三角，拖红点调天窗",
+  P7: "拖橙点调快车偏移，拖绿点单独微调慢车发车时刻",
 };
 
 export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut, simTime, onDraftChange }) => {
@@ -40,13 +43,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
   const pt = scenario.meta.problem_type;
   const isY = scenario.infrastructure.topology_type === "y_branch";
   const W = 820;
-  const H = isY ? 390 : pt === "P0" ? 270 : 320;
+  const H = isY ? 396 : pt === "P0" ? 270 : 326;
   const pad = { top: 22, right: 24, bottom: 34, left: 54 };
   const maxTime = Math.max(10, evalOut.playbackWindow);
 
   const xScale = useMemo(() => d3.scaleLinear().domain([0, maxTime]).range([pad.left, W - pad.right]), [maxTime]);
 
-  // Station lanes: split Y-branch into upper (trunk + primary branch) and lower (junction + secondary branch)
   const { upperStations, lowerStations, yUpper, yLower, splitY } = useMemo(() => {
     const allSt = evalOut.stationOrder.length > 0 ? evalOut.stationOrder : scenario.infrastructure.stations.map((s) => s.id);
     if (!isY) {
@@ -66,18 +68,28 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     const b2 = rest.slice(half);
     const up = [...trunk, ...b1];
     const lo = [trunk[trunk.length - 1], ...b2];
-    const upperBottom = 236;
-    const lowerTop = 264;
+    const upperBottom = 238;
+    const lowerTop = 266;
     return {
       upperStations: up,
       lowerStations: lo,
       yUpper: d3.scalePoint<string>().domain(up).range([pad.top, upperBottom]).padding(0.15),
       yLower: d3.scalePoint<string>().domain(lo).range([lowerTop, H - pad.bottom]).padding(0.18),
-      splitY: 250,
+      splitY: 252,
     };
   }, [evalOut.stationOrder, scenario.infrastructure.stations, isY, H]);
 
-  const isRunDraggable = (run: TrainRunLine, idx: number): { ok: boolean; kind: string; baseVal: number; label: string; depIndex?: number } => {
+  // Dynamic P2 layover bounds synchronized with ControlPanel
+  const p2LayBounds = useMemo(() => {
+    const h = draft.mainHeadway ?? 10;
+    const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
+    return { min: minTb, max: minTb + h };
+  }, [draft.mainHeadway, scenario.infrastructure.stations]);
+
+  const getRunDragMeta = (
+    run: TrainRunLine,
+    idx: number,
+  ): { ok: boolean; kind: string; baseVal: number; baseArr?: number[]; label: string; patternId?: string; depIndex?: number } => {
     if (pt === "P0" || pt === "P1") {
       const deps = draft.departures ?? [];
       if (idx < deps.length - 1) {
@@ -89,19 +101,56 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       if (run.direction === "+") return { ok: true, kind: "p2_phase", baseVal: draft.mainPhase ?? 0, label: "正向相位" };
       return { ok: true, kind: "p2_layover", baseVal: draft.layoverEnd ?? 4, label: "终点折返" };
     }
-    if (pt === "P3" && run.serviceClass === "short_turn" && run.direction === "+") {
-      return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
+    if (pt === "P3" && run.serviceClass === "short_turn") {
+      if (run.direction === "+") return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
+      return { ok: true, kind: "p3_layover", baseVal: draft.layoverShortEnd ?? 4, label: "小交路折返" };
     }
-    if (pt === "P4" && run.serviceClass === "branch_secondary" && run.direction === "-") {
-      return { ok: true, kind: "p4_b2_layover", baseVal: draft.p4BranchLayovers?.branch_secondary ?? 4, label: "辅支折返" };
+    if (pt === "P4") {
+      if (run.direction === "+") {
+        const T = draft.cyclePeriod ?? 20;
+        const auto = autoStaggerP4Departures(scenario, T, draft.p4PatternTrips ?? {});
+        const curArr = draft.p4PatternDepartures?.[run.patternId] ?? auto[run.patternId] ?? [0];
+        return {
+          ok: true,
+          kind: "p4_pat_shift",
+          baseVal: curArr[0] ?? 0,
+          baseArr: [...curArr],
+          patternId: run.patternId,
+          label: `${CLASS_STYLE[run.serviceClass]?.label ?? run.patternId}相位`,
+        };
+      }
+      if (run.serviceClass === "branch_secondary" && run.direction === "-") {
+        return { ok: true, kind: "p4_b2_layover", baseVal: draft.p4BranchLayovers?.branch_secondary ?? 4, label: "辅支折返" };
+      }
+      return { ok: false, kind: "", baseVal: 0, label: "" };
     }
     if (pt === "P5") {
       return run.direction === "+"
         ? { ok: true, kind: "p5_fwd", baseVal: draft.depFwd ?? 5, label: "上行末班" }
         : { ok: true, kind: "p5_bwd", baseVal: draft.depBwd ?? 5, label: "下行末班" };
     }
-    if (pt === "P7" && run.serviceClass === "express") {
-      return { ok: true, kind: "p7_offset", baseVal: draft.expressOffset ?? 0, label: "快车偏移" };
+    if (pt === "P7" && run.direction === "+") {
+      if (run.serviceClass === "express") {
+        return { ok: true, kind: "p7_offset", baseVal: draft.expressOffset ?? 0, label: "快车偏移" };
+      }
+      if (run.serviceClass === "local") {
+        const m = run.id.match(/_(\d+)$/);
+        const locIdx = m ? Number(m[1]) : 0;
+        const T = draft.cyclePeriod ?? 60;
+        const kLoc = Math.max(1, Math.round(draft.kLocal ?? 8));
+        const curDeps =
+          draft.localDepartures && draft.localDepartures.length === kLoc
+            ? [...draft.localDepartures]
+            : Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
+        return {
+          ok: true,
+          kind: "p7_local_dep",
+          baseVal: curDeps[locIdx] ?? 0,
+          baseArr: curDeps,
+          depIndex: locIdx,
+          label: `慢车 #${locIdx + 1} 时刻`,
+        };
+      }
     }
     return { ok: false, kind: "", baseVal: 0, label: "" };
   };
@@ -113,14 +162,25 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     label: string,
     anchorX: number,
     anchorY: number,
-    depIndex?: number,
+    opts?: { depIndex?: number; patternId?: string; baseArr?: number[] },
   ) => {
     e.stopPropagation();
     const safeBase = Number.isFinite(baseVal) ? baseVal : 0;
     const safeX = Number.isFinite(anchorX) ? anchorX : pad.left + 80;
     const safeY = Number.isFinite(anchorY) ? anchorY : pad.top + 30;
     svgRef.current?.setPointerCapture(e.pointerId);
-    setDragInfo({ startX: e.clientX, baseVal: safeBase, kind, depIndex, label, liveVal: safeBase, anchorX: safeX, anchorY: safeY });
+    setDragInfo({
+      startX: e.clientX,
+      baseVal: safeBase,
+      baseArr: opts?.baseArr,
+      kind,
+      patternId: opts?.patternId,
+      depIndex: opts?.depIndex,
+      label,
+      liveVal: safeBase,
+      anchorX: safeX,
+      anchorY: safeY,
+    });
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -128,52 +188,74 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     const rect = svgRef.current.getBoundingClientRect();
     const pxPerMin = ((W - pad.left - pad.right) / maxTime) * (rect.width / W);
     const deltaMin = (e.clientX - dragInfo.startX) / Math.max(1, pxPerMin);
-    const snapQuarter = (v: number) => Math.round(v * 4) / 4;
-    const snapHalf = (v: number) => Math.round(v * 2) / 2;
+    const snapQ = (v: number) => Math.round(v * 4) / 4;
+    const snapH = (v: number) => Math.round(v * 2) / 2;
 
     if (dragInfo.kind === "p01_dep" && dragInfo.depIndex !== undefined) {
       const deps = [...(draft.departures ?? [])];
       const i = dragInfo.depIndex;
       const lo = i === 0 ? 1 : deps[i - 1] + 1;
       const hi = i < deps.length - 1 ? deps[i + 1] - 1 : maxTime;
-      const nv = Math.max(lo, Math.min(hi, snapHalf(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(lo, Math.min(hi, snapH(dragInfo.baseVal + deltaMin)));
       deps[i] = nv;
       onDraftChange({ departures: deps }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
     } else if (dragInfo.kind === "p2_phase") {
       const h = draft.mainHeadway ?? 10;
-      const nv = snapQuarter((((dragInfo.baseVal + deltaMin) % h) + h) % h);
+      const nv = snapQ(posMod(dragInfo.baseVal + deltaMin, h));
       onDraftChange({ mainPhase: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv });
     } else if (dragInfo.kind === "p2_layover") {
-      const nv = Math.max(4, Math.min(16, snapHalf(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(p2LayBounds.min, Math.min(p2LayBounds.max, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ layoverEnd: nv }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv });
+    } else if (dragInfo.kind === "p2_supp") {
+      const nv = Math.max(0, Math.min(1, snapQ(dragInfo.baseVal + deltaMin * 0.5)));
+      onDraftChange({ runSupplements: nv > 0 ? { "S3-S4": nv, "S4-S3": nv } : {} }, false);
       setDragInfo({ ...dragInfo, liveVal: nv });
     } else if (dragInfo.kind === "p3_offset") {
       const T = draft.cyclePeriod ?? 12;
-      const nv = snapQuarter((((dragInfo.baseVal + deltaMin) % T) + T) % T);
+      const nv = snapQ(posMod(dragInfo.baseVal + deltaMin, T));
       onDraftChange({ offsetShort: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv });
+    } else if (dragInfo.kind === "p3_layover") {
+      const nv = Math.max(2.5, Math.min(12, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ layoverShortEnd: nv }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv });
+    } else if (dragInfo.kind === "p4_pat_shift" && dragInfo.patternId && dragInfo.baseArr) {
+      const T = draft.cyclePeriod ?? 20;
+      const shifted = dragInfo.baseArr.map((v) => snapQ(posMod(v + deltaMin, T)));
+      const auto = autoStaggerP4Departures(scenario, T, draft.p4PatternTrips ?? {});
+      const merged = { ...auto, ...(draft.p4PatternDepartures ?? {}), [dragInfo.patternId]: shifted };
+      onDraftChange({ p4PatternDepartures: merged }, false);
+      setDragInfo({ ...dragInfo, liveVal: shifted[0] ?? 0 });
     } else if (dragInfo.kind === "p4_b2_layover") {
-      const nv = Math.max(3, Math.min(15, snapHalf(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(2.5, Math.min(15, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: nv } }, false);
       setDragInfo({ ...dragInfo, liveVal: nv });
     } else if (dragInfo.kind === "p5_fwd") {
-      const nv = Math.max(0, Math.min(18, snapHalf(dragInfo.baseVal + deltaMin)));
-      onDraftChange({ depFwd: nv }, false);
+      const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depFwd: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
     } else if (dragInfo.kind === "p5_bwd") {
-      const nv = Math.max(0, Math.min(18, snapHalf(dragInfo.baseVal + deltaMin)));
-      onDraftChange({ depBwd: nv }, false);
+      const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depBwd: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
     } else if (dragInfo.kind === "p5_curfew") {
-      const nv = Math.max(30, Math.min(44, snapHalf(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(30, Math.min(44, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ curfew: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
     } else if (dragInfo.kind === "p7_offset") {
-      const T = draft.cyclePeriod ?? 20;
-      const nv = snapHalf((((dragInfo.baseVal + deltaMin) % T) + T) % T);
+      const T = draft.cyclePeriod ?? 60;
+      const nv = snapH(posMod(dragInfo.baseVal + deltaMin, T));
       onDraftChange({ expressOffset: nv }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv });
+    } else if (dragInfo.kind === "p7_local_dep" && dragInfo.depIndex !== undefined && dragInfo.baseArr) {
+      const T = draft.cyclePeriod ?? 60;
+      const next = [...dragInfo.baseArr];
+      const nv = snapH(posMod(dragInfo.baseVal + deltaMin, T));
+      next[dragInfo.depIndex] = nv;
+      onDraftChange({ localDepartures: next }, false);
       setDragInfo({ ...dragInfo, liveVal: nv });
     }
   };
@@ -182,15 +264,17 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
 
   const ticks = xScale.ticks(10);
   const usedClasses = Array.from(new Set(evalOut.trainRuns.map((r) => r.serviceClass)));
+  const hasBwd = evalOut.trainRuns.some((r) => r.direction === "-");
 
-  if (evalOut.trainRuns.length === 0) {
-    return null;
-  }
+  if (evalOut.trainRuns.length === 0) return null;
 
-  // Helper to build SVG path segments strictly within a given station scale (eliminates Y-branch teleport lines)
-  const buildPanelPath = (run: TrainRunLine, scaleY: d3.ScalePoint<string>): { d: string; handlePt: { x: number; y: number } | null } => {
+  const buildPanelPath = (
+    run: TrainRunLine,
+    scaleY: d3.ScalePoint<string>,
+  ): { d: string; handlePt: { x: number; y: number } | null; suppPt: { x: number; y: number } | null } => {
     const parts: string[] = [];
     let handlePt: { x: number; y: number } | null = null;
+    let suppPt: { x: number; y: number } | null = null;
     let penDown = false;
     for (const p of run.points) {
       const y = scaleY(p.station);
@@ -207,13 +291,16 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
         parts.push(`L ${xArr} ${y}`);
       }
       if (Math.abs(xDep - xArr) > 0.2) parts.push(`L ${xDep} ${y}`);
-      // Anchor handle at the first station (or S1 for P0) that lies cleanly within visible [0, maxTime]
+
       const isHandleStation = pt === "P0" ? p.station === "S1" : p === run.points[0];
-      if (isHandleStation && p.departure >= 0.2 && p.departure <= maxTime - 0.2) {
-        handlePt = { x: xDep, y };
+      if (isHandleStation && p.departure >= -0.05 && p.departure <= maxTime - 0.1) {
+        handlePt = { x: xScale(Math.max(0, p.departure)), y };
+      }
+      if (pt === "P2" && run.direction === "+" && p.station === "S7" && p.arrival >= 4 && p.arrival <= maxTime - 4) {
+        suppPt = { x: xArr, y };
       }
     }
-    return { d: parts.join(" "), handlePt };
+    return { d: parts.join(" "), handlePt, suppPt };
   };
 
   const maxDemandRate = evalOut.demandProfile ? Math.max(1, ...evalOut.demandProfile.map((b) => b.rate)) : 1;
@@ -237,10 +324,18 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
               </span>
             );
           })}
+          {hasBwd && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#4b6158]">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#124f40]" />
+              正向
+              <span className="ml-1 inline-block h-2 w-2 rounded-full bg-[#3b8272] opacity-75" />
+              返程
+            </span>
+          )}
           {evalOut.demandProfile && (
-            <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2.5 w-3 rounded-sm bg-[#e76f51]/30 border border-[#e76f51]/60" />
-              客流到达率
+            <span className="inline-flex items-center gap-1 text-[11px]">
+              <span className="inline-block h-2.5 w-3 rounded-sm border border-[#e76f51]/60 bg-[#e76f51]/30" />
+              阴影越高=客流越集中
             </span>
           )}
         </div>
@@ -249,19 +344,20 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
+        className="h-auto w-full select-none touch-none"
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         role="img"
         aria-label="列车运行图"
       >
         <defs>
           <clipPath id="diagram-plot-clip">
-            <rect x={pad.left} y={pad.top - 10} width={W - pad.left - pad.right} height={H - pad.top - pad.bottom + 20} />
+            <rect x={pad.left - 8} y={pad.top - 10} width={W - pad.left - pad.right + 16} height={H - pad.top - pad.bottom + 20} />
           </clipPath>
         </defs>
 
-        {/* P0 / P1 Demand Arrival Rate Profile Overlay */}
+        {/* P0 / P1 Demand Arrival Rate Overlay (clean background, no overlapping text!) */}
         {evalOut.demandProfile && (
           <g clipPath="url(#diagram-plot-clip)">
             {evalOut.demandProfile.map((blk, i) => {
@@ -278,17 +374,14 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
                   width={Math.max(1, x2 - x1)}
                   height={barH}
                   fill="#e76f51"
-                  opacity={0.14 + 0.16 * (blk.rate / maxDemandRate)}
+                  opacity={0.13 + 0.16 * (blk.rate / maxDemandRate)}
                 />
               );
             })}
-            <text x={W - pad.right - 4} y={H - pad.bottom - 6} textAnchor="end" fontSize={9.5} fill="#b45309">
-              阴影越高表示进站客流越集中
-            </text>
           </g>
         )}
 
-        {/* Upper panel station lines */}
+        {/* Upper panel station grid lines */}
         {upperStations.map((st, idx) => {
           const y = yUpper(st) ?? 0;
           const stObj = scenario.infrastructure.stations.find((s) => s.id === st);
@@ -333,18 +426,36 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
           </g>
         )}
 
-        {/* Vertical time grid & labels */}
+        {/* Vertical time grid & clock-anchored labels */}
         {ticks.map((tk) => {
           const x = xScale(tk);
           return (
             <g key={tk}>
               <line x1={x} y1={pad.top} x2={x} y2={H - pad.bottom} stroke="#edf2ee" strokeWidth={0.9} />
               <text x={x} y={H - 11} textAnchor="middle" fontSize={10} fill="#4b6158" className="tabular-nums">
-                {tk}m
+                {evalOut.clockBaseMinute !== undefined ? formatClockTime(tk, evalOut.clockBaseMinute) : `${tk}m`}
               </text>
             </g>
           );
         })}
+
+        {/* P5 external feeder last-train arrival triangles on operating diagram */}
+        {pt === "P5" &&
+          evalOut.clockMarkers.map((mk, idx) => {
+            const [hub, dirText] = mk.label.split("|");
+            const y = yUpper(hub);
+            if (y === undefined) return null;
+            const x = xScale(mk.minuteInCycle);
+            const flow = evalOut.flows[idx];
+            const ok = flow?.connected ?? false;
+            const col = ok ? "#15803d" : "#b91c1c";
+            return (
+              <g key={`feeder-${idx}`} transform={`translate(${x}, ${y})`}>
+                <polygon points="0,-6 6,5 -6,5" fill={col} stroke="#ffffff" strokeWidth={1} />
+                <title>{`${dirText ?? mk.label} 乘客到位 ${formatClockTime(mk.minuteInCycle, evalOut.clockBaseMinute)}（${ok ? "已接上" : "未接上"}）`}</title>
+              </g>
+            );
+          })}
 
         {/* P5 curfew draggable vertical red line */}
         {pt === "P5" && draft.curfew !== undefined && (
@@ -361,12 +472,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
               onPointerDown={(e) => startDrag(e, "p5_curfew", draft.curfew ?? 36, "天窗截止", xScale(draft.curfew ?? 36), pad.top)}
             />
             <text x={xScale(draft.curfew) + 9} y={pad.top + 4} fontSize={10} fontWeight={700} fill="#b91c1c">
-              天窗 {draft.curfew.toFixed(1)}m
+              天窗 {formatClockTime(draft.curfew, evalOut.clockBaseMinute)}
             </text>
           </g>
         )}
 
-        {/* Current simulation time vertical needle spanning full diagram */}
+        {/* Current simulation time vertical needle */}
         <line
           x1={xScale(Math.min(maxTime, simTime))}
           y1={pad.top}
@@ -379,13 +490,22 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
 
         {/* Train trajectories & explicit grab handles */}
         <g clipPath="url(#diagram-plot-clip)">
-          {evalOut.trainRuns.map((run, idx) => {
+          {(() => {
+            let p2SuppRendered = 0;
+            return evalOut.trainRuns.map((run, idx) => {
             const st = CLASS_STYLE[run.serviceClass] ?? CLASS_STYLE.full;
-            const dragMeta = isRunDraggable(run, idx);
+            const strokeColor = run.direction === "+" ? st.color : st.colorBwd;
+            const dragMeta = getRunDragMeta(run, idx);
             const isHovered = hoveredId === run.id;
             const upper = buildPanelPath(run, yUpper);
-            const lower = isY && yLower ? buildPanelPath(run, yLower) : { d: "", handlePt: null };
-            const handlePt = isY && run.serviceClass === "branch_secondary" && run.direction === "-" ? lower.handlePt : upper.handlePt;
+            const lower = isY && yLower ? buildPanelPath(run, yLower) : { d: "", handlePt: null, suppPt: null };
+            const useLowerHandle =
+              isY &&
+              (run.serviceClass === "branch_shuttle" || (run.serviceClass === "branch_secondary" && run.direction === "-"));
+            const handlePt = useLowerHandle ? lower.handlePt : upper.handlePt;
+            const dragOpts = { depIndex: dragMeta.depIndex, patternId: dragMeta.patternId, baseArr: dragMeta.baseArr };
+            const showP2Supp = pt === "P2" && upper.suppPt !== null && p2SuppRendered < 3;
+            if (showP2Supp) p2SuppRendered++;
 
             return (
               <g key={run.id}>
@@ -393,20 +513,20 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
                   <path
                     d={upper.d}
                     fill="none"
-                    stroke={st.color}
-                    strokeWidth={isHovered && dragMeta.ok ? 3.2 : 2.1}
+                    stroke={strokeColor}
+                    strokeWidth={isHovered && dragMeta.ok ? 3.2 : run.direction === "+" ? 2.2 : 1.8}
                     strokeDasharray={st.dash}
-                    opacity={dragMeta.ok ? 0.95 : 0.78}
+                    opacity={run.direction === "+" ? 0.94 : 0.72}
                   />
                 )}
                 {lower.d && (
                   <path
                     d={lower.d}
                     fill="none"
-                    stroke={st.color}
-                    strokeWidth={isHovered && dragMeta.ok ? 3.2 : 2.1}
+                    stroke={strokeColor}
+                    strokeWidth={isHovered && dragMeta.ok ? 3.2 : run.direction === "+" ? 2.2 : 1.8}
                     strokeDasharray={st.dash}
-                    opacity={dragMeta.ok ? 0.95 : 0.78}
+                    opacity={run.direction === "+" ? 0.94 : 0.72}
                   />
                 )}
                 {dragMeta.ok && upper.d && (
@@ -414,20 +534,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
                     d={upper.d}
                     fill="none"
                     stroke="transparent"
-                    strokeWidth={12}
+                    strokeWidth={11}
                     className="cursor-ew-resize"
                     onPointerEnter={() => setHoveredId(run.id)}
                     onPointerLeave={() => setHoveredId(null)}
                     onPointerDown={(e) =>
-                      startDrag(
-                        e,
-                        dragMeta.kind,
-                        dragMeta.baseVal,
-                        dragMeta.label,
-                        handlePt?.x ?? xScale(0),
-                        handlePt?.y ?? pad.top,
-                        dragMeta.depIndex,
-                      )
+                      startDrag(e, dragMeta.kind, dragMeta.baseVal, dragMeta.label, handlePt?.x ?? xScale(0), handlePt?.y ?? pad.top, dragOpts)
                     }
                   />
                 )}
@@ -436,20 +548,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
                     d={lower.d}
                     fill="none"
                     stroke="transparent"
-                    strokeWidth={12}
+                    strokeWidth={11}
                     className="cursor-ew-resize"
                     onPointerEnter={() => setHoveredId(run.id)}
                     onPointerLeave={() => setHoveredId(null)}
                     onPointerDown={(e) =>
-                      startDrag(
-                        e,
-                        dragMeta.kind,
-                        dragMeta.baseVal,
-                        dragMeta.label,
-                        handlePt?.x ?? xScale(0),
-                        handlePt?.y ?? splitY,
-                        dragMeta.depIndex,
-                      )
+                      startDrag(e, dragMeta.kind, dragMeta.baseVal, dragMeta.label, handlePt?.x ?? xScale(0), handlePt?.y ?? splitY, dragOpts)
                     }
                   />
                 )}
@@ -458,25 +562,47 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
                     className="cursor-ew-resize"
                     onPointerEnter={() => setHoveredId(run.id)}
                     onPointerLeave={() => setHoveredId(null)}
+                    onPointerDown={(e) => startDrag(e, dragMeta.kind, dragMeta.baseVal, dragMeta.label, handlePt.x, handlePt.y, dragOpts)}
+                  >
+                    <circle cx={handlePt.x} cy={handlePt.y} r={isHovered ? 8 : 5.8} fill={strokeColor} stroke="#ffffff" strokeWidth={2} />
+                    <circle cx={handlePt.x} cy={handlePt.y} r={2} fill="#ffffff" />
+                  </g>
+                )}
+                {/* P2 direct run-supplement diamond handle at S7 on visible forward runs */}
+                {showP2Supp && upper.suppPt && (
+                  <g
+                    className="cursor-ew-resize"
+                    transform={`translate(${upper.suppPt.x}, ${upper.suppPt.y})`}
                     onPointerDown={(e) =>
-                      startDrag(e, dragMeta.kind, dragMeta.baseVal, dragMeta.label, handlePt.x, handlePt.y, dragMeta.depIndex)
+                      startDrag(
+                        e,
+                        "p2_supp",
+                        draft.runSupplements?.["S3-S4"] ?? 0,
+                        "运行附加时分",
+                        upper.suppPt!.x,
+                        upper.suppPt!.y,
+                      )
                     }
                   >
-                    <circle cx={handlePt.x} cy={handlePt.y} r={isHovered ? 8 : 6} fill={st.color} stroke="#ffffff" strokeWidth={2} />
-                    <circle cx={handlePt.x} cy={handlePt.y} r={2} fill="#ffffff" />
+                    <polygon points="0,-6 6,0 0,6 -6,0" fill="#d97706" stroke="#ffffff" strokeWidth={1.6} />
+                    <title>左右拖动橙色菱形调整 S3–S7 枢纽间运行附加时分 (0–1 min)</title>
                   </g>
                 )}
               </g>
             );
-          })}
+          });
+          })()}
         </g>
 
         {/* Live floating value pill while dragging */}
         {dragInfo && Number.isFinite(dragInfo.anchorX) && Number.isFinite(dragInfo.anchorY) && Number.isFinite(dragInfo.liveVal) && (
           <g transform={`translate(${Math.min(W - 140, Math.max(70, dragInfo.anchorX))}, ${Math.max(26, dragInfo.anchorY - 16)})`}>
-            <rect x={-56} y={-14} width={112} height={22} rx={6} fill="#12372e" opacity={0.94} />
+            <rect x={-62} y={-14} width={124} height={22} rx={6} fill="#12372e" opacity={0.94} />
             <text x={0} y={1} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#ffffff" className="tabular-nums">
-              {dragInfo.label} {dragInfo.liveVal.toFixed(2)}m
+              {dragInfo.label}{" "}
+              {evalOut.clockBaseMinute !== undefined && dragInfo.kind.startsWith("p5_")
+                ? formatClockTime(dragInfo.liveVal, evalOut.clockBaseMinute)
+                : `${dragInfo.liveVal.toFixed(2)}m`}
             </text>
           </g>
         )}

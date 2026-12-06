@@ -39,7 +39,7 @@ function buildDiffPoints(
     }
     if (Math.abs((cur.mainPhase ?? 0) - (opt.mainPhase ?? 0)) > 0.05 || Math.abs((cur.layoverEnd ?? 4) - (opt.layoverEnd ?? 4)) > 0.05) {
       pts.push(
-        `正向相位 ${cur.mainPhase?.toFixed(2)}m → ${opt.mainPhase?.toFixed(2)}m，终点折返 ${cur.layoverEnd?.toFixed(1)}m → ${opt.layoverEnd?.toFixed(1)}m，两站换乘平均候车由 ${curOut.meanWait.toFixed(2)}m 降至 ${optOut.meanWait.toFixed(2)}m。`,
+        `正向相位 ${cur.mainPhase?.toFixed(2)}m → ${opt.mainPhase?.toFixed(2)}m，终点折返 ${cur.layoverEnd?.toFixed(1)}m → ${opt.layoverEnd?.toFixed(1)}m，S3 与 S7 换乘平均候车由 ${curOut.meanWait.toFixed(2)}m 降至 ${optOut.meanWait.toFixed(2)}m。`,
       );
     }
     pts.push(`占用车底：当前 ${curOut.fleetActive} 列，最优 ${optOut.fleetActive} 列。`);
@@ -57,7 +57,10 @@ function buildDiffPoints(
     pts.push(`计划发车与等候上限：当前 (${cur.plannedPhase?.toFixed(2)}m, 等 ${cur.holdCap?.toFixed(2)}m)，最优 (${opt.plannedPhase?.toFixed(2)}m, 等 ${opt.holdCap?.toFixed(2)}m)。`);
     pts.push(`换乘接上率：当前 ${((curOut.catchProbability ?? 0) * 100).toFixed(0)}%，最优 ${((optOut.catchProbability ?? 0) * 100).toFixed(0)}%。`);
   } else if (pt === "P7") {
-    pts.push(`快慢配比与待避：当前快 ${cur.kExpress} : 慢 ${cur.kLocal}，最优快 ${opt.kExpress} : 慢 ${opt.kLocal}（S7 慢车待避 ${opt.overtakeDwell?.S7 ?? 0}m）。`);
+    const ovStr = Object.entries(opt.overtakeDwell ?? {})
+      .map(([k, v]) => `${k} 加停 ${v}m`)
+      .join("、") || "无越行加停";
+    pts.push(`快慢配比与待避：当前快 ${cur.kExpress} : 慢 ${cur.kLocal}，最优快 ${opt.kExpress} : 慢 ${opt.kLocal}（${ovStr}）。`);
     pts.push(`人均综合耗时：当前 ${curOut.primaryMetricValue.toFixed(2)}m，最优 ${optOut.primaryMetricValue.toFixed(2)}m。`);
   }
 

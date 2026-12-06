@@ -170,12 +170,22 @@ def legal_y_patterns(topo: YTopologyParsed) -> Dict[str, ServicePatternSpec]:
     }
     if topo.trunk_turnback is not None:
         tb_idx = topo.trunk_stops.index(topo.trunk_turnback)
-        out["trunk_core_short"] = ServicePatternSpec(
-            id=f"A({topo.trunk_terminal}-{topo.trunk_turnback})",
-            stops=topo.trunk_stops[: tb_idx + 1],
-            directions=("+", "-"),
-            service_class="trunk_core_short",
-        )
+        if topo.junction_allows_turnback:
+            # Mode II: trunk core short-turn directly covers S4..S10 near junction
+            out["trunk_core_short"] = ServicePatternSpec(
+                id=f"A({topo.trunk_turnback}-{topo.junction})",
+                stops=topo.trunk_stops[tb_idx:],
+                directions=("+", "-"),
+                service_class="trunk_core_short",
+            )
+        else:
+            # Mode I (junction turnback forbidden): core + primary branch short-turn S4..S15
+            out["trunk_core_short"] = ServicePatternSpec(
+                id=f"A({topo.trunk_turnback}-{topo.primary_terminal})",
+                stops=topo.trunk_stops[tb_idx:] + topo.primary_branch_stops[1:],
+                directions=("+", "-"),
+                service_class="trunk_core_short",
+            )
     if topo.junction_allows_turnback:
         out["junction_turnback"] = ServicePatternSpec(
             id=f"A({topo.trunk_terminal}-{topo.junction})",
@@ -210,7 +220,7 @@ def _classify_p4_regime(counts: Mapping[str, int]) -> str:
 
 
 def _classify_y_od(topo: YTopologyParsed, origin: str, dest: str) -> str:
-    core_set = set(topo.trunk_stops[: topo.trunk_stops.index(topo.trunk_turnback) + 1]) if topo.trunk_turnback else set(topo.trunk_stops)
+    core_set = set(topo.trunk_stops[topo.trunk_stops.index(topo.trunk_turnback) :]) if topo.trunk_turnback else set(topo.trunk_stops)
     trunk_set = set(topo.trunk_stops)
     b1_strict = set(topo.primary_branch_stops[1:])
     b2_strict = set(topo.secondary_branch_stops[1:])
@@ -279,11 +289,17 @@ def evaluate_p4_plan(
         l_end = layovers.get(role)
         kinematics[pat.id] = compute_pattern_kinematics(infra, pat, layover_end=l_end)
 
-    # Assign departures per pattern
+    # Assign departures per pattern (align patterns starting at trunk_turnback S4 so S4/S10 core spacing is even)
     pat_deps: Dict[str, List[Fraction]] = {role_to_pid[r]: [] for r in active_roles}
+    kin_ref = kinematics.get(role_to_pid.get("branch_primary", "")) or next(iter(kinematics.values()))
+    s4_shift = kin_ref.fwd_call(topo.trunk_turnback).departure if (topo.trunk_turnback and topo.trunk_turnback in kin_ref.stops) else Fraction(0)
     for role, dep in zip(trunk_interleaving, trunk_departures):
         if role in role_to_pid:
-            pat_deps[role_to_pid[role]].append(dep % cycle_period)
+            pid = role_to_pid[role]
+            if patterns_by_role[role].stops[0] == topo.trunk_turnback:
+                pat_deps[pid].append((dep + s4_shift) % cycle_period)
+            else:
+                pat_deps[pid].append(dep % cycle_period)
     if role_counts.get("branch_shuttle", 0) > 0:
         ksh = role_counts["branch_shuttle"]
         sh_pid = role_to_pid["branch_shuttle"]
@@ -310,7 +326,8 @@ def evaluate_p4_plan(
 
     trunk_core_tph = Fraction(60) * (k1 + k2 + ks + kj) / cycle_period
     trunk_outer_tph = Fraction(60) * (k1 + k2 + kj) / cycle_period
-    primary_tph = Fraction(60) * k1 / cycle_period
+    ks_serves_b1 = ks > 0 and "trunk_core_short" in patterns_by_role and topo.primary_terminal in patterns_by_role["trunk_core_short"].stops
+    primary_tph = Fraction(60) * (k1 + (ks if ks_serves_b1 else 0)) / cycle_period
     secondary_tph = Fraction(60) * (k2 + ksh) / cycle_period
 
     # Require non-zero service on both branches
@@ -321,7 +338,7 @@ def evaluate_p4_plan(
     core_edges: Set[Tuple[str, str]] = set()
     if topo.trunk_turnback is not None:
         tb_idx = topo.trunk_stops.index(topo.trunk_turnback)
-        for a, b in zip(topo.trunk_stops[: tb_idx + 1], topo.trunk_stops[1 : tb_idx + 1]):
+        for a, b in zip(topo.trunk_stops[tb_idx:], topo.trunk_stops[tb_idx + 1 :]):
             core_edges.add(tuple(sorted((a, b))))
     else:
         for a, b in zip(topo.trunk_stops, topo.trunk_stops[1:]):
@@ -353,7 +370,8 @@ def evaluate_p4_plan(
         if cap_j is not None and Fraction(60) * (kj + ksh) / cycle_period > cap_j:
             feasible = False
 
-    # Trunk core headway stats (at S0) and junction diverge/merge safety headway
+    # Trunk core headway stats (at trunk core anchor S4 or S0) and junction diverge/merge safety headway
+    core_anchor = topo.trunk_turnback or topo.trunk_terminal
     core_fwd_deps: List[Fraction] = []
     core_bwd_deps: List[Fraction] = []
     junc_fwd_deps: List[Fraction] = []
@@ -364,9 +382,10 @@ def evaluate_p4_plan(
         pid = role_to_pid[role]
         kin = kinematics[pid]
         for d in pat_deps[pid]:
-            fc0, bc0 = kin.station_times(topo.trunk_terminal, d)
-            core_fwd_deps.append(fc0.departure % cycle_period)
-            core_bwd_deps.append(bc0.arrival % cycle_period)
+            if core_anchor in kin.stops:
+                fc0, bc0 = kin.station_times(core_anchor, d)
+                core_fwd_deps.append(fc0.departure % cycle_period)
+                core_bwd_deps.append(bc0.arrival % cycle_period)
             if topo.junction in kin.stops:
                 fcj, bcj = kin.station_times(topo.junction, d)
                 junc_fwd_deps.append(fcj.departure % cycle_period)

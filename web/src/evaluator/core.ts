@@ -47,6 +47,121 @@ export function posMod(x: number, m: number): number {
   return Math.abs(r - m) < 1e-11 ? 0 : r;
 }
 
+/** Format relative simulation minutes as real HH:MM clock time when clockBaseMinute is provided. */
+export function formatClockTime(minutes: number, clockBaseMinute?: number, showSeconds = false): string {
+  if (clockBaseMinute === undefined) return `${minutes.toFixed(1)}m`;
+  const totalMin = clockBaseMinute + minutes;
+  const wrapped = ((totalMin % 1440) + 1440) % 1440;
+  const hh = Math.floor(wrapped / 60);
+  const mm = Math.floor(wrapped % 60);
+  const ss = Math.round((wrapped - Math.floor(wrapped)) * 60);
+  const hStr = String(hh).padStart(2, "0");
+  const mStr = String(mm).padStart(2, "0");
+  if (showSeconds && ss > 0 && ss < 60) {
+    return `${hStr}:${mStr}:${String(ss).padStart(2, "0")}`;
+  }
+  return `${hStr}:${mStr}`;
+}
+
+/** Auto-interleave P4 trunk pattern departures using Bjorklund/largest-remainder spacing so patterns never collapse at 0m. */
+export function autoStaggerP4Departures(
+  scenario: OperatingScenario,
+  T: number,
+  tripsMap: Record<string, number>,
+): Record<string, number[]> {
+  const patMap = new Map(scenario.service_plan.patterns.map((p) => [p.id, p]));
+  const trunkOrder = ["branch_primary", "trunk_core_short", "branch_secondary", "junction_turnback"];
+  const trunkItems: { pid: string; pat: ServicePatternSpec; cnt: number }[] = [];
+  for (const cls of trunkOrder) {
+    for (const [pid, cnt] of Object.entries(tripsMap)) {
+      if (cnt <= 0) continue;
+      const p = patMap.get(pid);
+      if (p && p.service_class === cls) trunkItems.push({ pid, pat: p, cnt });
+    }
+  }
+  const out: Record<string, number[]> = {};
+  const totalTrunk = trunkItems.reduce((s, x) => s + x.cnt, 0);
+  if (totalTrunk > 0) {
+    const rem: Record<string, number> = Object.fromEntries(trunkItems.map((x) => [x.pid, 0]));
+    const seq: string[] = [];
+    for (let i = 0; i < totalTrunk; i++) {
+      let bestPid = trunkItems[0].pid;
+      let bestVal = -1;
+      for (const it of trunkItems) {
+        rem[it.pid] += it.cnt;
+        if (rem[it.pid] > bestVal) {
+          bestVal = rem[it.pid];
+          bestPid = it.pid;
+        }
+      }
+      rem[bestPid] -= totalTrunk;
+      seq.push(bestPid);
+    }
+    const primaryPat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_primary");
+    const kinRef = primaryPat ? computePatternKinematics(scenario, primaryPat) : null;
+    const tbSt = scenario.infrastructure.stations.find((s) => s.roles.includes("turnback") && !s.roles.includes("junction"))?.id;
+    const s4Shift = kinRef && tbSt ? kinRef.fwd.find((c) => c.station === tbSt)?.departure ?? 0 : 0;
+
+    seq.forEach((pid, idx) => {
+      const slot = (idx * T) / totalTrunk;
+      const pat = patMap.get(pid)!;
+      const dep = pat.stops[0] === tbSt ? posMod(slot + s4Shift, T) : posMod(slot, T);
+      out[pid] = [...(out[pid] ?? []), Math.round(dep * 4) / 4];
+    });
+  }
+  // Independent shuttle departures aligned with junction arrival
+  for (const [pid, cnt] of Object.entries(tripsMap)) {
+    if (cnt <= 0) continue;
+    const p = patMap.get(pid);
+    if (p && p.service_class === "branch_shuttle") {
+      out[pid] = Array.from({ length: cnt }, (_, i) => Math.round(posMod((i * T) / cnt + 1, T) * 4) / 4);
+    }
+  }
+  return out;
+}
+
+/** Pick a collision-free return layover for P4 branch_secondary (and trunk_core_short if needed) when counts/cycle change. */
+export function autoChooseP4Layovers(
+  scenario: OperatingScenario,
+  T: number,
+  tripsMap: Record<string, number>,
+  depsMap: Record<string, number[]>,
+  curLayovers: Record<string, number>,
+): Record<string, number> {
+  const patMap = new Map(scenario.service_plan.patterns.map((p) => [p.id, p]));
+  const junction = scenario.infrastructure.stations.find((s) => s.roles.includes("junction"))?.id ?? "S10";
+  const evalMinBwdGap = (lays: Record<string, number>) => {
+    const arrs: number[] = [];
+    for (const [pid, cnt] of Object.entries(tripsMap)) {
+      if (cnt <= 0) continue;
+      const pat = patMap.get(pid);
+      if (!pat || pat.service_class === "branch_shuttle" || !pat.stops.includes(junction)) continue;
+      const kin = computePatternKinematics(scenario, pat, {}, undefined, lays[pat.service_class]);
+      const deps = depsMap[pid] ?? [];
+      for (const d of deps) {
+        arrs.push(posMod(stationTimes(kin, junction, d).bwd.arrival, T));
+      }
+    }
+    if (arrs.length < 2) return T;
+    return Math.min(...cyclicGaps(T, arrs));
+  };
+  let best = { ...curLayovers };
+  let bestGap = evalMinBwdGap(best);
+  if (bestGap >= 2 - EPS) return best;
+  for (let lb2 = 2.5; lb2 <= 10.5; lb2 += 0.5) {
+    for (let lcs = 2.5; lcs <= 8.5; lcs += 1.0) {
+      const cand = { ...curLayovers, branch_secondary: lb2, trunk_core_short: lcs };
+      const g = evalMinBwdGap(cand);
+      if (g > bestGap + 1e-6) {
+        bestGap = g;
+        best = cand;
+        if (bestGap >= 2.5) return best;
+      }
+    }
+  }
+  return best;
+}
+
 export interface StationOffset {
   station: string;
   arrival: number;
@@ -390,6 +505,7 @@ export function defaultDraftFromBundle(
   } else if (pt === "P5") {
     base.depFwd = Number(source.dep_fwd ?? 5);
     base.depBwd = Number(source.dep_bwd ?? 5);
+    base.p5Symmetric = Math.abs(base.depFwd - base.depBwd) < 1e-6;
     base.extraHoldsFwd = { ...(source.extra_holds_fwd ?? {}) };
     base.extraHoldsBwd = { ...(source.extra_holds_bwd ?? {}) };
     base.curfew = Number(source.curfew ?? parseTime(scenario.optimization.constraints?.maintenance_curfew, 36));
@@ -397,12 +513,14 @@ export function defaultDraftFromBundle(
     base.plannedPhase = Number(source.phase ?? 1.5);
     base.holdCap = Number(source.hold_cap ?? 0);
   } else if (pt === "P7") {
-    base.cyclePeriod = Number(source.cycle_period ?? 20);
+    base.cyclePeriod = Number(source.cycle_period ?? 60);
     base.kExpress = Number(source.k_express ?? 0);
-    base.kLocal = Number(source.k_local ?? 2);
+    base.kLocal = Number(source.k_local ?? 8);
     base.expressStops = [...(source.express_stops ?? scenario.service_plan.patterns[0].stops)];
     base.expressOffset = Number(source.express_offset ?? 0);
     base.overtakeDwell = { ...(source.local_overtake_dwell ?? {}) };
+    base.localDepartures = Array.isArray(source.local_departures) && source.local_departures.length > 0 ? [...source.local_departures] : undefined;
+    base.maxLocalWait = parseTime(scenario.optimization.constraints?.max_local_wait ?? scenario.timetable.periodic?.max_local_wait, 12);
   }
   return base;
 }
@@ -537,6 +655,12 @@ function evaluateP0P1(scenario: OperatingScenario, draft: DraftControls): EvalOu
           points: kin.fwd.map((c) => ({ station: c.station, arrival: d + c.arrival, departure: d + c.departure })),
         }));
 
+  const demandBlocksByStation: Record<string, { tStart: number; tEnd: number; rate: number }[]> = {};
+  for (const [st, blks] of bySt.entries()) {
+    const key = pt === "P0" ? "S1" : st;
+    demandBlocksByStation[key] = blks.map((b) => ({ tStart: b.ts, tEnd: b.te, rate: b.rate }));
+  }
+
   return {
     problemType: pt,
     feasible,
@@ -555,7 +679,9 @@ function evaluateP0P1(scenario: OperatingScenario, draft: DraftControls): EvalOu
     cv,
     cycleOrHorizon: horizon,
     playbackWindow: horizon,
+    clockBaseMinute: 420,
     demandProfile,
+    demandBlocksByStation,
     stationDemandRates,
     groups: [{ name: "全线乘客", share: 1, meanWait: meanW, maxWait: Math.max(...gaps, 0), meanGeneralized: meanW }],
     flows: [],
@@ -695,6 +821,40 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     stationDemandRates[s] = scenario.demand.transfer_flows?.some((f) => f.hub === s) ? 1.8 : 0.8;
   }
 
+  const totalCostDenom = Math.max(1e-6, totalObj);
+  const groupsP2: GroupBreakdownRow[] = [
+    ...flows.map((f) => ({
+      name: `${f.hub} ${f.from}→${f.to} (${f.weight}人)`,
+      share: (wWait * f.weight * f.meanWait) / totalCostDenom,
+      meanWait: f.meanWait,
+      maxWait: f.maxWait,
+      meanGeneralized: wWait * f.weight * f.meanWait,
+    })),
+    ...(qEntry > 0
+      ? [
+          {
+            name: `主线普通进站 (${qEntry}人)`,
+            share: entryCost / totalCostDenom,
+            meanWait: entryW,
+            maxWait: hMain,
+            meanGeneralized: entryCost,
+          },
+        ]
+      : []),
+    ...(ridePen > 0
+      ? [
+          {
+            name: "车上直通多乘耗时",
+            share: ridePen / totalCostDenom,
+            meanWait: 0,
+            meanGeneralized: ridePen,
+          },
+        ]
+      : []),
+  ];
+
+  const bwdDep0 = posMod(phiMain + kin.fwdTotal + kin.layoverEnd, hMain);
+
   return {
     problemType: "P2",
     feasible,
@@ -712,16 +872,18 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     turnaroundTime: kin.turnaround,
     maxTph: 60 / hMain,
     cv: 0,
+    cvBwd: 0,
     cycleOrHorizon: hMain,
     playbackWindow,
     stationDemandRates,
-    groups: flows.map((f) => ({ name: `${f.hub} ${f.from}→${f.to}`, share: totalFlowW > 0 ? f.weight / totalFlowW : 0, meanWait: f.meanWait, maxWait: f.maxWait, meanGeneralized: wWait * f.meanWait })),
+    groups: groupsP2,
     flows,
     trainRuns,
     headwayStrip: [{ patternId: pat.id, serviceClass: "full", departure: phiMain, gap: hMain }],
+    headwayStripBwd: [{ patternId: pat.id, serviceClass: "full", departure: bwdDep0, gap: hMain }],
     clockMarkers,
     stationOrder: pat.stops,
-    extraMetrics: { ridePenalty: Math.round(ridePen * 100) / 100, entryCost: Math.round(entryCost * 100) / 100 },
+    extraMetrics: { ridePenalty: Math.round(ridePen * 100) / 100, entryCost: Math.round(entryCost * 100) / 100, bwdDep0 },
   };
 }
 
@@ -761,22 +923,23 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const coreSet = new Set(kinS && shortPat ? shortPat.stops : fullPat.stops);
   const anchor = kinS && shortPat ? shortPat.stops[Math.floor(shortPat.stops.length / 2)] : fullPat.stops[0];
   const anchorDeps: { dep: number; pid: string; cls: string }[] = [];
-  const bwdDeps: number[] = [];
+  const bwdDepsTyped: { dep: number; pid: string; cls: string }[] = [];
   for (const d of depsF) {
     const st = stationTimes(kinF, anchor, d);
     anchorDeps.push({ dep: posMod(st.fwd.departure, T), pid: fullPat.id, cls: "full" });
-    bwdDeps.push(posMod(st.bwd.departure, T));
+    bwdDepsTyped.push({ dep: posMod(st.bwd.departure, T), pid: fullPat.id, cls: "full" });
   }
   if (kinS && shortPat) {
     for (const d of depsS) {
       const st = stationTimes(kinS, anchor, d);
       anchorDeps.push({ dep: posMod(st.fwd.departure, T), pid: shortPat.id, cls: "short_turn" });
-      bwdDeps.push(posMod(st.bwd.departure, T));
+      bwdDepsTyped.push({ dep: posMod(st.bwd.departure, T), pid: shortPat.id, cls: "short_turn" });
     }
   }
   anchorDeps.sort((a, b) => a.dep - b.dep);
+  bwdDepsTyped.sort((a, b) => a.dep - b.dep);
   const stFwd = evaluateHeadwayStats(T, anchorDeps.map((x) => x.dep), draft.arrivalMode);
-  const stBwd = evaluateHeadwayStats(T, bwdDeps, draft.arrivalMode);
+  const stBwd = evaluateHeadwayStats(T, bwdDepsTyped.map((x) => x.dep), draft.arrivalMode);
   const minH = Math.max(...scenario.infrastructure.segments.map((s) => parseTime(s.min_headway, 2)), 2);
   const minGapFwd = stFwd.gaps.length > 0 ? Math.min(...stFwd.gaps) : T;
   const minGapBwd = stBwd.gaps.length > 0 ? Math.min(...stBwd.gaps) : T;
@@ -946,6 +1109,12 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     departure: item.dep,
     gap: stFwd.gaps[i] ?? 0,
   }));
+  const stripBwd: HeadwayStripSegment[] = bwdDepsTyped.map((item, i) => ({
+    patternId: item.pid,
+    serviceClass: item.cls,
+    departure: item.dep,
+    gap: stBwd.gaps[i] ?? 0,
+  }));
 
   return {
     problemType: "P3",
@@ -963,6 +1132,7 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     turnaroundTime: kinF.turnaround,
     maxTph: ovTph,
     cv: stFwd.cv,
+    cvBwd: stBwd.cv,
     cycleOrHorizon: T,
     playbackWindow,
     stationDemandRates,
@@ -970,6 +1140,7 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     flows: [],
     trainRuns,
     headwayStrip: strip,
+    headwayStripBwd: stripBwd,
     clockMarkers: anchorDeps.map((a, i) => ({ label: `${a.cls === "full" ? "大交路" : "小交路"} #${i + 1}`, line: a.cls === "full" ? "A" : "B", direction: "+", minuteInCycle: a.dep, kind: a.cls === "full" ? "main_dep" : "ext_dep" })),
     stationOrder: fullPat.stops,
     extraMetrics: { overlapTph: Math.round(ovTph * 10) / 10, outerTph: Math.round(outTph * 10) / 10, cvBwd: Math.round(stBwd.cv * 1000) / 1000 },
@@ -982,10 +1153,12 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const junction = scenario.infrastructure.stations.find((s) => s.roles.includes("junction"))?.id ?? "S10";
   const juncWalk = parseTime(scenario.infrastructure.transfers?.find((t) => t.hub === junction)?.walk_time, 1);
 
-  // Ensure junction_turnback pattern is constructible if present in draft
   const tripsMap = draft.p4PatternTrips ?? {};
+  const autoDeps = autoStaggerP4Departures(scenario, T, tripsMap);
   const depsMap = draft.p4PatternDepartures ?? {};
   const layMap = draft.p4BranchLayovers ?? {};
+  const trunkTb = scenario.infrastructure.stations.find((s) => s.roles.includes("turnback") && !s.roles.includes("junction"))?.id;
+  const coreAnchor = trunkTb ?? "S0";
 
   const kinMap = new Map<string, PatternKinematics>();
   const byOrigin = new Map<string, [number, number][]>();
@@ -1000,7 +1173,7 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     const lEnd = layMap[pat.service_class];
     const kin = computePatternKinematics(scenario, pat, {}, undefined, lEnd);
     kinMap.set(pid, kin);
-    const deps = depsMap[pid] && depsMap[pid].length === cnt ? depsMap[pid] : Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
+    const deps = depsMap[pid] && depsMap[pid].length === cnt ? depsMap[pid] : autoDeps[pid] ?? Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
     const intervals = deps.map((d): [number, number] => [d, kin.turnaround]);
     nInd += exactPeriodicPooledFleet(T, intervals);
     const org = pat.stops[0];
@@ -1021,13 +1194,14 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const tripRecs: { pat: ServicePatternSpec; cmap: Map<string, [number, number]> }[] = [];
   const trainRuns: TrainRunLine[] = [];
   const coreDeps: { dep: number; pid: string; cls: string }[] = [];
+  const coreDepsBwd: { dep: number; pid: string; cls: string }[] = [];
   const juncFwd: number[] = [];
   const juncBwd: number[] = [];
 
   for (const pat of activePats) {
     const kin = kinMap.get(pat.id)!;
     const cnt = tripsMap[pat.id];
-    const deps = depsMap[pat.id] && depsMap[pat.id].length === cnt ? depsMap[pat.id] : Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
+    const deps = depsMap[pat.id] && depsMap[pat.id].length === cnt ? depsMap[pat.id] : autoDeps[pat.id] ?? Array.from({ length: cnt }, (_, i) => (i * T) / cnt);
     const startC = -Math.ceil(kin.turnaround / T);
     const endC = Math.ceil(playbackWindow / T) + 1;
     deps.forEach((d, idx) => {
@@ -1039,8 +1213,10 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
         bm.set(s, [st.bwd.arrival, st.bwd.departure]);
       }
       tripRecs.push({ pat, cmap: fm }, { pat, cmap: bm });
-      if (pat.stops[0] === "S0") {
-        coreDeps.push({ dep: posMod(d, T), pid: pat.id, cls: pat.service_class });
+      if (pat.stops.includes(coreAnchor) && pat.service_class !== "branch_shuttle") {
+        const sc = stationTimes(kin, coreAnchor, d);
+        coreDeps.push({ dep: posMod(sc.fwd.departure, T), pid: pat.id, cls: pat.service_class });
+        coreDepsBwd.push({ dep: posMod(sc.bwd.departure, T), pid: pat.id, cls: pat.service_class });
       }
       if (pat.stops.includes(junction) && pat.service_class !== "branch_shuttle") {
         const sj = stationTimes(kin, junction, d);
@@ -1061,7 +1237,9 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   }
 
   coreDeps.sort((a, b) => a.dep - b.dep);
+  coreDepsBwd.sort((a, b) => a.dep - b.dep);
   const stCore = evaluateHeadwayStats(T, coreDeps.map((x) => x.dep), draft.arrivalMode);
+  const stCoreBwd = evaluateHeadwayStats(T, coreDepsBwd.map((x) => x.dep), draft.arrivalMode);
   const stJF = evaluateHeadwayStats(T, juncFwd);
   const stJB = evaluateHeadwayStats(T, juncBwd);
   const minJuncH = parseTime(scenario.infrastructure.stations.find((s) => s.id === junction)?.junction_min_headway, 2);
@@ -1137,9 +1315,9 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
           ? "辅支线客流"
           : oi > 10 || di > 10
             ? "主支线客流"
-            : oi <= 6 && di <= 6
-              ? "干线核心段"
-              : "干线远郊段";
+            : oi >= 4 && oi <= 10 && di >= 4 && di <= 10
+              ? "干线核心段(S4-S10)"
+              : "干线外围段(S0-S4)";
     const acc = grpMap.get(gname) ?? { q: 0, gen: 0, wait: 0, xfer: 0 };
     acc.q += vol;
     acc.gen += vol * r.gen;
@@ -1162,11 +1340,17 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     departure: item.dep,
     gap: stCore.gaps[i] ?? 0,
   }));
+  const stripBwd: HeadwayStripSegment[] = coreDepsBwd.map((item, i) => ({
+    patternId: item.pid,
+    serviceClass: item.cls,
+    departure: item.dep,
+    gap: stCoreBwd.gaps[i] ?? 0,
+  }));
 
   const stationDemandRates: Record<string, number> = {};
   for (const s of scenario.infrastructure.stations) {
     const idx = Number(s.id.slice(1));
-    stationDemandRates[s.id] = idx <= 6 ? 1.8 : idx <= 10 ? 1.2 : idx <= 15 ? 1.0 : 0.6;
+    stationDemandRates[s.id] = idx >= 4 && idx <= 10 ? 1.8 : idx < 4 ? 0.9 : idx <= 15 ? 1.0 : 0.6;
   }
 
   return {
@@ -1184,6 +1368,7 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     fleetMax: maxFl,
     maxTph: (60 * coreDeps.length) / T,
     cv: stCore.cv,
+    cvBwd: stCoreBwd.cv,
     cycleOrHorizon: T,
     playbackWindow,
     stationDemandRates,
@@ -1191,8 +1376,9 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     flows: [],
     trainRuns,
     headwayStrip: strip,
+    headwayStripBwd: stripBwd,
     clockMarkers: coreDeps.map((c, i) => ({
-      label: `${c.cls === "branch_primary" ? "主支" : c.cls === "branch_secondary" ? "辅支" : c.cls === "trunk_core_short" ? "干线小交路" : "分叉区间"} #${i + 1}`,
+      label: `${c.cls === "branch_primary" ? "主支" : c.cls === "branch_secondary" ? "辅支" : c.cls === "trunk_core_short" ? "干线核心车" : "分叉区间"} #${i + 1}`,
       line: c.cls === "branch_primary" ? "A" : c.cls === "branch_secondary" ? "B" : "C",
       direction: "+",
       minuteInCycle: c.dep,
@@ -1271,6 +1457,29 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     { id: "A-末班", patternId: pat.id, serviceClass: "full", direction: "-", points: [...pat.stops].reverse().map((s) => ({ station: s, arrival: bwdMap.get(s)![0], departure: bwdMap.get(s)![1] })) },
   ];
 
+  const lastTrainCutoffByStation: Record<string, number> = {};
+  for (const s of pat.stops) {
+    const fDep = fwdMap.get(s)?.[1] ?? 0;
+    const bDep = bwdMap.get(s)?.[1] ?? 0;
+    lastTrainCutoffByStation[s] = Math.max(fDep, bDep);
+  }
+
+  const feederMarkers: ClockMarker[] = [];
+  for (const fl of scenario.demand.transfer_flows ?? []) {
+    const ext = extMap.get(fl.from_line === "A" ? fl.to_line : fl.from_line)!;
+    const calls = ext.last_departures ?? ext.hub_calls ?? [];
+    const call = calls.find((c) => c.station === fl.hub && c.direction === (fl.from_line === "A" ? fl.to_dir : fl.from_dir));
+    if (call) {
+      feederMarkers.push({
+        label: `${fl.hub}|${fl.from_line}${fl.from_dir}→${fl.to_line}${fl.to_dir}`,
+        line: fl.from_line,
+        direction: fl.to_dir,
+        minuteInCycle: parseTime(call.arrival_offset) + parseTime(fl.walk_time, 2),
+        kind: "ext_arr",
+      });
+    }
+  }
+
   return {
     problemType: "P5",
     feasible,
@@ -1290,11 +1499,13 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     totalWeight: total,
     cycleOrHorizon: curfew,
     playbackWindow: Math.max(curfew + 4, Math.ceil(Math.max(termF, termB) / 5) * 5),
-    groups: flows.map((f) => ({ name: `${f.hub} ${f.from}→${f.to}`, share: total > 0 ? f.weight / total : 0, meanWait: f.connected ? f.margin ?? 0 : 99, meanGeneralized: f.connected ? 0 : 1 })),
+    clockBaseMinute: 1380,
+    lastTrainCutoffByStation,
+    groups: flows.map((f) => ({ name: `${f.hub} ${f.from}→${f.to} (${f.weight}人)`, share: total > 0 ? f.weight / total : 0, meanWait: f.connected ? f.margin ?? 0 : 99, meanGeneralized: f.connected ? 0 : 1 })),
     flows,
     trainRuns,
     headwayStrip: [],
-    clockMarkers: [],
+    clockMarkers: feederMarkers,
     stationOrder: pat.stops,
     extraMetrics: { curfewSlack: Math.round(slack * 100) / 100, termArrFwd: Math.round(termF * 100) / 100, termArrBwd: Math.round(termB * 100) / 100 },
   };
@@ -1356,7 +1567,7 @@ function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     expHold += prob * hold;
     if (caught) catchP += prob;
     flows.push({
-      id: `S${idx + 1}(Δ=${delay})`,
+      id: delay === 0 ? `情景 ${idx + 1}（准点）` : `情景 ${idx + 1}（晚点 +${delay}m）`,
       hub: "S1",
       from: "A+",
       to: "B+",
@@ -1407,9 +1618,9 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const fullStops = localPat.stops;
   const expStops = draft.expressStops ?? scenario.service_plan.patterns.find((p) => p.service_class === "express")?.stops ?? fullStops;
   const expSet = new Set(expStops);
-  const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 20);
+  const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 60);
   const kExp = Math.max(0, Math.round(draft.kExpress ?? 0));
-  const kLoc = Math.max(1, Math.round(draft.kLocal ?? 2));
+  const kLoc = Math.max(1, Math.round(draft.kLocal ?? 8));
   const offExp = draft.expressOffset ?? 0;
   const ovDwell = draft.overtakeDwell ?? {};
   const skipSaving = parseTime(scenario.timetable.periodic?.skip_saving_per_stop, 1);
@@ -1418,22 +1629,27 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const segMap = new Map<string, number>();
   for (const s of scenario.infrastructure.segments) segMap.set(`${s.from}-${s.to}`, parseTime(s.min_run_fwd));
 
-  const locFwd = new Map<string, [number, number]>();
-  locFwd.set(fullStops[0], [0, 0]);
-  let t = 0;
-  for (let i = 0; i < fullStops.length - 1; i++) {
-    const u = fullStops[i];
-    const v = fullStops[i + 1];
-    t += segMap.get(`${u}-${v}`) ?? 3;
-    const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5) + (ovDwell[v] ?? 0);
-    locFwd.set(v, [t, t + dw]);
-    t += dw;
-  }
-  const locTot = locFwd.get(fullStops[fullStops.length - 1])![0];
+  const buildLocMap = (extraMap: Record<string, number>) => {
+    const m = new Map<string, [number, number]>();
+    m.set(fullStops[0], [0, 0]);
+    let t = 0;
+    for (let i = 0; i < fullStops.length - 1; i++) {
+      const u = fullStops[i];
+      const v = fullStops[i + 1];
+      t += segMap.get(`${u}-${v}`) ?? 3;
+      const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5) + (extraMap[v] ?? 0);
+      m.set(v, [t, t + dw]);
+      t += dw;
+    }
+    return { map: m, total: m.get(fullStops[fullStops.length - 1])![0] };
+  };
+
+  const locBase = buildLocMap({});
+  const locOv = buildLocMap(ovDwell);
 
   const expFwd = new Map<string, [number, number]>();
   expFwd.set(fullStops[0], [0, 0]);
-  t = 0;
+  let t = 0;
   for (let i = 0; i < fullStops.length - 1; i++) {
     const u = fullStops[i];
     const v = fullStops[i + 1];
@@ -1451,74 +1667,117 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   }
   const expTot = expFwd.get(fullStops[fullStops.length - 1])![0];
 
-  const locDeps = Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
+  const locDeps =
+    draft.localDepartures && draft.localDepartures.length === kLoc
+      ? [...draft.localDepartures].map((d) => posMod(d, T)).sort((a, b) => a - b)
+      : Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
   const expDeps = Array.from({ length: kExp }, (_, i) => posMod(offExp + (i * T) / kExp, T));
   const minH = Math.max(...scenario.infrastructure.segments.map((s) => parseTime(s.min_headway, 2)), 2);
   const ovStations = new Set(scenario.infrastructure.stations.filter((s) => s.roles.includes("overtaking")).map((s) => s.id));
   const ovClearList = Array.from(ovStations).map((id) => parseTime(stMap.get(id)?.overtaking_clear_time, minH));
   const clearT = ovClearList.length > 0 ? Math.max(...ovClearList) : minH;
 
+  const checkSingleLocal = (ld: number, locMap: Map<string, [number, number]>): { ok: boolean; overtook: boolean; reason?: string } => {
+    let overtook = false;
+    for (const ed of expDeps) {
+      for (const shift of [-T, 0, T]) {
+        const eds = ed + shift;
+        let prevGap = eds - ld;
+        if (Math.abs(prevGap) < minH - EPS) {
+          return { ok: false, overtook: false, reason: `始发站快慢车发车间隔 ${Math.abs(prevGap).toFixed(1)}m < 安全下限 ${minH}m` };
+        }
+        for (let i = 1; i < fullStops.length; i++) {
+          const st = fullStops[i];
+          const [la, ld2] = [ld + locMap.get(st)![0], ld + locMap.get(st)![1]];
+          const [ea, ed2] = [eds + expFwd.get(st)![0], eds + expFwd.get(st)![1]];
+          const gArr = ea - la;
+          const gDep = ed2 - ld2;
+          if ((prevGap > 0 && gArr < minH - EPS) || (prevGap < 0 && gArr > -minH + EPS)) {
+            return { ok: false, overtook: false, reason: `快车在 ${st} 站前追近慢车，到达间隔不足 ${minH}m` };
+          }
+          if (prevGap > 0 && gDep < 0) {
+            if (!ovStations.has(st)) {
+              return { ok: false, overtook: false, reason: `${st} 站无越行线，快车无法在此超越慢车` };
+            }
+            if (ea - la < clearT - EPS || ld2 - ed2 < clearT - EPS) {
+              return { ok: false, overtook: false, reason: `${st} 站越行待避不足（需前 ${clearT}m + 停 0.5m + 后 ${clearT}m = ${(2 * clearT + 0.5).toFixed(1)}m）` };
+            }
+            overtook = true;
+          } else if (prevGap < 0 && gDep > 0) {
+            return { ok: false, overtook: false, reason: `慢车在 ${st} 站反超快车，时刻冲突` };
+          } else if (Math.abs(gDep) < minH - EPS) {
+            return { ok: false, overtook: false, reason: `${st} 站快慢车离站间隔 ${Math.abs(gDep).toFixed(1)}m < 安全下限 ${minH}m` };
+          }
+          prevGap = gDep;
+        }
+      }
+    }
+    return { ok: true, overtook };
+  };
+
+  // Selective overtaking: only locals that need overtaking take extra dwell
+  const hasExtraDwell = Object.values(ovDwell).some((v) => v > EPS);
+  const locMaps: Map<string, [number, number]>[] = [];
+  const locTotals: number[] = [];
   let feasible = true;
   const infeasibilityReasons: string[] = [];
   let overtook = false;
-  if (kExp > 0 && kLoc > 0) {
-    outer: for (const ld of locDeps) {
-      for (const ed of expDeps) {
-        for (const shift of [-T, 0, T]) {
-          const eds = ed + shift;
-          let prevGap = eds - ld;
-          if (Math.abs(prevGap) < minH - EPS) {
-            feasible = false;
-            infeasibilityReasons.push(`始发站快慢车发车间隔 ${Math.abs(prevGap).toFixed(1)}m < 安全下限 ${minH}m`);
-            break outer;
-          }
-          for (let i = 1; i < fullStops.length; i++) {
-            const st = fullStops[i];
-            const [la, ld2] = [ld + locFwd.get(st)![0], ld + locFwd.get(st)![1]];
-            const [ea, ed2] = [eds + expFwd.get(st)![0], eds + expFwd.get(st)![1]];
-            const gArr = ea - la;
-            const gDep = ed2 - ld2;
-            if ((prevGap > 0 && gArr < minH - EPS) || (prevGap < 0 && gArr > -minH + EPS)) {
-              feasible = false;
-              infeasibilityReasons.push(`快车在 ${st} 站前追近慢车，到达间隔不足 ${minH}m`);
-              break outer;
-            }
-            if (prevGap > 0 && gDep < 0) {
-              if (!ovStations.has(st)) {
-                feasible = false;
-                infeasibilityReasons.push(`${st} 站无越行线，快车无法在此超越慢车`);
-                break outer;
-              }
-              if (ea - la < clearT - EPS || ld2 - ed2 < clearT - EPS) {
-                feasible = false;
-                infeasibilityReasons.push(`${st} 站越行待避时间不足，需加大慢车停站待避`);
-                break outer;
-              }
-              overtook = true;
-            } else if (prevGap < 0 && gDep > 0) {
-              feasible = false;
-              infeasibilityReasons.push(`慢车在 ${st} 站反超快车，时刻冲突`);
-              break outer;
-            } else if (Math.abs(gDep) < minH - EPS) {
-              feasible = false;
-              infeasibilityReasons.push(`${st} 站快慢车离站间隔 ${Math.abs(gDep).toFixed(1)}m < 安全下限 ${minH}m`);
-              break outer;
-            }
-            prevGap = gDep;
-          }
+
+  for (const ld of locDeps) {
+    if (kExp > 0 && hasExtraDwell) {
+      const plain = checkSingleLocal(ld, locBase.map);
+      if (plain.ok) {
+        locMaps.push(locBase.map);
+        locTotals.push(locBase.total);
+        if (plain.overtook) overtook = true;
+      } else {
+        const ovRes = checkSingleLocal(ld, locOv.map);
+        locMaps.push(locOv.map);
+        locTotals.push(locOv.total);
+        if (!ovRes.ok) {
+          feasible = false;
+          if (ovRes.reason && !infeasibilityReasons.includes(ovRes.reason)) infeasibilityReasons.push(ovRes.reason);
         }
+        if (ovRes.overtook) overtook = true;
+      }
+    } else {
+      const chosen = hasExtraDwell ? locOv : locBase;
+      locMaps.push(chosen.map);
+      locTotals.push(chosen.total);
+      if (kExp > 0) {
+        const res = checkSingleLocal(ld, chosen.map);
+        if (!res.ok) {
+          feasible = false;
+          if (res.reason && !infeasibilityReasons.includes(res.reason)) infeasibilityReasons.push(res.reason);
+        }
+        if (res.overtook) overtook = true;
       }
     }
   }
 
-  const tb0 = parseTime(stMap.get(fullStops[0])?.min_turnback, 5);
-  const tb1 = parseTime(stMap.get(fullStops[fullStops.length - 1])?.min_turnback, 5);
-  const cLoc = 2 * locTot + tb0 + tb1;
+  // Local headway & max local wait check
+  const locStats = evaluateHeadwayStats(T, locDeps, draft.arrivalMode);
+  const maxLocalGap = locStats.gaps.length > 0 ? Math.max(...locStats.gaps) : T;
+  const minLocalGap = locStats.gaps.length > 0 ? Math.min(...locStats.gaps) : T;
+  if (minLocalGap < minH - EPS) {
+    feasible = false;
+    infeasibilityReasons.push(`相邻慢车发车间隔 ${minLocalGap.toFixed(1)}m < 安全下限 ${minH}m`);
+  }
+  const maxWaitLim = draft.maxLocalWait ?? parseTime(scenario.optimization.constraints?.max_local_wait ?? scenario.timetable.periodic?.max_local_wait, 12);
+  if (maxLocalGap > maxWaitLim + EPS) {
+    feasible = false;
+    infeasibilityReasons.push(`小站慢车最大间隔 ${maxLocalGap.toFixed(1)}m 超过上限 ${maxWaitLim}m`);
+  }
+
+  const tb0 = parseTime(stMap.get(fullStops[0])?.min_turnback, 4);
+  const tb1 = parseTime(stMap.get(fullStops[fullStops.length - 1])?.min_turnback, 4);
   const cExp = 2 * expTot + tb0 + tb1;
-  const nLoc = exactPeriodicPooledFleet(T, locDeps.map((d) => [d, cLoc]));
-  const nExp = kExp > 0 ? exactPeriodicPooledFleet(T, expDeps.map((d) => [d, cExp])) : 0;
+  const locIntervals: [number, number][] = locDeps.map((d, i) => [d, 2 * locTotals[i] + tb0 + tb1]);
+  const expIntervals: [number, number][] = expDeps.map((d) => [d, cExp]);
+  const nLoc = exactPeriodicPooledFleet(T, locIntervals);
+  const nExp = kExp > 0 ? exactPeriodicPooledFleet(T, expIntervals) : 0;
   const nInd = nLoc + nExp;
-  const nPool = exactPeriodicPooledFleet(T, [...locDeps.map((d): [number, number] => [d, cLoc]), ...expDeps.map((d): [number, number] => [d, cExp])]);
+  const nPool = exactPeriodicPooledFleet(T, [...locIntervals, ...expIntervals]);
   const activeFl = draft.sharedPool ? nPool : nInd;
   const maxFl = scenario.service_plan.fleet?.max_trains;
   if (maxFl !== undefined && activeFl > maxFl) {
@@ -1529,7 +1788,10 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
   const wRide = parseTime(scenario.optimization.weights?.ride, 1);
 
-  const acc = { exp: { q: 0, gen: 0, wait: 0, ride: 0 }, loc: { q: 0, gen: 0, wait: 0, ride: 0 } };
+  const acc = {
+    exp: { q: 0, gen: 0, wait: 0, ride: 0, p90: 0, maxW: 0 },
+    loc: { q: 0, gen: 0, wait: 0, ride: 0, p90: 0, maxW: 0 },
+  };
   for (const blk of scenario.demand.od_blocks ?? []) {
     const vol = parseTime(blk.rate) * (parseTime(blk.t_end) - parseTime(blk.t_start, 0));
     if (vol <= 0 || blk.origin === blk.dest) continue;
@@ -1537,19 +1799,25 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     const id = fullStops.indexOf(blk.dest);
     const [oSt, dSt] = id > io ? [blk.origin, blk.dest] : [blk.dest, blk.origin];
     const direct: ServiceOpt[] = [];
-    const rLoc = locFwd.get(dSt)![0] - locFwd.get(oSt)![1];
-    for (const ld of locDeps) direct.push({ dep: posMod(ld + locFwd.get(oSt)![1], T), fixedCost: wRide * rLoc, isTransfer: false, ride: rLoc, transferWait: 0 });
+    locDeps.forEach((ld, li) => {
+      const lm = locMaps[li];
+      const rLoc = lm.get(dSt)![0] - lm.get(oSt)![1];
+      direct.push({ dep: posMod(ld + lm.get(oSt)![1], T), fixedCost: wRide * rLoc, isTransfer: false, ride: rLoc, transferWait: 0 });
+    });
     const expOk = kExp > 0 && expSet.has(oSt) && expSet.has(dSt);
     if (expOk) {
       const rExp = expFwd.get(dSt)![0] - expFwd.get(oSt)![1];
       for (const ed of expDeps) direct.push({ dep: posMod(ed + expFwd.get(oSt)![1], T), fixedCost: wRide * rExp, isTransfer: false, ride: rExp, transferWait: 0 });
     }
     const r = evalOdChoice(T, direct, [], wWait, draft.arrivalMode, false);
+    const hsOd = evaluateHeadwayStats(T, direct.map((o) => o.dep), draft.arrivalMode);
     const g = expOk ? acc.exp : acc.loc;
     g.q += vol;
     g.gen += vol * r.gen;
     g.wait += vol * r.wait;
     g.ride += vol * r.ride;
+    g.p90 += vol * hsOd.p90Wait;
+    g.maxW = Math.max(g.maxW, hsOd.maxWait);
   }
 
   const totQ = acc.exp.q + acc.loc.q;
@@ -1558,19 +1826,62 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
 
   const playbackWindow = 60;
   const trainRuns: TrainRunLine[] = [];
-  const startC = -Math.ceil(locTot / T);
+  const maxDur = Math.max(...locTotals, expTot, 10);
+  const startC = -Math.ceil((2 * maxDur + tb0 + tb1) / T);
   const endC = Math.ceil(playbackWindow / T) + 1;
+  const revStops = [...fullStops].reverse();
+
   for (let c = startC; c <= endC; c++) {
     locDeps.forEach((d, idx) => {
+      const lm = locMaps[idx];
+      const lTot = locTotals[idx];
       const t0 = d + c * T;
-      if (t0 + locTot >= 0 && t0 <= playbackWindow) {
-        trainRuns.push({ id: `L+${c}_${idx}`, patternId: localPat.id, serviceClass: "local", direction: "+", points: fullStops.map((s) => ({ station: s, arrival: t0 + locFwd.get(s)![0], departure: t0 + locFwd.get(s)![1] })) });
+      if (t0 + lTot >= 0 && t0 <= playbackWindow) {
+        trainRuns.push({
+          id: `L+${c}_${idx}`,
+          patternId: localPat.id,
+          serviceClass: "local",
+          direction: "+",
+          points: fullStops.map((s) => ({ station: s, arrival: t0 + lm.get(s)![0], departure: t0 + lm.get(s)![1] })),
+        });
+      }
+      const tb = t0 + lTot + tb1;
+      if (tb + lTot >= 0 && tb <= playbackWindow) {
+        trainRuns.push({
+          id: `L-${c}_${idx}`,
+          patternId: localPat.id,
+          serviceClass: "local",
+          direction: "-",
+          points: revStops.map((s) => {
+            const [fa, fd] = lm.get(s)!;
+            return { station: s, arrival: tb + (lTot - fd), departure: tb + (lTot - fa) };
+          }),
+        });
       }
     });
     expDeps.forEach((d, idx) => {
       const t0 = d + c * T;
       if (t0 + expTot >= 0 && t0 <= playbackWindow) {
-        trainRuns.push({ id: `E+${c}_${idx}`, patternId: "express", serviceClass: "express", direction: "+", points: fullStops.map((s) => ({ station: s, arrival: t0 + expFwd.get(s)![0], departure: t0 + expFwd.get(s)![1] })) });
+        trainRuns.push({
+          id: `E+${c}_${idx}`,
+          patternId: "express",
+          serviceClass: "express",
+          direction: "+",
+          points: fullStops.map((s) => ({ station: s, arrival: t0 + expFwd.get(s)![0], departure: t0 + expFwd.get(s)![1] })),
+        });
+      }
+      const tb = t0 + expTot + tb1;
+      if (tb + expTot >= 0 && tb <= playbackWindow) {
+        trainRuns.push({
+          id: `E-${c}_${idx}`,
+          patternId: "express",
+          serviceClass: "express",
+          direction: "-",
+          points: revStops.map((s) => {
+            const [fa, fd] = expFwd.get(s)!;
+            return { station: s, arrival: tb + (expTot - fd), departure: tb + (expTot - fa) };
+          }),
+        });
       }
     });
   }
@@ -1604,14 +1915,14 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     playbackWindow,
     stationDemandRates,
     groups: [
-      ...(acc.exp.q > 0 ? [{ name: "快车直达大站客流", share: acc.exp.q / totQ, meanWait: acc.exp.wait / acc.exp.q, meanRide: acc.exp.ride / acc.exp.q, meanGeneralized: acc.exp.gen / acc.exp.q }] : []),
-      ...(acc.loc.q > 0 ? [{ name: "慢车小站客流", share: acc.loc.q / totQ, meanWait: acc.loc.wait / acc.loc.q, meanRide: acc.loc.ride / acc.loc.q, meanGeneralized: acc.loc.gen / acc.loc.q }] : []),
+      ...(acc.exp.q > 0 ? [{ name: "快车直达大站客流", share: acc.exp.q / totQ, meanWait: acc.exp.wait / acc.exp.q, p90Wait: acc.exp.p90 / acc.exp.q, maxWait: acc.exp.maxW, meanRide: acc.exp.ride / acc.exp.q, meanGeneralized: acc.exp.gen / acc.exp.q }] : []),
+      ...(acc.loc.q > 0 ? [{ name: "慢车小站客流", share: acc.loc.q / totQ, meanWait: acc.loc.wait / acc.loc.q, p90Wait: acc.loc.p90 / acc.loc.q, maxWait: acc.loc.maxW, meanRide: acc.loc.ride / acc.loc.q, meanGeneralized: acc.loc.gen / acc.loc.q }] : []),
     ],
     flows: [],
     trainRuns,
     headwayStrip: allDeps.map((d, i) => ({ patternId: d.pid, serviceClass: d.cls, departure: d.dep, gap: hs.gaps[i] ?? 0 })),
-    clockMarkers: allDeps.map((d, i) => ({ label: `${d.cls === "express" ? "快车" : "慢车"} #${i + 1}`, line: d.cls === "express" ? "B" : "A", direction: "+", minuteInCycle: d.dep, kind: d.cls === "express" ? "ext_dep" : "main_dep" })),
+    clockMarkers: allDeps.slice(0, 12).map((d, i) => ({ label: `${d.cls === "express" ? "快车" : "慢车"} #${i + 1}`, line: d.cls === "express" ? "B" : "A", direction: "+", minuteInCycle: d.dep, kind: d.cls === "express" ? "ext_dep" : "main_dep" })),
     stationOrder: fullStops,
-    extraMetrics: { localRunTime: locTot, expressRunTime: expTot, overtaking: overtook ? "发生物理越行" : "无越行" },
+    extraMetrics: { localRunTime: Math.max(...locTotals, 0), expressRunTime: expTot, maxLocalGap: Math.round(maxLocalGap * 10) / 10, overtaking: overtook ? "发生物理越行" : "无越行" },
   };
 }

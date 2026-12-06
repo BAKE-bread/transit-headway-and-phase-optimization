@@ -26,11 +26,13 @@ export const DataTableView: React.FC<Props> = ({ scenario, evalOut }) => {
             <thead>
               <tr className="border-b border-[#ccd8d1] bg-[#e9f2ec] text-[#172822]">
                 <th className="px-2.5 py-2">客流群体</th>
-                <th className="px-2.5 py-2 text-right">占比</th>
-                <th className="px-2.5 py-2 text-right">{pt === "P5" ? "接续余量 (min)" : "平均候车 (min)"}</th>
-                <th className="px-2.5 py-2 text-right">90% 分位等待</th>
-                <th className="px-2.5 py-2 text-right">最长等待</th>
-                <th className="px-2.5 py-2 text-right">{pt === "P6" ? "期望代价" : "综合耗时"}</th>
+                <th className="px-2.5 py-2 text-right">{pt === "P6" || pt === "P2" ? "代价占比" : "客流占比"}</th>
+                <th className="px-2.5 py-2 text-right">
+                  {pt === "P5" ? "接续状态" : pt === "P6" ? "平均延误/等待 (min)" : "平均候车 (min)"}
+                </th>
+                {pt !== "P5" && pt !== "P6" && <th className="px-2.5 py-2 text-right">90% 分位等待</th>}
+                {pt !== "P5" && pt !== "P6" && <th className="px-2.5 py-2 text-right">最长等待</th>}
+                {pt !== "P5" && <th className="px-2.5 py-2 text-right">{pt === "P6" || pt === "P2" ? "分项代价" : "人均综合耗时"}</th>}
               </tr>
             </thead>
             <tbody>
@@ -38,10 +40,22 @@ export const DataTableView: React.FC<Props> = ({ scenario, evalOut }) => {
                 <tr key={i} className="border-b border-[#edf2ee]">
                   <td className="px-2.5 py-1.5 font-medium text-[#172822]">{g.name}</td>
                   <td className="px-2.5 py-1.5 text-right">{(g.share * 100).toFixed(1)}%</td>
-                  <td className="px-2.5 py-1.5 text-right">{g.meanWait < 90 ? g.meanWait.toFixed(2) : "未接上"}</td>
-                  <td className="px-2.5 py-1.5 text-right">{g.p90Wait !== undefined ? g.p90Wait.toFixed(2) : "—"}</td>
-                  <td className="px-2.5 py-1.5 text-right">{g.maxWait !== undefined ? g.maxWait.toFixed(2) : "—"}</td>
-                  <td className="px-2.5 py-1.5 text-right font-semibold">{g.meanGeneralized.toFixed(2)}</td>
+                  <td className="px-2.5 py-1.5 text-right">
+                    {pt === "P5"
+                      ? g.meanWait < 90
+                        ? g.meanWait < 0.05
+                          ? "刚好赶上"
+                          : `提前充裕 ${g.meanWait.toFixed(1)}m`
+                        : "未接上"
+                      : g.meanWait.toFixed(2)}
+                  </td>
+                  {pt !== "P5" && pt !== "P6" && (
+                    <td className="px-2.5 py-1.5 text-right">{g.p90Wait !== undefined ? g.p90Wait.toFixed(2) : "—"}</td>
+                  )}
+                  {pt !== "P5" && pt !== "P6" && (
+                    <td className="px-2.5 py-1.5 text-right">{g.maxWait !== undefined ? g.maxWait.toFixed(2) : "—"}</td>
+                  )}
+                  {pt !== "P5" && <td className="px-2.5 py-1.5 text-right font-semibold">{g.meanGeneralized.toFixed(2)}</td>}
                 </tr>
               ))}
             </tbody>

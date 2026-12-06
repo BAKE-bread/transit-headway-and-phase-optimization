@@ -3,7 +3,7 @@ import { bridge, WEB_CATALOG } from "../bridge/client";
 import { defaultDraftFromBundle } from "../evaluator/core";
 import type { DraftControls, EvalOutput, OperatingScenario, ScenarioBundle } from "../evaluator/types";
 
-const STORAGE_KEY = "transit_opt_personal_bests_v2";
+const STORAGE_KEY = "transit_opt_personal_bests_v3";
 
 function loadPersonalBests(): Record<string, number> {
   try {
@@ -18,7 +18,7 @@ function savePersonalBests(rec: Record<string, number>): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rec));
   } catch {
-    // Ignore storage quota errors in restricted environments
+    // Ignore storage quota errors
   }
 }
 
@@ -28,11 +28,6 @@ export interface PinnedSnapshot {
   output: EvalOutput;
 }
 
-/**
- * Pick a clean, strictly feasible initial draft that showcases interactive elements immediately.
- * For P3 and P7 where pure-baseline hides short-turn/express runs, start with an active (non-optimal)
- * multi-pattern schedule if feasible, while "恢复默认" still resets to the pure baseline.
- */
 function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
   const scen = bundle.scenario;
   const pt = scen.meta.problem_type;
@@ -54,8 +49,8 @@ function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
   if (pt === "P7" && (base.kExpress ?? 0) === 0) {
     const opt = defaultDraftFromBundle(scen, bundle.optimal);
     if ((opt.kExpress ?? 0) > 0) {
-      const T = opt.cyclePeriod ?? 20;
-      for (const delta of [1.5, -1.5, 1, -1, 0.5]) {
+      const T = opt.cyclePeriod ?? 60;
+      for (const delta of [2, -2, 1.5, -1.5, 1]) {
         const cand: DraftControls = {
           ...opt,
           expressOffset: (((opt.expressOffset ?? 0) + delta) % T + T) % T,
@@ -66,6 +61,21 @@ function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
     }
   }
   return base;
+}
+
+/** Re-evaluate reference optimal under active Overlay B / sharedPool flags so distance-to-optimal stays exact. */
+function evalOptimalUnderToggles(
+  scenario: OperatingScenario,
+  baseOptDraft: DraftControls,
+  curDraft: DraftControls,
+): EvalOutput {
+  const synced: DraftControls = {
+    ...baseOptDraft,
+    arrivalMode: curDraft.arrivalMode,
+    allowBranchTransfer: curDraft.allowBranchTransfer,
+    sharedPool: curDraft.sharedPool,
+  };
+  return bridge.evalSync(scenario, synced);
 }
 
 interface AppState {
@@ -91,6 +101,7 @@ interface AppState {
   updateDraft: (patch: Partial<DraftControls>, recordHistory?: boolean) => void;
   undoDraft: () => void;
   applyOptimal: () => void;
+  applyOptimalForCurrentHeadway: () => void;
   applyBaseline: () => void;
   pinSnapshot: () => void;
   clearSnapshot: () => void;
@@ -99,6 +110,7 @@ interface AppState {
   setActiveTab: (tab: AppState["activeTab"]) => void;
   setSimTime: (t: number) => void;
   togglePlaying: () => void;
+  setPlaying: (v: boolean) => void;
   setSpeed: (s: number) => void;
   setShowCompareModal: (v: boolean) => void;
   setSelectedRuleId: (id: string | null) => void;
@@ -119,12 +131,13 @@ function updateBestRecord(
   out: EvalOutput,
 ): Record<string, number> {
   if (!out.feasible) return bests;
+  const rounded = Math.round(out.primaryMetricValue * 100) / 100;
   const prev = bests[id];
   const improved =
     prev === undefined ||
-    (out.lowerIsBetter ? out.primaryMetricValue < prev - 1e-6 : out.primaryMetricValue > prev + 1e-6);
+    (out.lowerIsBetter ? rounded < prev - 1e-6 : rounded > prev + 1e-6);
   if (!improved) return bests;
-  const next = { ...bests, [id]: Math.round(out.primaryMetricValue * 1000) / 1000 };
+  const next = { ...bests, [id]: rounded };
   savePersonalBests(next);
   return next;
 }
@@ -190,11 +203,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const st = get();
     const nextDraft: DraftControls = { ...st.draft, ...patch };
     const out = bridge.evalSync(st.scenario, nextDraft);
+    const togglesChanged =
+      nextDraft.arrivalMode !== st.draft.arrivalMode ||
+      nextDraft.allowBranchTransfer !== st.draft.allowBranchTransfer ||
+      nextDraft.sharedPool !== st.draft.sharedPool;
+    const nextOptOut = togglesChanged
+      ? evalOptimalUnderToggles(st.scenario, st.optimalDraft, nextDraft)
+      : st.optimalOutput;
     const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
     set({
       draft: nextDraft,
       history: recordHistory ? [...st.history.slice(-24), st.draft] : st.history,
       evalOutput: out,
+      optimalOutput: nextOptOut,
       personalBests: nextBests,
     });
   },
@@ -204,14 +225,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (st.history.length === 0) return;
     const prev = st.history[st.history.length - 1];
     const out = bridge.evalSync(st.scenario, prev);
-    set({ draft: prev, history: st.history.slice(0, -1), evalOutput: out });
+    const nextOptOut = evalOptimalUnderToggles(st.scenario, st.optimalDraft, prev);
+    set({ draft: prev, history: st.history.slice(0, -1), evalOutput: out, optimalOutput: nextOptOut });
   },
 
   applyOptimal: () => {
     const st = get();
     const b = bridge.loadBundle(st.scenarioId);
-    const dOpt = {
+    const dOpt: DraftControls = {
       ...defaultDraftFromBundle(st.scenario, b.optimal),
+      arrivalMode: st.draft.arrivalMode,
+      allowBranchTransfer: st.draft.allowBranchTransfer,
+      sharedPool: st.draft.sharedPool,
+    };
+    const out = bridge.evalSync(st.scenario, dOpt);
+    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
+    set({ draft: dOpt, history: [...st.history.slice(-24), st.draft], evalOutput: out, optimalOutput: out, personalBests: nextBests });
+  },
+
+  applyOptimalForCurrentHeadway: () => {
+    const st = get();
+    const b = bridge.loadBundle(st.scenarioId);
+    const hKey = String(st.draft.mainHeadway ?? 10);
+    const targetSrc = b.optimal_by_headway?.[hKey] ?? b.optimal;
+    const dOpt: DraftControls = {
+      ...defaultDraftFromBundle(st.scenario, targetSrc),
       arrivalMode: st.draft.arrivalMode,
       allowBranchTransfer: st.draft.allowBranchTransfer,
       sharedPool: st.draft.sharedPool,
@@ -224,9 +262,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyBaseline: () => {
     const st = get();
     const b = bridge.loadBundle(st.scenarioId);
-    const dBase = defaultDraftFromBundle(st.scenario, b.baseline);
-    const out = bridge.evalSync(st.scenario, dBase);
-    set({ draft: dBase, history: [...st.history.slice(-24), st.draft], evalOutput: out });
+    const dInit = buildInitialDraft(b);
+    const out = bridge.evalSync(st.scenario, dInit);
+    const nextOptOut = evalOptimalUnderToggles(st.scenario, st.optimalDraft, dInit);
+    set({ draft: dInit, history: [...st.history.slice(-24), st.draft], evalOutput: out, optimalOutput: nextOptOut });
   },
 
   pinSnapshot: () => {
@@ -262,6 +301,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSimTime: (t) => set({ simTime: t }),
   togglePlaying: () => set((s) => ({ playing: !s.playing })),
+  setPlaying: (v) => set({ playing: v }),
   setSpeed: (s) => set({ speed: s }),
   setShowCompareModal: (v) => set({ showCompareModal: v }),
   setSelectedRuleId: (id) => set({ selectedRuleId: id }),

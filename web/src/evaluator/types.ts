@@ -166,6 +166,7 @@ export interface DraftControls {
   // P5
   depFwd?: number;
   depBwd?: number;
+  p5Symmetric?: boolean;
   extraHoldsFwd?: Record<string, number>;
   extraHoldsBwd?: Record<string, number>;
   curfew?: number;
@@ -178,6 +179,8 @@ export interface DraftControls {
   expressStops?: string[];
   expressOffset?: number;
   overtakeDwell?: Record<string, number>;
+  localDepartures?: number[];
+  maxLocalWait?: number;
 }
 
 export interface TrainRunPoint {
@@ -249,6 +252,7 @@ export interface EvalOutput {
   turnaroundTime?: number;
   maxTph: number;
   cv: number;
+  cvBwd?: number;
   catchProbability?: number;
   expectedHold?: number;
   reachRate?: number;
@@ -257,12 +261,16 @@ export interface EvalOutput {
   overtakingOccurred?: boolean;
   cycleOrHorizon: number;
   playbackWindow: number;
+  clockBaseMinute?: number;
   demandProfile?: { tStart: number; tEnd: number; rate: number }[];
+  demandBlocksByStation?: Record<string, { tStart: number; tEnd: number; rate: number }[]>;
   stationDemandRates?: Record<string, number>;
+  lastTrainCutoffByStation?: Record<string, number>;
   groups: GroupBreakdownRow[];
   flows: FlowWaitRow[];
   trainRuns: TrainRunLine[];
   headwayStrip: HeadwayStripSegment[];
+  headwayStripBwd?: HeadwayStripSegment[];
   clockMarkers: ClockMarker[];
   stationOrder: string[];
   extraMetrics: Record<string, number | string>;
@@ -302,6 +310,7 @@ export interface ScenarioBundle {
   scenario: OperatingScenario;
   baseline: Record<string, any>;
   optimal: Record<string, any>;
+  optimal_by_headway?: Record<string, Record<string, any>>;
   frontier: { x: number; y: number; label: string }[];
   frontier_axes: { x: string; y: string };
   drivers: Record<string, number>;

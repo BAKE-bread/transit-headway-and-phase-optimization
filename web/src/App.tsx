@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect } from "react";
-import { Play, Pause } from "lucide-react";
+import { Play, Pause, AlertTriangle } from "lucide-react";
 import { bridge } from "./bridge/client";
 import { useAppStore } from "./store/useAppStore";
 import { ScenarioSidebar, SCENARIO_META } from "./components/ScenarioSidebar";
@@ -17,7 +17,6 @@ const LazySpaceTimeCube = React.lazy(() => import("./views/SpaceTimeCubeView"));
 export const App: React.FC = () => {
   const st = useAppStore();
 
-  // Continuous animation loop across full operating diagram playbackWindow (respects prefers-reduced-motion)
   useEffect(() => {
     if (!st.playing) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -58,7 +57,7 @@ export const App: React.FC = () => {
         {t("app.skipToMain")}
       </a>
 
-      {/* Clean Minimal Header (no redundant subtitle, no engineering badges) */}
+      {/* Minimal Header */}
       <header className="border-b-4 border-[#367e65] bg-[#12372e] text-white">
         <div className="mx-auto flex max-w-[1480px] items-center justify-between px-4 py-3">
           <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t("app.title")}</h1>
@@ -66,17 +65,29 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main 3-column workspace */}
-      <main id="main-workspace" className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 xl:grid-cols-[232px_minmax(0,1fr)_310px]">
-        {/* Left: Scenario Library (compact top select on <1280px) */}
+      <main id="main-workspace" className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 xl:grid-cols-[232px_minmax(0,1fr)_316px]">
         <ScenarioSidebar activeId={st.scenarioId} onSelect={st.selectScenario} />
 
-        {/* Center: Concise Goal Bar + Tabs + Views */}
+        {/* Center: Goal Bar + Prominent Conflict Alert + Tabs + Views */}
         <div className="min-w-0 space-y-3">
           {meta && (
             <div className="rounded-xl border border-[#ccd8d1] bg-white px-3.5 py-2.5">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-sm font-bold text-[#124f40]">{meta.title}</span>
                 <span className="text-xs text-[#2f453c]">{meta.goal}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Prominent Top Constraint Conflict Banner (impossible to miss on any screen size!) */}
+          {!st.evalOutput.feasible && (
+            <div role="alert" className="flex items-start gap-2.5 rounded-xl border-2 border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              <div className="space-y-0.5">
+                <div className="font-bold">存在约束冲突</div>
+                {st.evalOutput.infeasibilityReasons.map((reason, i) => (
+                  <div key={i}>{reason}</div>
+                ))}
               </div>
             </div>
           )}
@@ -99,7 +110,6 @@ export const App: React.FC = () => {
               ))}
             </div>
 
-            {/* Playback Controls (shown when overview animation is active) */}
             {supportsOverview && st.activeTab === "overview" && (
               <div className="flex items-center gap-2 text-xs">
                 <button
@@ -133,6 +143,7 @@ export const App: React.FC = () => {
                 evalOut={st.evalOutput}
                 simTime={st.simTime}
                 onSeekTime={st.setSimTime}
+                onPauseForScrub={() => st.setPlaying(false)}
               />
               <OperatingDiagramView
                 scenario={st.scenario}
@@ -190,6 +201,7 @@ export const App: React.FC = () => {
           onUpdateDraft={st.updateDraft}
           onUndo={st.undoDraft}
           onApplyOptimal={st.applyOptimal}
+          onApplyOptimalForHeadway={st.applyOptimalForCurrentHeadway}
           onApplyBaseline={st.applyBaseline}
           onPinSnapshot={st.pinSnapshot}
           onClearSnapshot={st.clearSnapshot}
@@ -199,7 +211,6 @@ export const App: React.FC = () => {
         />
       </main>
 
-      {/* Plain-Language Comparison Modal */}
       {st.showCompareModal && (
         <ComparisonModal
           scenario={st.scenario}

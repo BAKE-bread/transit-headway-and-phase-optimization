@@ -117,11 +117,10 @@ class P4YBranchSolverTests(unittest.TestCase):
         self.assertTrue(all(x.min_junction_gap_fwd >= Fraction(2) and x.min_junction_gap_bwd >= Fraction(2) for x in r1.fleet_frontier))
         self.assertTrue(all(x.min_junction_gap_fwd >= Fraction(2) and x.min_junction_gap_bwd >= Fraction(2) for x in r2.fleet_frontier))
 
-        # Mode II unlocks main_plus_branch_shuttle at N=20..21 and beats Mode I at N=21
-        m1_at_21 = next(x for x in r1.fleet_frontier if x.fleet.active_fleet == 21)
-        m2_at_21 = next(x for x in r2.fleet_frontier if x.fleet.active_fleet == 21)
-        self.assertEqual(m2_at_21.regime_label, "main_plus_branch_shuttle")
-        self.assertLess(m2_at_21.mean_generalized, m1_at_21.mean_generalized)
+        # Mode II unlocks main_plus_branch_shuttle and strictly beats Mode I overall (CR-006 S4-S10 core)
+        self.assertTrue(any(x.regime_label == "main_plus_branch_shuttle" for x in r2.fleet_frontier))
+        self.assertEqual(r2.best.regime_label, "main_plus_branch_shuttle")
+        self.assertLess(r2.best.mean_generalized, r1.best.mean_generalized)
 
     def test_p4_shuttle_plan_matches_independent_event_sim(self) -> None:
         s2 = OperatingScenario.from_file(ROOT / "scenarios" / "benchmarks" / "p4_y_branch_mode2.json")
