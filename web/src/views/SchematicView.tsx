@@ -161,20 +161,16 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
     return out;
   }, [evalOut.trainRuns, simTime, coords]);
 
-  // P5 directional waiting queue: + upbound train ONLY clears + platform; - downbound train ONLY clears - platform!
+  // P5 directional waiting queue: once the last train in that direction arrives, passengers board & platform stays permanently cleared (zero flicker!)
   const stationQueueP5Dir = (stId: string, dir: "+" | "-"): { count: number; color: string; closed: boolean } => {
     const dirCutoff = dir === "+" ? evalOut.p5DirectionalCutoffs?.[stId]?.fwd : evalOut.p5DirectionalCutoffs?.[stId]?.bwd;
     if (dirCutoff === undefined) return { count: 0, color: "#94a3b8", closed: true };
-    if (simTime > dirCutoff + 0.1) return { count: 0, color: "#94a3b8", closed: true };
-
     const passages = stationPassagesByDir.get(`${stId}|${dir}`) ?? [];
-    for (const ps of passages) {
-      if (simTime >= ps.arr - 0.12 && simTime <= ps.dep + 0.08) {
-        return { count: 0, color: "#15803d", closed: false };
-      }
-    }
+    const firstArr = passages.length > 0 ? passages[0].arr : dirCutoff;
+    if (simTime >= firstArr - 0.1) return { count: 0, color: "#94a3b8", closed: true };
+
     const elapsed = Math.max(0, simTime);
-    const refGap = Math.max(6, Math.min(14, dirCutoff * 0.65));
+    const refGap = Math.max(6, Math.min(14, firstArr * 0.65));
     const clamped = Math.min(1.15, elapsed / refGap);
     const count = clamped < 0.08 ? 0 : Math.max(1, Math.min(4, Math.round(clamped * 3.8)));
     const color = clamped < 0.36 ? "#15803d" : clamped < 0.72 ? "#d97706" : "#b91c1c";

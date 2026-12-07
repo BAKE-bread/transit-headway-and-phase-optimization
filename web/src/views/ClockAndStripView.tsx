@@ -116,17 +116,21 @@ export const ClockAndStripView: React.FC<Props> = ({
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
   }, [draft.cyclePeriod, draft.p4PatternTrips, scenario.service_plan.patterns]);
 
+  const p6Walk = parseTime(scenario.timetable.perturbation?.walk, 1.5);
   const p6PhaseBounds = useMemo(() => {
-    const raw = (scenario.timetable.perturbation?.phases as (number | string)[] | undefined) ?? [1.5, 3];
-    const nums = raw.map((v) => parseTime(v, 1.5));
-    return { min: Math.min(...nums), max: Math.max(...nums) };
+    const pert = scenario.timetable.perturbation ?? {};
+    const H = parseTime(pert.headway, 10);
+    const walk = parseTime(pert.walk, 1.5);
+    const scens = (pert.delay_scenarios as { delay: number | string }[] | undefined) ?? [];
+    const maxDelay = Math.max(0, ...scens.map((s) => parseTime(s.delay, 0)));
+    return { min: walk, max: Math.min(H - 1, Math.max(6, walk + maxDelay)) };
   }, [scenario]);
 
   const p6Scenarios = useMemo(() => {
     if (pt !== "P6") return [];
     const pert = scenario.timetable.perturbation ?? {};
     const walk = parseTime(pert.walk, 1.5);
-    const ph = draft.plannedPhase ?? 1.5;
+    const ph = draft.plannedPhase ?? walk;
     const cap = draft.holdCap ?? 0;
     return ((pert.delay_scenarios as { delay: number | string; probability: number | string }[] | undefined) ?? []).map((sc, i) => {
       const delay = parseTime(sc.delay, 0);
@@ -148,7 +152,9 @@ export const ClockAndStripView: React.FC<Props> = ({
   };
 
   const beginDialDrag = (e: React.PointerEvent, axis: "primary" | "secondary", baseVal: number) => {
+    e.preventDefault();
     e.stopPropagation();
+    onPauseForScrub();
     dialRef.current?.setPointerCapture(e.pointerId);
     const startMin = pointerMinute(e.clientX, e.clientY);
     setDragState({ axis, startMin, baseVal, draftBefore: draft, changed: false });
@@ -174,9 +180,13 @@ export const ClockAndStripView: React.FC<Props> = ({
     } else if (pt === "P6") {
       if (dragState.axis === "primary") {
         const clamped = Math.max(p6PhaseBounds.min, Math.min(p6PhaseBounds.max, snapQ(dragState.baseVal + delta)));
-        onDraftChange({ plannedPhase: clamped }, false);
+        const capMax = Math.min(6, Math.max(0, T - clamped));
+        const curCap = draft.holdCap ?? 0;
+        onDraftChange(curCap > capMax ? { plannedPhase: clamped, holdCap: capMax } : { plannedPhase: clamped }, false);
       } else {
-        const clamped = Math.max(0, Math.min(6, snapQ(dragState.baseVal + delta)));
+        const ph = draft.plannedPhase ?? p6Walk;
+        const capMax = Math.min(6, Math.max(0, T - ph));
+        const clamped = Math.max(0, Math.min(capMax, snapQ(dragState.baseVal + delta)));
         onDraftChange({ holdCap: clamped }, false);
       }
     } else if (pt === "P3") {
@@ -231,22 +241,23 @@ export const ClockAndStripView: React.FC<Props> = ({
       };
     }
     if (pt === "P6") {
-      const ph = draft.plannedPhase ?? 1.5;
+      const ph = draft.plannedPhase ?? p6Walk;
       const cap = draft.holdCap ?? 0;
+      const buf = Math.max(0, ph - p6Walk);
       return {
         primary: {
-          min: ph,
+          min: posMod(buf, T),
           baseVal: ph,
           r: R,
           color: "#1d5e8a",
-          shortLabel: `计划发车 ${ph.toFixed(2)}m`,
+          shortLabel: `预留缓冲 +${buf.toFixed(2)}m（图定 +${ph.toFixed(2)}m）`,
         },
         secondary: {
-          min: posMod(ph + cap, T),
+          min: posMod(buf + cap, T),
           baseVal: cap,
           r: RMid,
           color: "#d97706",
-          shortLabel: `等车上限 ${cap.toFixed(2)}m`,
+          shortLabel: `等车上限 +${cap.toFixed(2)}m（最多接 +${(buf + cap).toFixed(2)}m）`,
         },
       };
     }
@@ -288,7 +299,7 @@ export const ClockAndStripView: React.FC<Props> = ({
     pt === "P2"
       ? "实心圆为可调主线（外圈 A+ 相位，内圈 A- 折返），空心菱形为固定外线时刻"
       : pt === "P6"
-        ? "拖外圈蓝点调 B 线计划发车，拖中圈橙点调等车窗口（绿点=赶上本班，红点=错过等下班）"
+        ? `12 点 = 准点乘客步抵 B 站台（A 车准点 + 步行 ${p6Walk}m）；拖蓝点调预留缓冲，拖橙点调等车上限`
         : pt === "P3"
           ? (draft.kShort ?? 0) > 0
             ? "外圈蓝点调小交路错位，内圈橙点调小交路折返停留"
@@ -340,14 +351,20 @@ export const ClockAndStripView: React.FC<Props> = ({
               <circle cx={cx} cy={cy} r={R} fill="#f7faf8" stroke="#124f40" strokeWidth={2} />
               <circle cx={cx} cy={cy} r={pt === "P6" ? RMid : RInner} fill="none" stroke="#c8d9d0" strokeWidth={1.3} strokeDasharray="4 3" />
 
-              {pt === "P6" && (
-                <g>
-                  <path d={describeArc(cx, cy, R - 8, 0, draft.plannedPhase ?? 1.5, T)} fill="none" stroke="#15803d" strokeWidth={10} opacity={0.22} />
-                  {(draft.holdCap ?? 0) > 0.01 && (
-                    <path d={describeArc(cx, cy, RMid, draft.plannedPhase ?? 1.5, draft.holdCap ?? 0, T)} fill="none" stroke="#d97706" strokeWidth={10} opacity={0.35} />
-                  )}
-                </g>
-              )}
+              {pt === "P6" && (() => {
+                const buf = Math.max(0, (draft.plannedPhase ?? p6Walk) - p6Walk);
+                const cap = draft.holdCap ?? 0;
+                return (
+                  <g>
+                    {buf > 0.01 && (
+                      <path d={describeArc(cx, cy, R - 8, 0, buf, T)} fill="none" stroke="#15803d" strokeWidth={10} opacity={0.24} />
+                    )}
+                    {cap > 0.01 && (
+                      <path d={describeArc(cx, cy, RMid, buf, cap, T)} fill="none" stroke="#d97706" strokeWidth={10} opacity={0.35} />
+                    )}
+                  </g>
+                );
+              })()}
 
               {/* Clock ticks */}
               {Array.from({ length: 12 }).map((_, i) => {
@@ -364,17 +381,18 @@ export const ClockAndStripView: React.FC<Props> = ({
                     <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#4b6158" strokeWidth={1.2} />
                     {i % 3 === 0 && (
                       <text x={lx} y={ly} textAnchor="middle" fontSize={10} fill="#4b6158" className="tabular-nums">
-                        {minute}m
+                        {pt === "P6" ? (i === 0 ? "准点" : `+${minute}m`) : `${minute}m`}
                       </text>
                     )}
                   </g>
                 );
               })}
 
-              {/* P6 delay scenario arrival dots (clickable to replay in hub schematic!) */}
+              {/* P6 delay scenario arrival dots aligned with 12 o'clock = 0m on-time arrival! */}
               {pt === "P6" &&
                 p6Scenarios.map((sc) => {
-                  const pos = polarToXY(cx, cy, 52, sc.ready, T);
+                  const pos = polarToXY(cx, cy, 56, sc.delay, T);
+                  const lblPos = polarToXY(cx, cy, 40, sc.delay, T);
                   const col = sc.caught ? "#15803d" : "#b91c1c";
                   const isSel = sc.idx === p6ActiveIdx;
                   return (
@@ -387,9 +405,9 @@ export const ClockAndStripView: React.FC<Props> = ({
                       }}
                     >
                       <line x1={cx} y1={cy} x2={pos.x} y2={pos.y} stroke={col} strokeWidth={isSel ? 2.2 : 1.1} opacity={isSel ? 0.75 : 0.3} />
-                      <circle cx={pos.x} cy={pos.y} r={isSel ? 6.5 : 4.8} fill={col} stroke="#ffffff" strokeWidth={isSel ? 2 : 1.3} />
-                      <text x={pos.x} y={pos.y - 8} textAnchor="middle" fontSize={8.5} fontWeight={700} fill={col}>
-                        {sc.delay === 0 ? "准点" : `+${sc.delay}m`}
+                      <circle cx={pos.x} cy={pos.y} r={isSel ? 6.2 : 4.6} fill={col} stroke="#ffffff" strokeWidth={isSel ? 2 : 1.3} />
+                      <text x={lblPos.x} y={lblPos.y + 3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill={col}>
+                        {sc.delay === 0 ? "0" : `+${sc.delay}`}
                       </text>
                     </g>
                   );

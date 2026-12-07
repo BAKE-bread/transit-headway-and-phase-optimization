@@ -29,13 +29,13 @@ interface DragState {
 }
 
 const DRAG_HINT_BY_PT: Record<string, string> = {
-  P0: "左右拖动圆点移动单班发车时刻",
-  P1: "左右拖动起点圆点移动单班发车时刻",
-  P2: "拖起点调相位，拖终点调折返，拖中段橙菱调附加时分",
-  P3: "拖蓝色起点调小交路错位，拖蓝色返程点调折返停留",
-  P4: "拖动任意交路起点圆点调相位，拖 S20 圆点调辅支折返",
+  P0: "左右拖动圆点移动单班发车时刻（末班固定于期末）",
+  P1: "左右拖动起点圆点移动单班发车时刻（末班固定于期末）",
+  P2: "拖正向点调相位，拖返程点调折返，拖橙菱调附加时分",
+  P3: "拖正向点调小交路错位，拖大/小交路返程点调对应折返停留",
+  P4: "拖任意交路正向点调相位，拖任意返程点调该交路终点折返",
   P5: "拖动首末站圆点对准外线换乘三角，拖红点调天窗",
-  P7: "拖橙点调快车偏移，拖绿点单独微调慢车发车时刻",
+  P7: "拖橙点调快车偏移，拖绿点微调慢车；双向模式下可拖返程点调 S14 折返",
 };
 
 export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut, simTime, onDraftChange, onCommitHistory }) => {
@@ -95,12 +95,17 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
   }, [draft.cyclePeriod, draft.kShort]);
 
-  const p4LayMax = useMemo(() => {
-    const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
-    const trips = b2Pat ? Math.max(1, draft.p4PatternTrips?.[b2Pat.id] ?? 1) : 1;
+  const p3FullLayMax = useMemo(() => {
+    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kFull ?? 1);
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.kFull]);
+
+  const p4LayMaxForClass = (cls: string): number => {
+    const pat = scenario.service_plan.patterns.find((p) => p.service_class === cls);
+    const trips = pat ? Math.max(1, draft.p4PatternTrips?.[pat.id] ?? 1) : 1;
     const hEff = (draft.cyclePeriod ?? 20) / trips;
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
-  }, [draft.cyclePeriod, draft.p4PatternTrips, scenario.service_plan.patterns]);
+  };
 
   const getRunDragMeta = (
     run: TrainRunLine,
@@ -117,9 +122,15 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       if (run.direction === "+") return { ok: true, kind: "p2_phase", baseVal: draft.mainPhase ?? 0, label: "正向相位" };
       return { ok: true, kind: "p2_layover", baseVal: draft.layoverEnd ?? 4, label: "终点折返" };
     }
-    if (pt === "P3" && run.serviceClass === "short_turn") {
-      if (run.direction === "+") return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
-      return { ok: true, kind: "p3_layover", baseVal: draft.layoverShortEnd ?? 4, label: "小交路折返" };
+    if (pt === "P3") {
+      if (run.serviceClass === "short_turn") {
+        if (run.direction === "+") return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
+        return { ok: true, kind: "p3_layover", baseVal: draft.layoverShortEnd ?? 4, label: "小交路折返" };
+      }
+      if (run.serviceClass === "full" && run.direction === "-") {
+        return { ok: true, kind: "p3_full_layover", baseVal: draft.layoverFullEnd ?? 4, label: "大交路折返" };
+      }
+      return { ok: false, kind: "", baseVal: 0, label: "" };
     }
     if (pt === "P4") {
       if (run.direction === "+") {
@@ -135,8 +146,14 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
           label: `${CLASS_STYLE[run.serviceClass]?.label ?? run.patternId}相位`,
         };
       }
-      if (run.serviceClass === "branch_secondary" && run.direction === "-") {
-        return { ok: true, kind: "p4_b2_layover", baseVal: draft.p4BranchLayovers?.branch_secondary ?? 4, label: "辅支折返" };
+      if (run.direction === "-") {
+        return {
+          ok: true,
+          kind: "p4_cls_layover",
+          baseVal: draft.p4BranchLayovers?.[run.serviceClass] ?? 4,
+          patternId: run.serviceClass,
+          label: `${CLASS_STYLE[run.serviceClass]?.label ?? run.serviceClass}折返`,
+        };
       }
       return { ok: false, kind: "", baseVal: 0, label: "" };
     }
@@ -145,27 +162,36 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
         ? { ok: true, kind: "p5_fwd", baseVal: draft.depFwd ?? 5, label: "上行末班" }
         : { ok: true, kind: "p5_bwd", baseVal: draft.depBwd ?? 5, label: "下行末班" };
     }
-    if (pt === "P7" && run.direction === "+") {
-      if (run.serviceClass === "express") {
-        return { ok: true, kind: "p7_offset", baseVal: draft.expressOffset ?? 0, label: "快车偏移" };
-      }
-      if (run.serviceClass === "local") {
-        const m = run.id.match(/_(\d+)$/);
-        const locIdx = m ? Number(m[1]) : 0;
-        const T = draft.cyclePeriod ?? 60;
-        const kLoc = Math.max(1, Math.round(draft.kLocal ?? 8));
-        const curDeps =
-          draft.localDepartures && draft.localDepartures.length === kLoc
-            ? [...draft.localDepartures]
-            : Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
-        return {
-          ok: true,
-          kind: "p7_local_dep",
-          baseVal: curDeps[locIdx] ?? 0,
-          baseArr: curDeps,
-          depIndex: locIdx,
-          label: `慢车 #${locIdx + 1} 时刻`,
-        };
+    if (pt === "P7") {
+      if (run.direction === "+") {
+        if (run.serviceClass === "express") {
+          return { ok: true, kind: "p7_offset", baseVal: draft.expressOffset ?? 0, label: "快车偏移" };
+        }
+        if (run.serviceClass === "local") {
+          const m = run.id.match(/_(\d+)$/);
+          const locIdx = m ? Number(m[1]) : 0;
+          const T = draft.cyclePeriod ?? 60;
+          const kLoc = Math.max(1, Math.round(draft.kLocal ?? 8));
+          const curDeps =
+            draft.localDepartures && draft.localDepartures.length === kLoc
+              ? [...draft.localDepartures]
+              : Array.from({ length: kLoc }, (_, i) => (i * T) / kLoc);
+          return {
+            ok: true,
+            kind: "p7_local_dep",
+            baseVal: curDeps[locIdx] ?? 0,
+            baseArr: curDeps,
+            depIndex: locIdx,
+            label: `慢车 #${locIdx + 1} 时刻`,
+          };
+        }
+      } else if (run.direction === "-") {
+        if (run.serviceClass === "express") {
+          return { ok: true, kind: "p7_exp_tb", baseVal: draft.p7ExpTurnbackExtra ?? 0, label: "快车 S14 折返附加" };
+        }
+        if (run.serviceClass === "local") {
+          return { ok: true, kind: "p7_loc_tb", baseVal: draft.p7LocTurnbackExtra ?? 0, label: "慢车 S14 折返附加" };
+        }
       }
     }
     return { ok: false, kind: "", baseVal: 0, label: "" };
@@ -180,6 +206,7 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     anchorY: number,
     opts?: { depIndex?: number; patternId?: string; baseArr?: number[] },
   ) => {
+    e.preventDefault();
     e.stopPropagation();
     const safeBase = Number.isFinite(baseVal) ? baseVal : 0;
     const safeX = Number.isFinite(anchorX) ? anchorX : pad.left + 80;
@@ -240,6 +267,10 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       const nv = Math.max(2.5, Math.min(p3LayMax, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ layoverShortEnd: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
+    } else if (dragInfo.kind === "p3_full_layover") {
+      const nv = Math.max(2.5, Math.min(p3FullLayMax, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ layoverFullEnd: nv }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p4_pat_shift" && dragInfo.patternId && dragInfo.baseArr) {
       const T = draft.cyclePeriod ?? 20;
       const shifted = dragInfo.baseArr.map((v) => snapQ(posMod(v + deltaMin, T)));
@@ -247,9 +278,18 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       const merged = { ...auto, ...(draft.p4PatternDepartures ?? {}), [dragInfo.patternId]: shifted };
       onDraftChange({ p4PatternDepartures: merged }, false);
       setDragInfo({ ...dragInfo, liveVal: shifted[0] ?? 0, changed: true });
-    } else if (dragInfo.kind === "p4_b2_layover") {
-      const nv = Math.max(2.5, Math.min(p4LayMax, snapH(dragInfo.baseVal + deltaMin)));
-      onDraftChange({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: nv } }, false);
+    } else if (dragInfo.kind === "p4_cls_layover" && dragInfo.patternId) {
+      const maxL = p4LayMaxForClass(dragInfo.patternId);
+      const nv = Math.max(2.5, Math.min(maxL, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), [dragInfo.patternId]: nv } }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
+    } else if (dragInfo.kind === "p7_exp_tb") {
+      const nv = Math.max(0, Math.min(10, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ p7ExpTurnbackExtra: nv }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
+    } else if (dragInfo.kind === "p7_loc_tb") {
+      const nv = Math.max(0, Math.min(10, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ p7LocTurnbackExtra: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p5_fwd") {
       const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));

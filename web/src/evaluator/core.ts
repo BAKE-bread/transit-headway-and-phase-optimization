@@ -64,10 +64,14 @@ export function validateImportedPayload(
     if (st.min_dwell !== undefined && parseTime(st.min_dwell, -1) < 0) return { ok: false, error: `站点 ${st.id} min_dwell 非法` };
     if (st.min_turnback !== undefined && parseTime(st.min_turnback, -1) < 0) return { ok: false, error: `站点 ${st.id} min_turnback 非法` };
   }
-  if (!Array.isArray(s.infrastructure.segments) || s.infrastructure.segments.length > 120) {
+  if (s.infrastructure.segments !== undefined && (!Array.isArray(s.infrastructure.segments) || s.infrastructure.segments.length > 120)) {
     return { ok: false, error: "infrastructure.segments 必须为数组且长度不超过 120" };
   }
-  for (const seg of s.infrastructure.segments) {
+  const normalizedSegments = Array.isArray(s.infrastructure.segments) ? s.infrastructure.segments : [];
+  if (normalizedSegments.length === 0 && s.infrastructure.topology_type !== "single_station") {
+    return { ok: false, error: "非单站场景的 infrastructure.segments 不能为空" };
+  }
+  for (const seg of normalizedSegments) {
     if (!seg || !stIds.has(seg.from) || !stIds.has(seg.to)) {
       return { ok: false, error: `区间 ${seg?.from ?? "?"}-${seg?.to ?? "?"} 引用了不存在的站点` };
     }
@@ -93,17 +97,66 @@ export function validateImportedPayload(
   if (!s.optimization || typeof s.optimization !== "object") return { ok: false, error: "缺少 optimization 字段" };
 
   if (draftRaw) {
+    const checkFiniteRange = (v: unknown, name: string, lo: number, hi: number): string | null => {
+      if (v === undefined) return null;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) {
+        return `draft.${name} 必须为 ${lo}–${hi} 之间的有限数值`;
+      }
+      return null;
+    };
+    const scalarChecks = [
+      checkFiniteRange(draftRaw.cyclePeriod, "cyclePeriod", 1, 240),
+      checkFiniteRange(draftRaw.mainHeadway, "mainHeadway", 1, 120),
+      checkFiniteRange(draftRaw.mainPhase, "mainPhase", 0, 120),
+      checkFiniteRange(draftRaw.layoverEnd, "layoverEnd", 0, 60),
+      checkFiniteRange(draftRaw.layoverFullEnd, "layoverFullEnd", 0, 60),
+      checkFiniteRange(draftRaw.layoverShortEnd, "layoverShortEnd", 0, 60),
+      checkFiniteRange(draftRaw.kFull, "kFull", 0, 60),
+      checkFiniteRange(draftRaw.kShort, "kShort", 0, 60),
+      checkFiniteRange(draftRaw.kExpress, "kExpress", 0, 60),
+      checkFiniteRange(draftRaw.kLocal, "kLocal", 0, 60),
+      checkFiniteRange(draftRaw.offsetShort, "offsetShort", 0, 240),
+      checkFiniteRange(draftRaw.expressOffset, "expressOffset", 0, 240),
+      checkFiniteRange(draftRaw.depFwd, "depFwd", -30, 120),
+      checkFiniteRange(draftRaw.depBwd, "depBwd", -30, 120),
+      checkFiniteRange(draftRaw.curfew, "curfew", 5, 180),
+      checkFiniteRange(draftRaw.plannedPhase, "plannedPhase", 0, 120),
+      checkFiniteRange(draftRaw.holdCap, "holdCap", 0, 60),
+      checkFiniteRange(draftRaw.maxLocalWait, "maxLocalWait", 1, 120),
+      checkFiniteRange(draftRaw.fleetMaxOverride, "fleetMaxOverride", 1, 200),
+      checkFiniteRange(draftRaw.maxTphLimit, "maxTphLimit", 1, 120),
+      checkFiniteRange(draftRaw.p7ExpTurnbackExtra, "p7ExpTurnbackExtra", 0, 60),
+      checkFiniteRange(draftRaw.p7LocTurnbackExtra, "p7LocTurnbackExtra", 0, 60),
+    ];
+    for (const err of scalarChecks) {
+      if (err) return { ok: false, error: err };
+    }
     if (draftRaw.departures && (!Array.isArray(draftRaw.departures) || draftRaw.departures.length > 120 || draftRaw.departures.some((x) => typeof x !== "number" || !Number.isFinite(x)))) {
       return { ok: false, error: "draft.departures 格式无效或班次超过 120" };
     }
-    if (draftRaw.cyclePeriod !== undefined && (!Number.isFinite(draftRaw.cyclePeriod) || draftRaw.cyclePeriod <= 0 || draftRaw.cyclePeriod > 240)) {
-      return { ok: false, error: "draft.cyclePeriod 必须为 0–240 之间的有效数值" };
+    if (draftRaw.localDepartures && (!Array.isArray(draftRaw.localDepartures) || draftRaw.localDepartures.length > 60 || draftRaw.localDepartures.some((x) => typeof x !== "number" || !Number.isFinite(x)))) {
+      return { ok: false, error: "draft.localDepartures 格式无效或超过 60 班" };
     }
-    if (draftRaw.mainHeadway !== undefined && (!Number.isFinite(draftRaw.mainHeadway) || draftRaw.mainHeadway <= 0 || draftRaw.mainHeadway > 120)) {
-      return { ok: false, error: "draft.mainHeadway 必须为正数且不超过 120" };
+    if (draftRaw.p4PatternTrips) {
+      let totP4 = 0;
+      for (const [k, cnt] of Object.entries(draftRaw.p4PatternTrips)) {
+        if (typeof cnt !== "number" || !Number.isFinite(cnt) || cnt < 0 || cnt > 40) {
+          return { ok: false, error: `draft.p4PatternTrips[${k}] 超出 0–40 范围` };
+        }
+        totP4 += cnt;
+      }
+      if (totP4 > 120) return { ok: false, error: "draft.p4PatternTrips 总班次超过 120 上限" };
     }
   }
-  return { ok: true, scenario: s as OperatingScenario, draft: draftRaw };
+
+  const normalizedScenario: OperatingScenario = {
+    ...(s as OperatingScenario),
+    infrastructure: {
+      ...s.infrastructure,
+      segments: normalizedSegments,
+    },
+  };
+  return { ok: true, scenario: normalizedScenario, draft: draftRaw };
 }
 
 function intGcd(a: number, b: number): number {
@@ -560,51 +613,89 @@ export function defaultDraftFromBundle(
     sharedPool: scenario.service_plan.fleet?.shared_pool ?? false,
   };
   if (pt === "P0" || pt === "P1") {
-    base.departures = [...(source.departures ?? [10, 20, 30, 40, 50, 60])];
+    const horizon = parseTime(scenario.meta.horizon, 90);
+    if (Array.isArray(source.departures) && source.departures.length > 0) {
+      base.departures = source.departures.map((d: any) => parseTime(d, horizon));
+    } else {
+      const k = Math.max(1, Math.min(120, Math.round(Number(source.trips ?? Math.round(horizon / Math.max(1, parseTime(source.headway, 6)))))));
+      base.departures = Array.from({ length: k }, (_, i) => Math.round((((i + 1) * horizon) / k) * 2) / 2);
+      base.departures[base.departures.length - 1] = horizon;
+    }
   } else if (pt === "P2") {
-    base.mainHeadway = Number(source.main_headway ?? 10);
-    base.mainPhase = Number(source.main_phase ?? 0);
-    base.layoverEnd = Number(source.layover_end ?? 4);
+    base.mainHeadway = parseTime(source.main_headway ?? scenario.service_plan.periodic_structure?.cycle_headway, 10);
+    base.mainPhase = parseTime(source.main_phase, 0);
+    base.layoverEnd = parseTime(
+      source.layover_end ?? scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback,
+      4,
+    );
     base.runSupplements = { ...(source.run_supplements ?? {}) };
   } else if (pt === "P3") {
-    base.cyclePeriod = Number(source.cycle_period ?? 12);
-    base.kFull = Number(source.k_full ?? 2);
-    base.kShort = Number(source.k_short ?? 0);
+    const ps = scenario.service_plan.periodic_structure;
+    base.cyclePeriod = parseTime(source.cycle_period ?? ps?.cycle_headway, 12);
+    const fullPat = scenario.service_plan.patterns.find((p) => p.service_class === "full") ?? scenario.service_plan.patterns[0];
     const shortPats = scenario.service_plan.patterns.filter((p) => p.service_class === "short_turn");
+    const ratios = (source.pattern_trips ?? source.ratios ?? ps?.ratios ?? {}) as Record<string, number>;
+    base.kFull = Number(source.k_full ?? ratios[fullPat.id] ?? 2);
+    const firstShortWithTrips = shortPats.find((p) => (ratios[p.id] ?? 0) > 0);
+    base.kShort = Number(source.k_short ?? (firstShortWithTrips ? ratios[firstShortWithTrips.id] : 0));
     const matched = shortPats.find((p) =>
       source.turnback_station ? p.id.includes(source.turnback_station) : false,
     );
-    base.shortPatternId = matched?.id ?? (shortPats[0]?.id ?? null);
-    base.offsetShort = Number(source.offset_short ?? 6);
-    base.layoverShortEnd = Number(source.layover_short_end ?? 4);
-  } else if (pt === "P4") {
-    base.cyclePeriod = Number(source.cycle_period ?? 20);
-    base.p4PatternTrips = { ...(source.pattern_trips ?? {}) };
-    base.p4PatternDepartures = Object.fromEntries(
-      Object.entries(source.pattern_departures ?? {}).map(([k, v]) => [k, [...(v as number[])]]),
+    base.shortPatternId = matched?.id ?? firstShortWithTrips?.id ?? (shortPats[0]?.id ?? null);
+    base.offsetShort = parseTime(source.offset_short, base.cyclePeriod / 2);
+    base.layoverFullEnd = parseTime(
+      source.layover_full_end ?? scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback,
+      4,
     );
-    base.p4BranchLayovers = { ...(source.branch_layovers ?? {}) };
+    base.layoverShortEnd = parseTime(source.layover_short_end, 4);
+  } else if (pt === "P4") {
+    const ps = scenario.service_plan.periodic_structure;
+    const T = parseTime(source.cycle_period ?? ps?.cycle_headway, 20);
+    base.cyclePeriod = T;
+    const rawTrips = (source.pattern_trips ?? source.ratios ?? ps?.ratios ?? {}) as Record<string, number>;
+    const trips: Record<string, number> = { ...rawTrips };
+    if (Object.values(trips).every((v) => !v || v <= 0)) {
+      const p1 = scenario.service_plan.patterns.find((p) => p.service_class === "branch_primary");
+      const p2 = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
+      if (p1) trips[p1.id] = 2;
+      if (p2) trips[p2.id] = 1;
+    }
+    base.p4PatternTrips = trips;
+    const autoDeps = autoStaggerP4Departures(scenario, T, trips);
+    const srcDeps = source.pattern_departures as Record<string, number[]> | undefined;
+    base.p4PatternDepartures =
+      srcDeps && Object.keys(srcDeps).length > 0
+        ? Object.fromEntries(Object.entries(srcDeps).map(([k, v]) => [k, [...v]]))
+        : autoDeps;
+    const srcLays = (source.branch_layovers ?? {}) as Record<string, number>;
+    base.p4BranchLayovers =
+      Object.keys(srcLays).length > 0 ? { ...srcLays } : autoChooseP4Layovers(scenario, T, trips, base.p4PatternDepartures, {});
   } else if (pt === "P5") {
-    base.depFwd = Number(source.dep_fwd ?? 5);
-    base.depBwd = Number(source.dep_bwd ?? 5);
+    base.depFwd = parseTime(source.dep_fwd ?? scenario.timetable.aperiodic?.baseline_dep_fwd, 5);
+    base.depBwd = parseTime(source.dep_bwd ?? scenario.timetable.aperiodic?.baseline_dep_bwd, 5);
     base.p5Symmetric = Math.abs(base.depFwd - base.depBwd) < 1e-6;
     base.extraHoldsFwd = { ...(source.extra_holds_fwd ?? {}) };
     base.extraHoldsBwd = { ...(source.extra_holds_bwd ?? {}) };
-    base.curfew = Number(source.curfew ?? parseTime(scenario.optimization.constraints?.maintenance_curfew, 36));
+    base.curfew = parseTime(source.curfew ?? scenario.optimization.constraints?.maintenance_curfew, 36);
   } else if (pt === "P6") {
-    base.plannedPhase = Number(source.phase ?? 1.5);
-    base.holdCap = Number(source.hold_cap ?? 0);
+    base.plannedPhase = parseTime(source.phase ?? scenario.timetable.perturbation?.walk, 1.5);
+    base.holdCap = parseTime(source.hold_cap, 0);
   } else if (pt === "P7") {
-    base.cyclePeriod = Number(source.cycle_period ?? 60);
-    base.kExpress = Number(source.k_express ?? 0);
-    base.kLocal = Number(source.k_local ?? 8);
-    base.expressStops = [...(source.express_stops ?? scenario.service_plan.patterns[0].stops)];
-    base.expressOffset = Number(source.express_offset ?? 0);
+    const ps = scenario.service_plan.periodic_structure;
+    const ratios = (source.ratios ?? ps?.ratios ?? {}) as Record<string, number>;
+    const locPat = scenario.service_plan.patterns.find((p) => p.service_class === "local" || p.service_class === "full") ?? scenario.service_plan.patterns[0];
+    const expPat = scenario.service_plan.patterns.find((p) => p.service_class === "express");
+    base.cyclePeriod = parseTime(source.cycle_period ?? ps?.cycle_headway, 60);
+    base.kExpress = Number(source.k_express ?? (expPat ? ratios[expPat.id] ?? 0 : 0));
+    base.kLocal = Number(source.k_local ?? ratios[locPat.id] ?? 8);
+    base.expressStops = [...(source.express_stops ?? expPat?.stops ?? locPat.stops)];
+    base.expressOffset = parseTime(source.express_offset, 0);
     base.overtakeDwell = { ...(source.local_overtake_dwell ?? {}) };
     base.localDepartures = Array.isArray(source.local_departures) && source.local_departures.length > 0 ? [...source.local_departures] : undefined;
     base.maxLocalWait = parseTime(scenario.optimization.constraints?.max_local_wait ?? scenario.timetable.periodic?.max_local_wait, 12);
     base.p7Bidirectional = Boolean(source.bidirectional ?? false);
-    base.p7ExpTurnbackExtra = Number(source.exp_turnback_extra ?? 0);
+    base.p7ExpTurnbackExtra = parseTime(source.exp_turnback_extra, 0);
+    base.p7LocTurnbackExtra = parseTime(source.loc_turnback_extra, 0);
   }
   return base;
 }
@@ -896,7 +987,7 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const trainRuns: TrainRunLine[] = [];
   const startK = -Math.ceil((kin.fwdTotal + kin.layoverEnd + kin.bwdTotal) / hMain);
   const endK = Math.ceil(playbackWindow / hMain) + 1;
-  for (let k = startK; k <= endK; k++) {
+  for (let k = startK; k <= endK && trainRuns.length < 240; k++) {
     const d = phiMain + k * hMain;
     if (d + kin.fwdTotal >= 0 && d <= playbackWindow) {
       trainRuns.push({
@@ -1000,7 +1091,7 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const kShort = Math.max(0, Math.round(draft.kShort ?? 0));
   const offShort = draft.offsetShort ?? T / 2;
 
-  const kinF = computePatternKinematics(scenario, fullPat);
+  const kinF = computePatternKinematics(scenario, fullPat, {}, undefined, draft.layoverFullEnd);
   const depsF = Array.from({ length: kFull }, (_, i) => posMod((i * T) / kFull, T));
   const kinS = shortPat && kShort > 0 ? computePatternKinematics(scenario, shortPat, {}, undefined, draft.layoverShortEnd) : null;
   const depsS = shortPat && kShort > 0 ? Array.from({ length: kShort }, (_, i) => posMod(offShort + (i * T) / kShort, T)) : [];
@@ -1178,7 +1269,7 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const trainRuns: TrainRunLine[] = [];
   const startC = -Math.ceil(kinF.turnaround / T);
   const endC = Math.ceil(playbackWindow / T) + 1;
-  for (let c = startC; c <= endC; c++) {
+  for (let c = startC; c <= endC && trainRuns.length < 240; c++) {
     depsF.forEach((d, idx) => {
       const t0 = d + c * T;
       if (t0 + kinF.fwdTotal >= 0 && t0 <= playbackWindow) {
@@ -1326,7 +1417,7 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
         juncFwd.push(posMod(sj.fwd.departure, T));
         juncBwd.push(posMod(sj.bwd.arrival, T));
       }
-      for (let c = startC; c <= endC; c++) {
+      for (let c = startC; c <= endC && trainRuns.length < 240; c++) {
         const t0 = d + c * T;
         if (t0 + kin.fwdTotal >= 0 && t0 <= playbackWindow) {
           trainRuns.push({ id: `${pat.id}+${c}_${idx}`, patternId: pat.id, serviceClass: pat.service_class, direction: "+", points: kin.fwd.map((p) => ({ station: p.station, arrival: t0 + p.arrival, departure: t0 + p.departure })) });
@@ -1669,7 +1760,8 @@ function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     } else {
       hold = cap;
       caught = false;
-      tw = ph + hB - ready;
+      const kNext = Math.max(1, Math.ceil((ready - ph - EPS) / hB));
+      tw = ph + kNext * hB - ready;
     }
     const netD = Math.max(0, hold - rec);
     const tc = wWait * nT * tw;
@@ -1733,6 +1825,7 @@ function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutp
 function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
   const localPat = scenario.service_plan.patterns.find((p) => p.service_class === "local" || p.service_class === "full")!;
   const fullStops = localPat.stops;
+  const revStops = [...fullStops].reverse();
   const expStops = draft.expressStops ?? scenario.service_plan.patterns.find((p) => p.service_class === "express")?.stops ?? fullStops;
   const expSet = new Set(expStops);
   const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 60);
@@ -1743,46 +1836,55 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const skipSaving = parseTime(scenario.timetable.periodic?.skip_saving_per_stop, 1);
 
   const stMap = new Map(scenario.infrastructure.stations.map((s) => [s.id, s]));
-  const segMap = new Map<string, number>();
-  for (const s of scenario.infrastructure.segments) segMap.set(`${s.from}-${s.to}`, parseTime(s.min_run_fwd));
+  const segRunMap = new Map<string, number>();
+  for (const s of scenario.infrastructure.segments) {
+    segRunMap.set(`${s.from}-${s.to}`, parseTime(s.min_run_fwd, 3));
+    segRunMap.set(`${s.to}-${s.from}`, parseTime(s.min_run_bwd ?? s.min_run_fwd, 3));
+  }
 
-  const buildLocMap = (extraMap: Record<string, number>) => {
+  const buildDirLocMap = (stopsSeq: string[], extraMap: Record<string, number>) => {
     const m = new Map<string, [number, number]>();
-    m.set(fullStops[0], [0, 0]);
+    m.set(stopsSeq[0], [0, 0]);
     let t = 0;
-    for (let i = 0; i < fullStops.length - 1; i++) {
-      const u = fullStops[i];
-      const v = fullStops[i + 1];
-      t += segMap.get(`${u}-${v}`) ?? 3;
-      const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5) + (extraMap[v] ?? 0);
+    for (let i = 0; i < stopsSeq.length - 1; i++) {
+      const u = stopsSeq[i];
+      const v = stopsSeq[i + 1];
+      t += segRunMap.get(`${u}-${v}`) ?? 3;
+      const dw = i + 1 === stopsSeq.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5) + (extraMap[v] ?? 0);
       m.set(v, [t, t + dw]);
       t += dw;
     }
-    return { map: m, total: m.get(fullStops[fullStops.length - 1])![0] };
+    return { map: m, total: m.get(stopsSeq[stopsSeq.length - 1])![0] };
   };
 
-  const locBase = buildLocMap({});
-  const locOv = buildLocMap(ovDwell);
-
-  const expFwd = new Map<string, [number, number]>();
-  expFwd.set(fullStops[0], [0, 0]);
-  let t = 0;
-  for (let i = 0; i < fullStops.length - 1; i++) {
-    const u = fullStops[i];
-    const v = fullStops[i + 1];
-    let run = segMap.get(`${u}-${v}`) ?? 3;
-    if (!expSet.has(v)) {
-      run = Math.max(0.5, run - skipSaving);
-      t += run;
-      expFwd.set(v, [t, t]);
-    } else {
-      t += run;
-      const dw = i + 1 === fullStops.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5);
-      expFwd.set(v, [t, t + dw]);
-      t += dw;
+  const buildDirExpMap = (stopsSeq: string[]) => {
+    const m = new Map<string, [number, number]>();
+    m.set(stopsSeq[0], [0, 0]);
+    let t = 0;
+    for (let i = 0; i < stopsSeq.length - 1; i++) {
+      const u = stopsSeq[i];
+      const v = stopsSeq[i + 1];
+      let run = segRunMap.get(`${u}-${v}`) ?? 3;
+      if (!expSet.has(v)) {
+        run = Math.max(0.5, run - skipSaving);
+        t += run;
+        m.set(v, [t, t]);
+      } else {
+        t += run;
+        const dw = i + 1 === stopsSeq.length - 1 ? 0 : parseTime(stMap.get(v)?.min_dwell, 0.5);
+        m.set(v, [t, t + dw]);
+        t += dw;
+      }
     }
-  }
-  const expTot = expFwd.get(fullStops[fullStops.length - 1])![0];
+    return { map: m, total: m.get(stopsSeq[stopsSeq.length - 1])![0] };
+  };
+
+  const expFwdObj = buildDirExpMap(fullStops);
+  const expBwdObj = buildDirExpMap(revStops);
+  const expFwd = expFwdObj.map;
+  const expBwd = expBwdObj.map;
+  const expFwdTot = expFwdObj.total;
+  const expBwdTot = expBwdObj.total;
 
   // Keep original local departure ordering so drag handle identity stays stable across 0m wrap (U08)
   const locDeps =
@@ -1798,6 +1900,7 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const bidirectional = Boolean(draft.p7Bidirectional);
   const tb0 = parseTime(stMap.get(fullStops[0])?.min_turnback, 4);
   const tb1 = parseTime(stMap.get(fullStops[fullStops.length - 1])?.min_turnback, 4);
+  const tb1Loc = tb1 + Math.max(0, draft.p7LocTurnbackExtra ?? 0);
   const tb1Exp = tb1 + Math.max(0, draft.p7ExpTurnbackExtra ?? 0);
 
   const checkDirOvertake = (
@@ -1857,37 +1960,73 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     return { ok: true, overtook: overtookLocal, counts };
   };
 
-  // Selective overtaking: allow each local to take 0 dwell, single-station dwell, or dual-station dwell
-  const singleMaps = Object.entries(ovDwell)
-    .filter(([, v]) => v > EPS)
-    .map(([st, v]) => buildLocMap({ [st]: v }));
-  const hasExtraDwell = singleMaps.length > 0;
-  const candMaps = [locBase, ...singleMaps, ...(singleMaps.length !== 1 && hasExtraDwell ? [locOv] : [])];
+  // Selective overtaking per direction: choose minimum-dwell feasible map; if infeasible, ONLY dwell where express closes in!
+  const pickDirLocalMaps = (
+    stopsSeq: string[],
+    lDeps: number[],
+    eMap: Map<string, [number, number]>,
+    eDeps: number[],
+    extraMap: Record<string, number>,
+    dirLabel: string,
+  ): { maps: Map<string, [number, number]>[]; totals: number[] } => {
+    const locBase = buildDirLocMap(stopsSeq, {});
+    const singleEntries = Object.entries(extraMap).filter(([, v]) => v > EPS);
+    const hasExtra = singleEntries.length > 0;
+    const locOv = hasExtra ? buildDirLocMap(stopsSeq, extraMap) : locBase;
+    const singleMaps = singleEntries.map(([st, v]) => buildDirLocMap(stopsSeq, { [st]: v }));
+    const candMaps = [locBase, ...singleMaps, ...(singleMaps.length !== 1 && hasExtra ? [locOv] : [])];
 
-  const locMaps: Map<string, [number, number]>[] = [];
-  const locTotals: number[] = [];
+    const maps: Map<string, [number, number]>[] = [];
+    const totals: number[] = [];
+    for (const ld of lDeps) {
+      if (eDeps.length > 0 && hasExtra) {
+        let chosen: { map: Map<string, [number, number]>; total: number } | null = null;
+        for (const cm of candMaps) {
+          if (checkDirOvertake(stopsSeq, [cm.map], [ld], eMap, eDeps, dirLabel).ok) {
+            chosen = cm;
+            break;
+          }
+        }
+        if (!chosen) {
+          // Infeasible fallback: ONLY dwell at overtaking stations where an express actually passes/closes on this local!
+          const needed: Record<string, number> = {};
+          for (const [st, dw] of singleEntries) {
+            const lArr = ld + locBase.map.get(st)![0];
+            for (const ed of eDeps) {
+              for (const shift of [-T, 0, T]) {
+                const eArr = ed + shift + eMap.get(st)![0];
+                if (eArr - lArr >= -minH && eArr - lArr <= dw + clearT + 1.0) {
+                  needed[st] = dw;
+                  break;
+                }
+              }
+            }
+          }
+          chosen = Object.keys(needed).length > 0 ? buildDirLocMap(stopsSeq, needed) : locBase;
+        }
+        maps.push(chosen.map);
+        totals.push(chosen.total);
+      } else {
+        const chosen = hasExtra ? locOv : locBase;
+        maps.push(chosen.map);
+        totals.push(chosen.total);
+      }
+    }
+    return { maps, totals };
+  };
+
+  const fwdLoc = pickDirLocalMaps(fullStops, locDeps, expFwd, expDeps, ovDwell, "正向");
+  const locMaps = fwdLoc.maps;
+  const locTotals = fwdLoc.totals;
+
+  const revLocDeps = locDeps.map((d, i) => posMod(d + locTotals[i] + tb1Loc, T));
+  const revExpDeps = expDeps.map((d) => posMod(d + expFwdTot + tb1Exp, T));
+  const bwdLoc = pickDirLocalMaps(revStops, revLocDeps, expBwd, revExpDeps, bidirectional ? ovDwell : {}, "返程");
+  const revLocMaps = bwdLoc.maps;
+  const revLocTotals = bwdLoc.totals;
+
   let feasible = true;
   const infeasibilityReasons: string[] = [];
-
-  for (const ld of locDeps) {
-    if (kExp > 0 && hasExtraDwell) {
-      let chosen = locOv;
-      for (const cm of candMaps) {
-        const res = checkDirOvertake(fullStops, [cm.map], [ld], expFwd, expDeps, "正向");
-        if (res.ok) {
-          chosen = cm;
-          break;
-        }
-      }
-      locMaps.push(chosen.map);
-      locTotals.push(chosen.total);
-    } else {
-      const chosen = hasExtraDwell ? locOv : locBase;
-      locMaps.push(chosen.map);
-      locTotals.push(chosen.total);
-    }
-  }
-
   let overtook = false;
   let overtakeCounts: Record<string, number> = Object.fromEntries(ovStationIds.map((s) => [s, 0]));
   if (kExp > 0 && kLoc > 0) {
@@ -1955,26 +2094,9 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
 
   validateDirEvents("正向", fullStops, locMaps, locDeps, expFwd, expDeps);
 
-  const revStops = [...fullStops].reverse();
   if (bidirectional) {
-    const revLocMaps = locMaps.map((lm, i) => {
-      const lTot = locTotals[i];
-      const rm = new Map<string, [number, number]>();
-      for (const s of revStops) {
-        const [fa, fd] = lm.get(s)!;
-        rm.set(s, [lTot - fd, lTot - fa]);
-      }
-      return rm;
-    });
-    const revLocDeps = locDeps.map((d, i) => posMod(d + locTotals[i] + tb1, T));
-    const revExpMap = new Map<string, [number, number]>();
-    for (const s of revStops) {
-      const [fa, fd] = expFwd.get(s)!;
-      revExpMap.set(s, [expTot - fd, expTot - fa]);
-    }
-    const revExpDeps = expDeps.map((d) => posMod(d + expTot + tb1Exp, T));
     if (kExp > 0 && kLoc > 0) {
-      const bwdOv = checkDirOvertake(revStops, revLocMaps, revLocDeps, revExpMap, revExpDeps, "返程");
+      const bwdOv = checkDirOvertake(revStops, revLocMaps, revLocDeps, expBwd, revExpDeps, "返程");
       if (!bwdOv.ok) {
         feasible = false;
         if (bwdOv.reason && infeasibilityReasons.length < 4 && !infeasibilityReasons.includes(bwdOv.reason)) {
@@ -1982,11 +2104,11 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
         }
       }
     }
-    validateDirEvents("返程", revStops, revLocMaps, revLocDeps, revExpMap, revExpDeps);
+    validateDirEvents("返程", revStops, revLocMaps, revLocDeps, expBwd, revExpDeps);
   }
 
-  const cExp = 2 * expTot + tb0 + tb1Exp;
-  const locIntervals: [number, number][] = locDeps.map((d, i) => [d, 2 * locTotals[i] + tb0 + tb1]);
+  const cExp = expFwdTot + tb1Exp + expBwdTot + tb0;
+  const locIntervals: [number, number][] = locDeps.map((d, i) => [d, locTotals[i] + tb1Loc + revLocTotals[i] + tb0]);
   const expIntervals: [number, number][] = expDeps.map((d) => [d, cExp]);
   const nLoc = exactPeriodicPooledFleet(T, locIntervals);
   const nExp = kExp > 0 ? exactPeriodicPooledFleet(T, expIntervals) : 0;
@@ -2003,6 +2125,16 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     feasible = false;
     infeasibilityReasons.push(`断面开行频率 ${maxTphP7.toFixed(1)} 列/h 超过上限 ${draft.maxTphLimit} 列/h`);
   }
+  // Segment minimum frequency check (matches Python p7_express_local.py!)
+  for (const seg of scenario.infrastructure.segments) {
+    const reqMin = Math.max(parseTime(seg.min_freq_tph_fwd, 0), parseTime(seg.min_freq_tph_bwd, 0));
+    if (reqMin > 0 && maxTphP7 < reqMin - EPS) {
+      feasible = false;
+      const msg = `区段 ${seg.from}-${seg.to} 开行 ${maxTphP7.toFixed(1)} 列/h，低于最低频率要求 ${reqMin} 列/h`;
+      if (infeasibilityReasons.length < 4 && !infeasibilityReasons.includes(msg)) infeasibilityReasons.push(msg);
+      break;
+    }
+  }
 
   const wWait = parseTime(scenario.optimization.weights?.wait, 1.5);
   const wRide = parseTime(scenario.optimization.weights?.ride, 1);
@@ -2016,17 +2148,23 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     if (vol <= 0 || blk.origin === blk.dest) continue;
     const io = fullStops.indexOf(blk.origin);
     const id = fullStops.indexOf(blk.dest);
-    const [oSt, dSt] = id > io ? [blk.origin, blk.dest] : [blk.dest, blk.origin];
+    const isFwdOd = id > io;
+    const dirLocDeps = isFwdOd ? locDeps : revLocDeps;
+    const dirLocMaps = isFwdOd ? locMaps : revLocMaps;
+    const dirExpDeps = isFwdOd ? expDeps : revExpDeps;
+    const dirExpMap = isFwdOd ? expFwd : expBwd;
+    const oSt = blk.origin;
+    const dSt = blk.dest;
     const direct: ServiceOpt[] = [];
-    locDeps.forEach((ld, li) => {
-      const lm = locMaps[li];
+    dirLocDeps.forEach((ld, li) => {
+      const lm = dirLocMaps[li];
       const rLoc = lm.get(dSt)![0] - lm.get(oSt)![1];
       direct.push({ dep: posMod(ld + lm.get(oSt)![1], T), fixedCost: wRide * rLoc, isTransfer: false, ride: rLoc, transferWait: 0 });
     });
     const expOk = kExp > 0 && expSet.has(oSt) && expSet.has(dSt);
     if (expOk) {
-      const rExp = expFwd.get(dSt)![0] - expFwd.get(oSt)![1];
-      for (const ed of expDeps) direct.push({ dep: posMod(ed + expFwd.get(oSt)![1], T), fixedCost: wRide * rExp, isTransfer: false, ride: rExp, transferWait: 0 });
+      const rExp = dirExpMap.get(dSt)![0] - dirExpMap.get(oSt)![1];
+      for (const ed of dirExpDeps) direct.push({ dep: posMod(ed + dirExpMap.get(oSt)![1], T), fixedCost: wRide * rExp, isTransfer: false, ride: rExp, transferWait: 0 });
     }
     const r = evalOdChoice(T, direct, [], wWait, draft.arrivalMode, false);
     const hsOd = evaluateHeadwayStats(T, direct.map((o) => o.dep), draft.arrivalMode);
@@ -2045,14 +2183,16 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
 
   const playbackWindow = 60;
   const trainRuns: TrainRunLine[] = [];
-  const maxDur = Math.max(...locTotals, expTot, 10);
-  const startC = -Math.ceil((2 * maxDur + tb0 + tb1Exp) / T);
+  const maxDur = Math.max(...locTotals, ...revLocTotals, expFwdTot, expBwdTot, 10);
+  const startC = -Math.ceil((2 * maxDur + tb0 + Math.max(tb1Loc, tb1Exp)) / T);
   const endC = Math.ceil(playbackWindow / T) + 1;
 
-  for (let c = startC; c <= endC; c++) {
+  for (let c = startC; c <= endC && trainRuns.length < 240; c++) {
     locDeps.forEach((d, idx) => {
       const lm = locMaps[idx];
       const lTot = locTotals[idx];
+      const rlm = revLocMaps[idx];
+      const rlTot = revLocTotals[idx];
       const t0 = d + c * T;
       if (t0 + lTot >= 0 && t0 <= playbackWindow) {
         trainRuns.push({
@@ -2064,24 +2204,21 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
         });
       }
       if (bidirectional) {
-        const tb = t0 + lTot + tb1;
-        if (tb + lTot >= 0 && tb <= playbackWindow) {
+        const tb = t0 + lTot + tb1Loc;
+        if (tb + rlTot >= 0 && tb <= playbackWindow) {
           trainRuns.push({
             id: `L-${c}_${idx}`,
             patternId: localPat.id,
             serviceClass: "local",
             direction: "-",
-            points: revStops.map((s) => {
-              const [fa, fd] = lm.get(s)!;
-              return { station: s, arrival: tb + (lTot - fd), departure: tb + (lTot - fa) };
-            }),
+            points: revStops.map((s) => ({ station: s, arrival: tb + rlm.get(s)![0], departure: tb + rlm.get(s)![1] })),
           });
         }
       }
     });
     expDeps.forEach((d, idx) => {
       const t0 = d + c * T;
-      if (t0 + expTot >= 0 && t0 <= playbackWindow) {
+      if (t0 + expFwdTot >= 0 && t0 <= playbackWindow) {
         trainRuns.push({
           id: `E+${c}_${idx}`,
           patternId: "express",
@@ -2091,17 +2228,14 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
         });
       }
       if (bidirectional) {
-        const tb = t0 + expTot + tb1Exp;
-        if (tb + expTot >= 0 && tb <= playbackWindow) {
+        const tb = t0 + expFwdTot + tb1Exp;
+        if (tb + expBwdTot >= 0 && tb <= playbackWindow) {
           trainRuns.push({
             id: `E-${c}_${idx}`,
             patternId: "express",
             serviceClass: "express",
             direction: "-",
-            points: revStops.map((s) => {
-              const [fa, fd] = expFwd.get(s)!;
-              return { station: s, arrival: tb + (expTot - fd), departure: tb + (expTot - fa) };
-            }),
+            points: revStops.map((s) => ({ station: s, arrival: tb + expBwd.get(s)![0], departure: tb + expBwd.get(s)![1] })),
           });
         }
       }
@@ -2148,7 +2282,7 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     stationOrder: fullStops,
     extraMetrics: {
       localRunTime: Math.max(...locTotals, 0),
-      expressRunTime: expTot,
+      expressRunTime: expFwdTot,
       maxLocalGap: Math.round(maxLocalGap * 10) / 10,
       overtaking: overtook ? "发生物理越行" : "无越行",
       mode: bidirectional ? "双向优化" : "单向优化",

@@ -148,10 +148,12 @@ def evaluate_p6_policy(
             caught = True
             tw = Fraction(0)
         else:
-            # Train waited until cap, then departed without feeder; feeder takes next train at phase + h_b
+            # Train waited until cap, then departed without feeder; feeder catches first subsequent periodic train >= ready
             hold = hold_cap
             caught = False
-            tw = (phase + h_b) - ready
+            q_num = (ready - phase) / h_b
+            k_next = max(1, -(-q_num.numerator // q_num.denominator)) if q_num > 0 else 1
+            tw = (phase + k_next * h_b) - ready
 
         net_d = max(Fraction(0), hold - rec_buf)
         tc = w_wait * n_t * tw

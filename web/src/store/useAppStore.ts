@@ -40,6 +40,9 @@ function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
   const scen = bundle.scenario;
   const pt = scen.meta.problem_type;
   const base = defaultDraftFromBundle(scen, bundle.baseline);
+  if (pt === "P0" || pt === "P1") {
+    return { ...base, p01Blend: 0, p01Shift: 0 };
+  }
   if (pt === "P3" && (base.kShort ?? 0) === 0) {
     const opt = defaultDraftFromBundle(scen, bundle.optimal);
     if ((opt.kShort ?? 0) > 0) {
@@ -88,57 +91,102 @@ function chooseValidTab(
   return nextTab;
 }
 
-/** Resolve reference optimal draft & output matching active toggles, P5 curfew (R02), and P7 uni/bi mode. */
+/**
+ * Constraint-aware reference optimal resolver:
+ * - For custom imported scenarios: marks valid=false (never confuses imported draft with true optimum).
+ * - For P4 & P7: scans precomputed feasible candidate pool under the user's ACTIVE fleetMaxOverride,
+ *   maxTphLimit, maxLocalWait, and p7Bidirectional constraints; if NONE is feasible, marks valid=false!
+ * - For P5: preserves user's active curfew and picks curfew-matched optimal.
+ */
 function resolveReferenceOptimal(
   scenarioId: string,
   isCustom: boolean,
   scenario: OperatingScenario,
   fallbackOptDraft: DraftControls,
   curDraft: DraftControls,
-): { draft: DraftControls; output: EvalOutput } {
+): { valid: boolean; draft: DraftControls; output: EvalOutput } {
   const pt = scenario.meta.problem_type;
-  let refDraft = fallbackOptDraft;
+  if (isCustom || !WEB_CATALOG.scenarios[scenarioId]) {
+    const curOut = bridge.evalSync(scenario, curDraft);
+    return { valid: false, draft: fallbackOptDraft, output: curOut };
+  }
 
-  if (!isCustom && WEB_CATALOG.scenarios[scenarioId]) {
-    const b = WEB_CATALOG.scenarios[scenarioId];
-    if (pt === "P5" && b.optimal_by_curfew && curDraft.curfew !== undefined) {
-      const ck = (Math.round(curDraft.curfew * 2) / 2).toFixed(1);
-      const matched = b.optimal_by_curfew[ck];
-      if (matched) {
-        refDraft = { ...defaultDraftFromBundle(scenario, matched), curfew: curDraft.curfew };
-      } else {
-        refDraft = { ...defaultDraftFromBundle(scenario, b.optimal), curfew: curDraft.curfew };
-      }
-    } else if (pt === "P7") {
-      const src = curDraft.p7Bidirectional && b.optimal_bidirectional ? b.optimal_bidirectional : b.optimal;
-      refDraft = {
+  const b = WEB_CATALOG.scenarios[scenarioId];
+  const commonToggles = {
+    arrivalMode: curDraft.arrivalMode,
+    allowBranchTransfer: curDraft.allowBranchTransfer,
+    sharedPool: curDraft.sharedPool,
+  };
+
+  if (pt === "P4" || pt === "P7") {
+    const rawPool =
+      pt === "P7"
+        ? [
+            ...(curDraft.p7Bidirectional && b.optimal_bidirectional ? [b.optimal_bidirectional] : [b.optimal]),
+            ...((curDraft.p7Bidirectional ? b.candidates_bidirectional : b.candidates) ?? []),
+          ]
+        : [b.optimal, ...(b.candidates ?? [])];
+
+    let bestDraft: DraftControls | null = null;
+    let bestOut: EvalOutput | null = null;
+    for (const src of rawPool) {
+      if (!src) continue;
+      const cand: DraftControls = {
         ...defaultDraftFromBundle(scenario, src),
-        p7Bidirectional: Boolean(curDraft.p7Bidirectional),
+        ...commonToggles,
         fleetMaxOverride: curDraft.fleetMaxOverride,
         maxTphLimit: curDraft.maxTphLimit,
+        ...(pt === "P7"
+          ? {
+              p7Bidirectional: Boolean(curDraft.p7Bidirectional),
+              maxLocalWait: curDraft.maxLocalWait,
+            }
+          : {}),
       };
-    } else if (pt === "P4") {
-      refDraft = {
-        ...defaultDraftFromBundle(scenario, b.optimal),
-        fleetMaxOverride: curDraft.fleetMaxOverride,
-        maxTphLimit: curDraft.maxTphLimit,
-      };
+      const out = bridge.evalSync(scenario, cand);
+      if (out.feasible) {
+        if (
+          !bestOut ||
+          (out.lowerIsBetter
+            ? out.primaryMetricValue < bestOut.primaryMetricValue - 1e-6
+            : out.primaryMetricValue > bestOut.primaryMetricValue + 1e-6)
+        ) {
+          bestDraft = cand;
+          bestOut = out;
+        }
+      }
     }
+    if (bestDraft && bestOut) {
+      return { valid: true, draft: bestDraft, output: bestOut };
+    }
+    // No precomputed candidate satisfies the user's tightened constraints!
+    const fallbackOut = bridge.evalSync(scenario, { ...defaultDraftFromBundle(scenario, b.optimal), ...commonToggles });
+    return { valid: false, draft: fallbackOptDraft, output: fallbackOut };
+  }
+
+  let refDraft = fallbackOptDraft;
+  if (pt === "P5" && b.optimal_by_curfew && curDraft.curfew !== undefined) {
+    const ck = (Math.round(curDraft.curfew * 2) / 2).toFixed(1);
+    const matched = b.optimal_by_curfew[ck];
+    refDraft = { ...defaultDraftFromBundle(scenario, matched ?? b.optimal), curfew: curDraft.curfew };
+  } else {
+    refDraft = defaultDraftFromBundle(scenario, b.optimal);
   }
 
   const synced: DraftControls = {
     ...refDraft,
-    arrivalMode: curDraft.arrivalMode,
-    allowBranchTransfer: curDraft.allowBranchTransfer,
-    sharedPool: curDraft.sharedPool,
+    ...commonToggles,
+    ...(pt === "P0" || pt === "P1" ? { p01Blend: 100, p01Shift: 0 } : {}),
     ...(pt === "P5" && curDraft.curfew !== undefined ? { curfew: curDraft.curfew } : {}),
   };
-  return { draft: synced, output: bridge.evalSync(scenario, synced) };
+  const out = bridge.evalSync(scenario, synced);
+  return { valid: out.feasible, draft: synced, output: out };
 }
 
 interface AppState {
   scenarioId: string;
   isCustomScenario: boolean;
+  hasValidReferenceOptimal: boolean;
   importError: string | null;
   scenario: OperatingScenario;
   draft: DraftControls;
@@ -155,6 +203,7 @@ interface AppState {
   playing: boolean;
   speed: number;
   showCompareModal: boolean;
+  showLawsModal: boolean;
   selectedRuleId: string | null;
 
   selectScenario: (id: string) => void;
@@ -175,14 +224,15 @@ interface AppState {
   setPlaying: (v: boolean) => void;
   setSpeed: (s: number) => void;
   setShowCompareModal: (v: boolean) => void;
+  setShowLawsModal: (v: boolean) => void;
   setSelectedRuleId: (id: string | null) => void;
 }
 
 const initialId = "p0_peak_ramp";
 const initBundle = WEB_CATALOG.scenarios[initialId];
-const initBaseDraft = defaultDraftFromBundle(initBundle.scenario, initBundle.baseline);
+const initBaseDraft = { ...defaultDraftFromBundle(initBundle.scenario, initBundle.baseline), p01Blend: 0, p01Shift: 0 };
 const initDraft = buildInitialDraft(initBundle);
-const initOptDraft = defaultDraftFromBundle(initBundle.scenario, initBundle.optimal);
+const initOptDraft = { ...defaultDraftFromBundle(initBundle.scenario, initBundle.optimal), p01Blend: 100, p01Shift: 0 };
 const initEval = bridge.evalSync(initBundle.scenario, initDraft);
 const initBaseEval = bridge.evalSync(initBundle.scenario, initBaseDraft);
 const initOptEval = bridge.evalSync(initBundle.scenario, initOptDraft);
@@ -191,8 +241,9 @@ function updateBestRecord(
   bests: Record<string, number>,
   id: string,
   out: EvalOutput,
+  isCustom: boolean,
 ): Record<string, number> {
-  if (!out.feasible) return bests;
+  if (isCustom || !out.feasible) return bests;
   const rounded = Math.round(out.primaryMetricValue * 100) / 100;
   const prev = bests[id];
   const improved =
@@ -207,6 +258,7 @@ function updateBestRecord(
 export const useAppStore = create<AppState>((set, get) => ({
   scenarioId: initialId,
   isCustomScenario: false,
+  hasValidReferenceOptimal: true,
   importError: null,
   scenario: initBundle.scenario,
   draft: initDraft,
@@ -223,22 +275,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   playing: !prefersReducedMotion(),
   speed: 6,
   showCompareModal: false,
+  showLawsModal: false,
   selectedRuleId: null,
 
   selectScenario: (id) => {
     const b = bridge.loadBundle(id);
-    const dBase = defaultDraftFromBundle(b.scenario, b.baseline);
+    const pt = b.scenario.meta.problem_type;
+    const dBase: DraftControls =
+      pt === "P0" || pt === "P1"
+        ? { ...defaultDraftFromBundle(b.scenario, b.baseline), p01Blend: 0, p01Shift: 0 }
+        : defaultDraftFromBundle(b.scenario, b.baseline);
     const dStart = buildInitialDraft(b);
-    const dOpt = defaultDraftFromBundle(b.scenario, b.optimal);
+    const dOpt: DraftControls =
+      pt === "P0" || pt === "P1"
+        ? { ...defaultDraftFromBundle(b.scenario, b.optimal), p01Blend: 100, p01Shift: 0 }
+        : defaultDraftFromBundle(b.scenario, b.optimal);
     const out = bridge.evalSync(b.scenario, dStart);
     const baseOut = bridge.evalSync(b.scenario, dBase);
     const optOut = bridge.evalSync(b.scenario, dOpt);
-    const pt = b.scenario.meta.problem_type;
     const nextTab = chooseValidTab(pt, get().scenario.meta.problem_type, get().activeTab);
 
     set({
       scenarioId: id,
       isCustomScenario: false,
+      hasValidReferenceOptimal: optOut.feasible,
       importError: null,
       scenario: b.scenario,
       draft: dStart,
@@ -267,15 +327,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       nextDraft.curfew !== st.draft.curfew ||
       nextDraft.p7Bidirectional !== st.draft.p7Bidirectional ||
       nextDraft.fleetMaxOverride !== st.draft.fleetMaxOverride ||
-      nextDraft.maxTphLimit !== st.draft.maxTphLimit;
+      nextDraft.maxTphLimit !== st.draft.maxTphLimit ||
+      nextDraft.maxLocalWait !== st.draft.maxLocalWait;
     const ref = refChanged
       ? resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, nextDraft)
-      : { draft: st.optimalDraft, output: st.optimalOutput };
-    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
+      : { valid: st.hasValidReferenceOptimal, draft: st.optimalDraft, output: st.optimalOutput };
+    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out, st.isCustomScenario);
     set({
       draft: nextDraft,
       history: recordHistory ? [...st.history.slice(-24), st.draft] : st.history,
       evalOutput: out,
+      hasValidReferenceOptimal: ref.valid,
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
       personalBests: nextBests,
@@ -297,6 +359,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       draft: prev,
       history: st.history.slice(0, -1),
       evalOutput: out,
+      hasValidReferenceOptimal: ref.valid,
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
     });
@@ -305,11 +368,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyOptimal: () => {
     const st = get();
     const ref = resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, st.draft);
-    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, ref.output);
+    if (!ref.valid) return; // Never overwrite current plan with an infeasible / constraint-violating reference!
+    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, ref.output, st.isCustomScenario);
     set({
       draft: ref.draft,
       history: [...st.history.slice(-24), st.draft],
       evalOutput: ref.output,
+      hasValidReferenceOptimal: true,
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
       personalBests: nextBests,
@@ -319,7 +384,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyOptimalForCurrentHeadway: () => {
     const st = get();
     if (st.isCustomScenario || !WEB_CATALOG.scenarios[st.scenarioId]) {
-      get().applyOptimal();
       return;
     }
     const b = WEB_CATALOG.scenarios[st.scenarioId];
@@ -332,7 +396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sharedPool: st.draft.sharedPool,
     };
     const out = bridge.evalSync(st.scenario, dOpt);
-    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
+    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out, st.isCustomScenario);
     set({ draft: dOpt, history: [...st.history.slice(-24), st.draft], evalOutput: out, personalBests: nextBests });
   },
 
@@ -348,6 +412,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       draft: dInit,
       history: [...st.history.slice(-24), st.draft],
       evalOutput: out,
+      hasValidReferenceOptimal: ref.valid,
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
     });
@@ -381,6 +446,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         scenarioId: scen.meta.id,
         isCustomScenario: true,
+        hasValidReferenceOptimal: false,
         importError: null,
         scenario: scen,
         draft: dStart,
@@ -412,5 +478,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPlaying: (v) => set({ playing: v }),
   setSpeed: (s) => set({ speed: s }),
   setShowCompareModal: (v) => set({ showCompareModal: v }),
+  setShowLawsModal: (v) => set({ showLawsModal: v }),
   setSelectedRuleId: (id) => set({ selectedRuleId: id }),
 }));

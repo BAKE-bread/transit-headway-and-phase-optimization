@@ -154,4 +154,60 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
     expect(downGrp).toBeDefined();
     expect((downGrp?.meanWait ?? 0) > 0).toBe(true);
   });
+
+  it("enforces CR-008 review-2 contracts: P7 reverse kinematics/min_freq, P6 multi-cycle wrap, and all 10 raw benchmark imports", () => {
+    // 1. P7 asymmetric reverse min_run_bwd must actually affect reverse trajectory, turnaround, and OD cost
+    const b7 = catalog.scenarios["p7_express_local"];
+    const asymScen = JSON.parse(JSON.stringify(b7.scenario));
+    asymScen.infrastructure.segments[0].min_run_bwd = 6;
+    const biDraft = { ...defaultDraftFromBundle(asymScen, b7.optimal_bidirectional!), p7Bidirectional: true };
+    const symOut = evaluateScenario(b7.scenario, { ...defaultDraftFromBundle(b7.scenario, b7.optimal_bidirectional!), p7Bidirectional: true });
+    const asymOut = evaluateScenario(asymScen, biDraft);
+    const revLocal = asymOut.trainRuns.find((r) => r.serviceClass === "local" && r.direction === "-")!;
+    const pS1 = revLocal.points.find((p) => p.station === "S1")!;
+    const pS0 = revLocal.points.find((p) => p.station === "S0")!;
+    expect(pS0.arrival - pS1.departure).toBeCloseTo(6, 6);
+    expect(asymOut.meanGeneralized).not.toBeCloseTo(symOut.meanGeneralized, 4);
+
+    // 2. P7 segment min_freq_tph must reject insufficient total frequency (matching Python)
+    const highFreqScen = JSON.parse(JSON.stringify(b7.scenario));
+    highFreqScen.infrastructure.segments[0].min_freq_tph_fwd = 13;
+    const hfOut = evaluateScenario(highFreqScen, defaultDraftFromBundle(highFreqScen, b7.optimal));
+    expect(hfOut.feasible).toBe(false);
+
+    // 3. P6 multi-cycle delay wrap (delay=12, ph=1.5, cap=0, H=10 -> ready=13.5 -> next train 21.5 -> wait=8.0 >= 0)
+    const b6 = catalog.scenarios["p6_holding_full_cost"];
+    const wrapScen = JSON.parse(JSON.stringify(b6.scenario));
+    wrapScen.timetable.perturbation.delay_scenarios = [{ delay: 12, probability: 1 }];
+    const wrapOut = evaluateScenario(wrapScen, { ...defaultDraftFromBundle(wrapScen, b6.baseline), plannedPhase: 1.5, holdCap: 0 });
+    expect(wrapOut.meanWait).toBeCloseTo(8.0, 6);
+    expect(wrapOut.primaryMetricValue).toBeGreaterThan(0);
+
+    // 4. All 10 raw benchmark files in scenarios/benchmarks/*.json must import cleanly & produce valid schedules
+    const benchDir = path.resolve(__dirname, "../../../../scenarios/benchmarks");
+    const files = [
+      "p0_peak_ramp.json",
+      "p1_line_ramp.json",
+      "p2_dual_hub_sync.json",
+      "p3_short_turn.json",
+      "p3_diametral_short_turn.json",
+      "p4_y_branch_mode1.json",
+      "p4_y_branch_mode2.json",
+      "p5_last_train_curfew.json",
+      "p6_holding_full_cost.json",
+      "p7_express_local.json",
+    ];
+    for (const fn of files) {
+      const raw = JSON.parse(fs.readFileSync(path.join(benchDir, fn), "utf-8"));
+      const v = validateImportedPayload(raw);
+      expect(v.ok, `${fn} validation failed: ${!v.ok ? v.error : ""}`).toBe(true);
+      if (!v.ok) continue;
+      const d = defaultDraftFromBundle(v.scenario, v.scenario.optimization.baseline ?? {});
+      const out = evaluateScenario(v.scenario, d);
+      expect(Number.isFinite(out.primaryMetricValue), `${fn} non-finite metric`).toBe(true);
+      if (fn.startsWith("p4_") || fn.startsWith("p6_")) {
+        expect(out.feasible, `${fn} should import feasible`).toBe(true);
+      }
+    }
+  });
 });

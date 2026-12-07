@@ -9,6 +9,7 @@ interface Props {
   optimalDraft: DraftControls;
   evalOut: EvalOutput;
   optimalOut: EvalOutput;
+  hasValidReferenceOptimal: boolean;
   onApplyOptimal: () => void;
   onOpenAnalysis: () => void;
   onClose: () => void;
@@ -65,6 +66,9 @@ function buildDiffPoints(
     pts.push(
       `上/下行终到时刻：当前 ${formatClockTime(Number(curOut.extraMetrics.termArrFwd ?? 0), 1380, true)} / ${formatClockTime(Number(curOut.extraMetrics.termArrBwd ?? 0), 1380, true)}；末班可达人数当前 ${curOut.primaryMetricValue.toFixed(0)} 人，最优 ${optOut.primaryMetricValue.toFixed(0)} 人。`,
     );
+    if (curfew < 37.5) {
+      pts.push("S8 D+→A+（55人）23:33 到位、驶至终点 S10 最早 23:37:30，在当前天窗下物理不可达；放宽天窗至 23:38 可全部接上（420人）。");
+    }
   } else if (pt === "P6") {
     pts.push(`计划发车与等候上限：当前 (+${cur.plannedPhase?.toFixed(2)}m, 等 ${cur.holdCap?.toFixed(2)}m)，最优 (+${opt.plannedPhase?.toFixed(2)}m, 等 ${opt.holdCap?.toFixed(2)}m)。`);
     pts.push(`换乘接上率：当前 ${((curOut.catchProbability ?? 0) * 100).toFixed(0)}%，最优 ${((optOut.catchProbability ?? 0) * 100).toFixed(0)}%。`);
@@ -86,17 +90,20 @@ export const ComparisonModal: React.FC<Props> = ({
   optimalDraft,
   evalOut,
   optimalOut,
+  hasValidReferenceOptimal,
   onApplyOptimal,
   onOpenAnalysis,
   onClose,
 }) => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const points = buildDiffPoints(scenario, draft, optimalDraft, evalOut, optimalOut);
   const unit = scenario.meta.problem_type === "P0" ? "班" : "列";
   const fleetLabel = scenario.meta.problem_type === "P0" ? "班次" : "车底";
 
-  // Accessible Escape close, initial focus, focus trap, and focus restoration (U10)
+  // Accessible Escape close, initial focus ONCE on mount (never steals focus on playback ticks!), focus trap & restore
   useEffect(() => {
     const prevFocus = document.activeElement as HTMLElement | null;
     closeBtnRef.current?.focus();
@@ -104,12 +111,12 @@ export const ComparisonModal: React.FC<Props> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === "Tab" && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
         );
         if (focusables.length === 0) return;
         const first = focusables[0];
@@ -128,7 +135,7 @@ export const ComparisonModal: React.FC<Props> = ({
       window.removeEventListener("keydown", onKeyDown);
       prevFocus?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div
@@ -204,11 +211,12 @@ export const ComparisonModal: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              disabled={!hasValidReferenceOptimal}
               onClick={() => {
                 onApplyOptimal();
                 onClose();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#124f40] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#124f40] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Sparkles className="h-3.5 w-3.5" />
               应用最优方案

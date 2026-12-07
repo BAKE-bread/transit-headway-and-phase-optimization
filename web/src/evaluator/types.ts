@@ -160,6 +160,7 @@ export interface DraftControls {
   kShort?: number;
   shortPatternId?: string | null;
   offsetShort?: number;
+  layoverFullEnd?: number;
   layoverShortEnd?: number;
   // P4 & P7 adjustable constraint limits
   fleetMaxOverride?: number;
@@ -188,6 +189,7 @@ export interface DraftControls {
   maxLocalWait?: number;
   p7Bidirectional?: boolean;
   p7ExpTurnbackExtra?: number;
+  p7LocTurnbackExtra?: number;
 }
 
 export interface TrainRunPoint {
@@ -323,6 +325,8 @@ export interface ScenarioBundle {
   optimal_by_headway?: Record<string, Record<string, any>>;
   optimal_by_curfew?: Record<string, Record<string, any>>;
   optimal_bidirectional?: Record<string, any>;
+  candidates?: Record<string, any>[];
+  candidates_bidirectional?: Record<string, any>[];
   frontier: { x: number; y: number; label: string }[];
   frontier_axes: { x: string; y: string };
   drivers: Record<string, number>;

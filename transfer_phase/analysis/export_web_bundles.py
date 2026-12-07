@@ -218,10 +218,18 @@ def _export_p4(scen: OperatingScenario) -> Dict[str, Any]:
                 for g in s.groups
             ],
         }
+    cands_sorted = sorted(res.all_candidates, key=lambda s: (s.mean_generalized, s.fleet.active_fleet))
+    # Keep best feasible candidate per (fleet_active, round(trunk_core_tph)) bucket so constraint tightening finds exact optima
+    bucketed_p4: Dict[tuple, Any] = {}
+    for s in cands_sorted:
+        bk = (s.fleet.active_fleet, round(float(s.trunk_core_tph), 1))
+        if bk not in bucketed_p4:
+            bucketed_p4[bk] = _ser(s)
     return {
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
+        "candidates": list(bucketed_p4.values()),
         "frontier": [
             {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
             for s in res.fleet_frontier
@@ -330,6 +338,7 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
             "overtake_counts": dict(s.overtake_counts),
             "bidirectional": bool(s.bidirectional),
             "exp_turnback_extra": float(s.exp_turnback_extra),
+            "loc_turnback_extra": float(s.loc_turnback_extra),
             "overtaking_occurred": s.overtaking_occurred,
             "regime_label": s.regime_label,
             "fleet_independent": s.fleet.fleet_independent,
@@ -347,11 +356,23 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
                 for g in s.groups
             ],
         }
+    def _bucket_p7(cands: Any) -> List[Dict[str, Any]]:
+        ordered = sorted(cands, key=lambda s: (s.mean_generalized, s.fleet.active_fleet))
+        out_b: Dict[tuple, Dict[str, Any]] = {}
+        for s in ordered:
+            tph = round(float(60 * (s.k_express + s.k_local) / s.cycle_period), 1)
+            bk = (s.fleet.active_fleet, tph, float(s.max_local_gap))
+            if bk not in out_b:
+                out_b[bk] = _ser(s)
+        return list(out_b.values())
+
     return {
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
         "optimal_bidirectional": _ser(res_bi.best),
+        "candidates": _bucket_p7(res.all_candidates),
+        "candidates_bidirectional": _bucket_p7(res_bi.all_candidates),
         "frontier": [
             {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
             for s in res.fleet_frontier

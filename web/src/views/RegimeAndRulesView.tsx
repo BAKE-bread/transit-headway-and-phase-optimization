@@ -47,6 +47,19 @@ const PARAM_LABELS: Record<string, string> = {
   long_od_share: "长途直达客流占比",
   skip_saving_over_cycle: "跨站省时占周期比",
   overtaking_eccentricity: "越行站偏心度",
+  eta_q: "核心段客流集中度",
+  eta_L: "小交路长度占比",
+};
+
+const LAWS_BY_PT: Record<string, string[]> = {
+  P0: ["F4"],
+  P1: ["F4"],
+  P2: ["F1", "F2"],
+  P3: ["F2", "F3"],
+  P4: ["F2", "F3", "F6"],
+  P5: ["F1"],
+  P6: ["F5"],
+  P7: ["F2", "F3"],
 };
 
 function labelOf(k: string): string {
@@ -71,16 +84,18 @@ function draftPatchForRegime(pt: string, regime: string): Partial<DraftControls>
 interface Props {
   bundle: ScenarioBundle;
   evalOut: EvalOutput;
+  isCustomScenario?: boolean;
   onApplyParams: (patch: Partial<DraftControls>) => void;
+  onOpenAllLaws?: () => void;
 }
 
-export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, onApplyParams }) => {
+export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomScenario, onApplyParams, onOpenAllLaws }) => {
   const frontierRef = useRef<HTMLDivElement | null>(null);
   const regimeRef = useRef<HTMLDivElement | null>(null);
   const sobolRef = useRef<HTMLDivElement | null>(null);
 
   const pt = bundle.scenario.meta.problem_type;
-  const analysis: AnalysisBundle | undefined = WEB_CATALOG.analyses[pt];
+  const analysis: AnalysisBundle | undefined = isCustomScenario ? undefined : WEB_CATALOG.analyses[pt];
   const [clickedCell, setClickedCell] = useState<{ x: number; y: number; regime: string; applied: boolean } | null>(null);
 
   const frontierHint =
@@ -371,21 +386,37 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, onApplyPa
         </div>
       )}
 
-      {/* Concise Plain-Chinese Cross-Scenario Laws (no raw code tokens!) */}
+      {/* Scenario-specific governing laws only (full F1–F6 moved to top-level global modal!) */}
       <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-        <h3 className="mb-3 text-sm font-semibold text-[#172822]">跨场景调度规律</h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#172822]">本场景对应核心规律</h3>
+          {onOpenAllLaws && (
+            <button
+              type="button"
+              onClick={onOpenAllLaws}
+              className="rounded-lg border border-[#ccd8d1] bg-[#f4f8f6] px-2.5 py-1 text-xs font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+            >
+              查看全部通用规律 (F1–F6)
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-          {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
-            <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"}`}>
-                  {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
-                </span>
-              </div>
-              <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
-            </div>
-          ))}
+          {(LAWS_BY_PT[pt] ?? ["F1"])
+            .filter((id) => Boolean(WEB_CATALOG.laws[id]))
+            .map((id) => {
+              const law = WEB_CATALOG.laws[id];
+              return (
+                <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"}`}>
+                      {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
+                </div>
+              );
+            })}
         </div>
       </div>
     </div>

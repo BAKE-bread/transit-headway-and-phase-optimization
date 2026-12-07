@@ -1,6 +1,6 @@
 import React, { Suspense, useEffect, useRef } from "react";
-import { Play, Pause, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { bridge } from "./bridge/client";
+import { Play, Pause, AlertTriangle, CheckCircle2, BookOpen, X } from "lucide-react";
+import { bridge, WEB_CATALOG } from "./bridge/client";
 import { useAppStore } from "./store/useAppStore";
 import { ScenarioSidebar, SCENARIO_META } from "./components/ScenarioSidebar";
 import { ControlPanel } from "./components/ControlPanel";
@@ -60,10 +60,19 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.key === "Escape") {
+        const cur = useAppStore.getState();
+        if (cur.showLawsModal) {
+          e.preventDefault();
+          cur.setShowLawsModal(false);
+          return;
+        }
+      }
+
       if (e.code === "Space" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (isEditable || tag === "BUTTON" || tag === "A") return;
         const cur = useAppStore.getState();
-        if (cur.showCompareModal) return;
+        if (cur.showCompareModal || cur.showLawsModal) return;
         e.preventDefault();
         cur.togglePlaying();
       }
@@ -131,10 +140,18 @@ export const App: React.FC = () => {
         {t("app.skipToMain")}
       </a>
 
-      {/* Minimal Header */}
+      {/* Minimal Header with Global Cross-Scenario Laws Entry */}
       <header className="border-b-4 border-[#367e65] bg-[#12372e] text-white">
         <div className="mx-auto flex max-w-[1480px] items-center justify-between px-4 py-3">
           <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t("app.title")}</h1>
+          <button
+            type="button"
+            onClick={() => st.setShowLawsModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            通用调度规律 (F1–F6)
+          </button>
         </div>
       </header>
 
@@ -265,7 +282,9 @@ export const App: React.FC = () => {
             <RegimeAndRulesView
               bundle={bundle}
               evalOut={st.evalOutput}
+              isCustomScenario={st.isCustomScenario}
               onApplyParams={(patch) => st.updateDraft(patch)}
+              onOpenAllLaws={() => st.setShowLawsModal(true)}
             />
           )}
 
@@ -297,6 +316,7 @@ export const App: React.FC = () => {
           canUndo={st.history.length > 0}
           importError={st.importError}
           isCustomScenario={st.isCustomScenario}
+          hasValidReferenceOptimal={st.hasValidReferenceOptimal}
           onClearImportError={st.clearImportError}
           onUpdateDraft={st.updateDraft}
           onUndo={st.undoDraft}
@@ -318,10 +338,57 @@ export const App: React.FC = () => {
           optimalDraft={st.optimalDraft}
           evalOut={st.evalOutput}
           optimalOut={st.optimalOutput}
+          hasValidReferenceOptimal={st.hasValidReferenceOptimal}
           onApplyOptimal={st.applyOptimal}
           onOpenAnalysis={() => st.setActiveTab("regimeRules")}
           onClose={() => st.setShowCompareModal(false)}
         />
+      )}
+
+      {/* Global Top-Level Cross-Scenario Laws Modal (shown once at app level instead of repeated per scenario!) */}
+      {st.showLawsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="global-laws-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) st.setShowLawsModal(false);
+          }}
+        >
+          <div className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 id="global-laws-title" className="text-base font-bold text-[#172822]">
+                跨场景通用调度规律总览（F1–F6）
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => st.setShowLawsModal(false)}
+                className="rounded p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
+                <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                        law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

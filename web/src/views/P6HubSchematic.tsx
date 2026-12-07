@@ -45,9 +45,11 @@ export const P6HubSchematic: React.FC<Props> = ({
       const ready = delay + walk;
       const hold = ready <= ph + 1e-9 ? 0 : ready <= ph + cap + 1e-9 ? ready - ph : cap;
       const caught = ready <= ph + cap + 1e-9;
-      const tw = caught ? Math.max(0, ph - ready) : ph + H - ready;
+      const kNext = caught ? 0 : Math.max(1, Math.ceil((ready - ph - 1e-9) / H));
+      const nextDep = ph + kNext * H;
+      const tw = caught ? Math.max(0, ph - ready) : nextDep - ready;
       const netDelay = Math.max(0, hold - rec);
-      return { idx, delay, prob, ready, hold, caught, tw, netDelay };
+      return { idx, delay, prob, ready, hold, caught, kNext, nextDep, tw, netDelay };
     });
   }, [pert.delay_scenarios, walk, ph, cap, H, rec]);
 
@@ -58,20 +60,21 @@ export const P6HubSchematic: React.FC<Props> = ({
     ready: 3.5,
     hold: 0,
     caught: false,
+    kNext: 1,
+    nextDep: ph + H,
     tw: 8,
     netDelay: 0,
   };
 
-  // Playback window spans 0 .. max(14, H + ph + 2) so both B1 downstream run and B2 pickup are visible
-  const maxT = Math.max(14, Math.ceil(H + ph + 1.5));
+  // Playback spans from 0 through B1 reaching S4 and next-train B2 pickup
+  const maxT = Math.max(14, Math.ceil(Math.max(activeSc.nextDep + 2, ph + activeSc.hold + 8.5)));
   const t = Math.min(maxT, Math.max(0, simTime));
 
-  // Auto-wrap simTime within [0, maxT] cleanly when P6 is active
   useEffect(() => {
     if (simTime > maxT) onSeekTime(0);
   }, [simTime, maxT, onSeekTime]);
 
-  // Coordinates (820 x 206 matching SchematicView.tsx)
+  // Coordinates (820 x 206 consistent with SchematicView.tsx)
   const yA = 46;
   const yB = 122;
   const xS1 = 316;
@@ -79,67 +82,125 @@ export const P6HubSchematic: React.FC<Props> = ({
   const xS3 = 626;
   const xS4 = 772;
   const xALeft = 44;
-  const xAEnd = 266;
+  const xBStart = 188;
 
-  // Delay axis along Feeder A (0..8m maps right-to-left or left-to-right; left=0m on-time -> right=8m late for direct reading)
-  const delayToX = (d: number) => 56 + (Math.min(8, Math.max(0, d)) / 8) * 194;
-  const maxCatchDelay = Math.max(0, ph + cap - walk);
-  const cutoffX = delayToX(Math.min(8, maxCatchDelay));
+  const maxCatchDelay = Math.max(0, ph - walk + cap);
 
-  // Animated Train A on Feeder A: arrives at S1-top (x=xS1, y=yA) at t = activeSc.delay
-  const trainAFrac = Math.min(1, Math.max(0, (t - (activeSc.delay - 2.2)) / 2.2));
+  // Pure spatial Feeder Train A: enters from xALeft at delay-2.2, reaches S1-A at delay, discharges until delay+1.4
+  const aApproachStart = activeSc.delay - 2.2;
+  const aWaitingOutside = t < aApproachStart;
+  const trainAFrac = Math.min(1, Math.max(0, (t - aApproachStart) / 2.2));
   const trainAX = xALeft + trainAFrac * (xS1 - xALeft);
-  const showTrainA = t >= activeSc.delay - 2.5 && t <= activeSc.delay + 2.2;
+  const showTrainA = t >= aApproachStart && t <= activeSc.delay + 1.8;
 
-  // Animated Transferring Passengers (marching blue dots down walkway from yA to yB during [delay, delay + walk])
+  // Continuous 5-phase B1 kinematics anchored to SCHEDULED arrival b1Arr = ph - dwell (B1 NEVER vanishes!)
+  const dwell = 0.6;
+  const b1Arr = ph - dwell;
+  const b1Dep = ph + activeSc.hold;
+  const segRun = 2.6;
+  const recUsed = Math.min(activeSc.hold, rec);
+  const seg1 = Math.max(1.2, segRun - recUsed * 0.5);
+  const seg2 = Math.max(1.2, segRun - recUsed * 0.35);
+  const seg3 = Math.max(1.2, segRun - recUsed * 0.15);
+  const b1ArrS2 = b1Dep + seg1;
+  const b1ArrS3 = b1ArrS2 + seg2;
+  const b1ArrS4 = b1ArrS3 + seg3;
+
+  // Next-cycle train B2 (or B(kNext+1) if delay spans >1 cycle)
+  const b2Dep = activeSc.caught ? ph + H : activeSc.nextDep;
+  const b2Arr = b2Dep - dwell;
+  const b2Label = activeSc.kNext > 1 ? `B${activeSc.kNext + 1}` : "B2";
+
+  // Boarding timestamps & dynamic passenger counts (180 -> 225!)
+  const b1BoardTime = activeSc.caught ? Math.max(activeSc.ready, b1Arr) : Infinity;
+  const b2BoardTime = !activeSc.caught ? Math.max(activeSc.ready, b2Arr) : Infinity;
+  const b1Boarded = activeSc.caught && t >= b1BoardTime;
+  const b2Boarded = !activeSc.caught && t >= b2BoardTime;
+  const b1Pax = b1Boarded ? nOn + nT : nOn;
+  const b2Pax = b2Boarded ? nOn + nT : nOn;
+
+  // Walking & S1 platform waiting dots (clears the instant passengers board!)
   const walkProgress = (t - activeSc.delay) / Math.max(0.1, walk);
   const walkingNow = walkProgress >= 0 && walkProgress <= 1;
-  const waitingAtS1 =
-    t > activeSc.ready &&
-    (activeSc.caught ? t < ph + activeSc.hold + 0.15 : t < ph + H + 0.15);
+  const waitingAtS1 = t > activeSc.ready && (activeSc.caught ? t < b1BoardTime : t < b2BoardTime);
 
-  // Train B1 departure from S1
-  const b1Dep = ph + activeSc.hold;
-  const segRun = 2.6; // visual segment run between S1-S2-S3-S4
-  const b1Holding = t >= ph && t < b1Dep;
+  // B1 live position & visual state (always visible!)
+  const b1State = useMemo(() => {
+    if (t < b1Arr - 1.8) {
+      return { x: xBStart, phase: "staged" as const, opacity: 0.72 };
+    }
+    if (t < b1Arr) {
+      const f = (t - (b1Arr - 1.8)) / 1.8;
+      return { x: xBStart + f * (xS1 - xBStart), phase: "approaching" as const, opacity: 1 };
+    }
+    if (t <= b1Dep) {
+      const isHolding = activeSc.hold > 0.01 && t >= ph;
+      return { x: xS1, phase: isHolding ? ("holding" as const) : ("dwelling" as const), opacity: 1 };
+    }
+    if (t <= b1ArrS2) {
+      return { x: xS1 + ((t - b1Dep) / seg1) * (xS2 - xS1), phase: "running" as const, opacity: 1 };
+    }
+    if (t <= b1ArrS3) {
+      return { x: xS2 + ((t - b1ArrS2) / seg2) * (xS3 - xS2), phase: "running" as const, opacity: 1 };
+    }
+    if (t <= b1ArrS4) {
+      return { x: xS3 + ((t - b1ArrS3) / seg3) * (xS4 - xS3), phase: "running" as const, opacity: 1 };
+    }
+    return { x: xS4 + 14, phase: "passed" as const, opacity: 0.42 };
+  }, [t, b1Arr, b1Dep, ph, activeSc.hold, seg1, seg2, seg3, b1ArrS2, b1ArrS3, b1ArrS4]);
+
+  const b1Holding = b1State.phase === "holding";
   const holdArcFrac = cap > 0.01 ? Math.min(1, Math.max(0, (t - ph) / Math.max(0.01, cap))) : 0;
 
-  // Compute Train B1 x position (actual with recovery vs scheduled ghost)
-  const computeLineBX = (depTime: number, recoveryAmt: number): number | null => {
-    if (t < depTime - 2.5) return null;
-    if (t <= depTime) {
-      // Approaching S1 from left stub (x=228 -> xS1)
-      const f = Math.min(1, Math.max(0, (t - (depTime - 1.8)) / 1.8));
-      return 228 + f * (xS1 - 228);
-    }
-    const elapsed = t - depTime;
-    // Apply recovery smoothly across S1->S2->S3->S4
-    const seg1 = Math.max(1.2, segRun - recoveryAmt * 0.5);
-    const seg2 = Math.max(1.2, segRun - recoveryAmt * 0.35);
-    const seg3 = Math.max(1.2, segRun - recoveryAmt * 0.15);
-    if (elapsed <= seg1) return xS1 + (elapsed / seg1) * (xS2 - xS1);
-    if (elapsed <= seg1 + seg2) return xS2 + ((elapsed - seg1) / seg2) * (xS3 - xS2);
-    if (elapsed <= seg1 + seg2 + seg3) return xS3 + ((elapsed - seg1 - seg2) / seg3) * (xS4 - xS3);
+  // Scheduled Ghost B1 (only when B1 actually holds > 0.05m and has left S1)
+  const b1GhostX = useMemo(() => {
+    if (activeSc.hold <= 0.05 || t < ph) return null;
+    const el = t - ph;
+    if (el <= segRun) return xS1 + (el / segRun) * (xS2 - xS1);
+    if (el <= 2 * segRun) return xS2 + ((el - segRun) / segRun) * (xS3 - xS2);
+    if (el <= 3 * segRun) return xS3 + ((el - 2 * segRun) / segRun) * (xS4 - xS3);
     return null;
-  };
+  }, [activeSc.hold, t, ph]);
 
-  const b1ActualX = computeLineBX(b1Dep, Math.min(activeSc.hold, rec));
-  const b1GhostX = activeSc.hold > 0.05 ? computeLineBX(ph, 0) : null;
-  const b2X = computeLineBX(ph + H, 0);
+  // Next-cycle Train B2 position
+  const b2X = useMemo(() => {
+    if (t < b2Arr - 1.8) return null;
+    if (t < b2Arr) return xBStart + ((t - (b2Arr - 1.8)) / 1.8) * (xS1 - xBStart);
+    if (t <= b2Dep) return xS1;
+    const el = t - b2Dep;
+    if (el <= segRun) return xS1 + (el / segRun) * (xS2 - xS1);
+    if (el <= 2 * segRun) return xS2 + ((el - segRun) / segRun) * (xS3 - xS2);
+    if (el <= 3 * segRun) return xS3 + ((el - 2 * segRun) / segRun) * (xS4 - xS3);
+    return null;
+  }, [t, b2Arr, b2Dep]);
 
-  // Downstream station waiting dots (grow until B1 passes, color turns amber/red if netDelay > 0)
+  // Downstream S2/S3/S4 with PER-STATION actual lateness (shows progressive recovery along S1->S4!)
   const downstreamStations = [
-    { id: "S2", x: xS2, arrSched: ph + segRun, arrAct: b1Dep + Math.max(1.2, segRun - Math.min(activeSc.hold, rec) * 0.5) },
-    { id: "S3", x: xS3, arrSched: ph + 2 * segRun, arrAct: b1Dep + Math.max(1.2, segRun - Math.min(activeSc.hold, rec) * 0.5) + Math.max(1.2, segRun - Math.min(activeSc.hold, rec) * 0.35) },
-    { id: "S4", x: xS4, arrSched: ph + 3 * segRun, arrAct: b1Dep + 3 * segRun - Math.min(activeSc.hold, rec) },
+    { id: "S2", x: xS2, arrSched: ph + segRun, arrAct: b1ArrS2, late: Math.max(0, b1ArrS2 - (ph + segRun)) },
+    { id: "S3", x: xS3, arrSched: ph + 2 * segRun, arrAct: b1ArrS3, late: Math.max(0, b1ArrS3 - (ph + 2 * segRun)) },
+    { id: "S4", x: xS4, arrSched: ph + 3 * segRun, arrAct: b1ArrS4, late: Math.max(0, b1ArrS4 - (ph + 3 * segRun)) },
   ];
 
-  // Onboard tension color while B1 waits
-  const onboardColor = b1Holding || (t >= b1Dep && activeSc.hold > 0.1) ? (activeSc.hold > rec ? "#b91c1c" : "#d97706") : "#15803d";
+  const onboardColor =
+    b1Holding || (t >= b1Dep && activeSc.hold > 0.1)
+      ? activeSc.hold > rec + 1e-6
+        ? "#b91c1c"
+        : "#d97706"
+      : "#15803d";
+
+  const recoveryBanner =
+    activeSc.hold <= 0.05
+      ? `S1–S4 全段合计最多追回 ${rec.toFixed(1)}m`
+      : activeSc.netDelay <= 0.05
+        ? `S1–S4 全段共追回 ${activeSc.hold.toFixed(1)}m / 上限 ${rec.toFixed(1)}m（至 S4 无净晚点）`
+        : `S1–S4 全段共追回 ${rec.toFixed(1)}m · 至 S4 仍晚 +${activeSc.netDelay.toFixed(1)}m`;
+
+  // Last caught index for placing the orange threshold divider between caught & missed pills
+  const lastCaughtIdx = scenarios.reduce((acc, sc, i) => (sc.caught ? i : acc), -1);
 
   return (
     <div className="rounded-xl border border-[#ccd8d1] bg-white p-3">
-      {/* Header matching SchematicView.tsx */}
+      {/* Header + Top Scenario Selector Bar (decoupled cleanly from spatial Line A track!) */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-[#172822]">S1 枢纽现场推演</h3>
@@ -156,29 +217,33 @@ export const P6HubSchematic: React.FC<Props> = ({
               ? activeSc.hold > 0.05
                 ? `B1 晚发 ${activeSc.hold.toFixed(1)}m 接上`
                 : "准点接上 B1"
-              : `错过 B1 · 等下班 ${activeSc.tw.toFixed(1)}m`}
+              : `错过 B1 · 等 ${b2Label} ${activeSc.tw.toFixed(1)}m`}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={onTogglePlaying}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#ccd8d1] px-2 py-0.5 text-xs font-medium text-[#172822] hover:bg-[#f4f6f4]"
-          >
-            {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            {playing ? "暂停" : "播放"}
-          </button>
-          <div className="flex items-center gap-1">
-            {scenarios.map((sc) => (
+        <button
+          type="button"
+          onClick={onTogglePlaying}
+          className="inline-flex items-center gap-1 rounded-lg border border-[#ccd8d1] px-2.5 py-0.5 text-xs font-medium text-[#172822] hover:bg-[#f4f6f4]"
+        >
+          {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+          {playing ? "暂停" : "播放"}
+        </button>
+      </div>
+
+      {/* Dedicated Delay Scenario Selector Bar with Cutoff Divider */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#f7faf8] px-2.5 py-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 font-semibold text-[#2f453c]">模拟 A 车晚点：</span>
+          {scenarios.map((sc, i) => (
+            <React.Fragment key={sc.idx}>
               <button
-                key={sc.idx}
                 type="button"
                 onClick={() => {
                   onSelectScenario(sc.idx);
                   onSeekTime(0);
                 }}
-                className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition ${
+                className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition ${
                   sc.idx === activeSc.idx
                     ? sc.caught
                       ? "bg-[#15803d] text-white"
@@ -190,12 +255,18 @@ export const P6HubSchematic: React.FC<Props> = ({
               >
                 {sc.delay === 0 ? "准点" : `+${sc.delay}m`}
               </button>
-            ))}
-          </div>
+              {i === lastCaughtIdx && i < scenarios.length - 1 && (
+                <span className="mx-0.5 inline-block h-4 w-0.5 rounded bg-[#d97706]" title="接上 / 错过分界" />
+              )}
+            </React.Fragment>
+          ))}
         </div>
+        <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-800 tabular-nums">
+          当前最多接 +{maxCatchDelay.toFixed(1)}m
+        </span>
       </div>
 
-      {/* Scrubber bar (auto-pauses on pointer or keyboard interaction) */}
+      {/* Scrubber bar */}
       <div className="mb-2 flex items-center gap-2">
         <input
           type="range"
@@ -211,47 +282,29 @@ export const P6HubSchematic: React.FC<Props> = ({
         />
       </div>
 
-      {/* Pure visual-first T-Junction Live Hub Schematic (zero prose blocks!) */}
+      {/* Pure Spatial T-Junction Live Hub Schematic */}
       <svg viewBox="0 0 820 206" className="h-auto w-full" role="img" aria-label="S1 枢纽晚点等车实时推演图">
-        {/* Feeder Line A (upper-left dashed blue) */}
+        {/* Feeder Line A (pure spatial track, zero time ticks!) */}
         <line x1={xALeft} y1={yA} x2={xS1} y2={yA} stroke="#1d5e8a" strokeWidth={3.6} strokeDasharray="7 4" opacity={0.85} />
         <text x={xALeft} y={24} fontSize={10} fontWeight={700} fill="#1d5e8a">
-          A 线换入（{nT}人）
+          A 线进站（换乘 {nT} 人）→
         </text>
 
-        {/* Delay cutoff marker on Feeder A */}
-        <line x1={cutoffX} y1={32} x2={cutoffX} y2={62} stroke="#d97706" strokeWidth={2} strokeDasharray="3 2" />
-        <text x={cutoffX} y={74} textAnchor="middle" fontSize={9} fontWeight={700} fill="#b45309">
-          最多接 +{maxCatchDelay.toFixed(1)}m
-        </text>
-
-        {/* 6 clickable delay ticks along Feeder A */}
-        {scenarios.map((sc) => {
-          const sx = delayToX(sc.delay);
-          const isSel = sc.idx === activeSc.idx;
-          const col = sc.caught ? "#15803d" : "#b91c1c";
-          return (
-            <g
-              key={sc.idx}
-              className="cursor-pointer"
-              onClick={() => {
-                onSelectScenario(sc.idx);
-                onSeekTime(0);
-              }}
-            >
-              <circle cx={sx} cy={yA} r={isSel ? 6.5 : 4.2} fill={col} stroke="#ffffff" strokeWidth={isSel ? 2 : 1.3} />
-              <text x={sx} y={yA - 10} textAnchor="middle" fontSize={8.5} fontWeight={isSel ? 700 : 500} fill={col}>
-                {sc.delay === 0 ? "0" : `+${sc.delay}`}
-              </text>
-            </g>
-          );
-        })}
+        {/* Inbound countdown badge while delayed Train A is still approaching upstream */}
+        {aWaitingOutside && (
+          <g transform={`translate(${xALeft + 4}, ${yA - 12})`}>
+            <rect x={0} y={0} width={144} height={24} rx={6} fill="#eef5fa" stroke="#1d5e8a" strokeWidth={1.2} />
+            <text x={72} y={15.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#1d5e8a" className="tabular-nums">
+              A 车晚点中 · 还有 {Math.max(0, activeSc.delay - t).toFixed(1)}m
+            </text>
+          </g>
+        )}
 
         {/* Vertical Transfer Walkway S1-A -> S1-B */}
         <line x1={xS1} y1={yA + 6} x2={xS1} y2={yB - 8} stroke="#4b6158" strokeWidth={2.2} strokeDasharray="3 3" />
         <polygon points={`${xS1 - 4},${yB - 14} ${xS1 + 4},${yB - 14} ${xS1},${yB - 7}`} fill="#4b6158" />
-        <rect x={xS1 + 10} y={71} width={58} height={17} rx={4} fill="#f4f6f4" stroke="#ccd8d1" strokeWidth={1} />
-        <text x={xS1 + 39} y={83} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#2f453c">
+        <rect x={xS1 + 10} y={71} width={60} height={17} rx={4} fill="#f4f6f4" stroke="#ccd8d1" strokeWidth={1} />
+        <text x={xS1 + 40} y={83} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#2f453c">
           步行 {walk}m
         </text>
 
@@ -264,48 +317,54 @@ export const P6HubSchematic: React.FC<Props> = ({
             return <circle key={di} cx={dx} cy={dy} r={3} fill="#1d5e8a" stroke="#ffffff" strokeWidth={0.8} />;
           })}
 
-        {/* Waiting transfer dots at S1 platform */}
+        {/* Waiting transfer dots at S1 platform (vanishes the instant passengers board B1 or B2!) */}
         {waitingAtS1 && (
           <g>
             {[0, 1, 2, 3, 4].map((di) => (
               <circle
                 key={di}
                 cx={xS1 - 12 + di * 6}
-                cy={yB - 16}
+                cy={yB - 18}
                 r={2.8}
                 fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}
               />
             ))}
-            <text x={xS1} y={yB - 24} textAnchor="middle" fontSize={9} fontWeight={700} fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}>
-              {activeSc.caught ? "候车上 B1" : "错过 B1 · 等 B2"}
+            <text x={xS1} y={yB - 27} textAnchor="middle" fontSize={9} fontWeight={700} fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}>
+              {activeSc.caught ? `候车 ${nT}人` : `错过 B1 · 等 ${b2Label} (${nT}人)`}
             </text>
           </g>
         )}
 
-        {/* Main Line B Track (horizontal solid green) */}
-        <line x1={210} y1={yB} x2={790} y2={yB} stroke="#124f40" strokeWidth={4} strokeLinecap="round" opacity={0.78} />
-        <text x={210} y={yB - 12} fontSize={9.5} fontWeight={600} fill="#124f40">
-          B 线 (每 {H}m)
+        {/* Main Line B Track */}
+        <line x1={174} y1={yB} x2={792} y2={yB} stroke="#124f40" strokeWidth={4} strokeLinecap="round" opacity={0.78} />
+        <text x={174} y={yB + 22} fontSize={9.5} fontWeight={600} fill="#124f40">
+          B 线（每 {H}m）
         </text>
 
-        {/* Recovery Zone bracket between S1 and S4 */}
-        <line x1={xS1 + 18} y1={174} x2={xS4 - 8} y2={174} stroke="#367e65" strokeWidth={1.3} strokeDasharray="4 3" />
-        <rect x={496} y={165} width={112} height={18} rx={4} fill="#e9f2ec" stroke="#367e65" strokeWidth={1} />
-        <text x={552} y={177.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#124f40">
-          区间可追回 {rec}m
+        {/* Full-corridor S1–S4 Recovery Bracket with clear end caps */}
+        <path
+          d={`M ${xS1} 166 L ${xS1} 178 L ${xS4} 178 L ${xS4} 166`}
+          fill="none"
+          stroke="#367e65"
+          strokeWidth={1.4}
+          strokeDasharray="4 3"
+        />
+        <rect x={422} y={168} width={244} height={19} rx={4} fill="#e9f2ec" stroke="#367e65" strokeWidth={1} />
+        <text x={544} y={181} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#124f40" className="tabular-nums">
+          {recoveryBanner}
         </text>
 
-        {/* Station S1 Hub + Live Hold Ring */}
+        {/* Station S1 Hub + Live Hold Ring (ONLY illuminates while B1 is physically holding AT S1!) */}
         <circle cx={xS1} cy={yA} r={4.5} fill="#ffffff" stroke="#1d5e8a" strokeWidth={2} />
         {b1Holding && (
           <circle
             cx={xS1}
             cy={yB}
-            r={13}
+            r={14}
             fill="none"
             stroke="#d97706"
             strokeWidth={3}
-            strokeDasharray={`${Math.max(4, holdArcFrac * 82)} 82`}
+            strokeDasharray={`${Math.max(4, holdArcFrac * 88)} 88`}
             transform={`rotate(-90 ${xS1} ${yB})`}
           />
         )}
@@ -313,17 +372,17 @@ export const P6HubSchematic: React.FC<Props> = ({
         <text x={xS1} y={yB + 22} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="#172822">
           S1 枢纽
         </text>
-        <text x={xS1} y={yB + 36} textAnchor="middle" fontSize={9} fill="#4b6158" className="tabular-nums">
+        <text x={xS1} y={yB + 35} textAnchor="middle" fontSize={9} fill="#4b6158" className="tabular-nums">
           图定 +{ph.toFixed(1)}m · 上限 +{cap.toFixed(1)}m
         </text>
 
-        {/* Downstream Stations S2, S3, S4 with live waiting dot queues */}
+        {/* Downstream Stations S2, S3, S4 with PER-STATION actual lateness */}
         {downstreamStations.map((ds) => {
           const passed = t >= ds.arrAct;
-          const lateWait = t > ds.arrSched && !passed;
+          const lateNow = t > ds.arrSched && !passed;
           const waitSpan = passed ? Math.max(0, t - ds.arrAct) : Math.max(0, t);
           const dotCount = passed ? Math.min(3, Math.floor(waitSpan / 2.5)) : Math.min(7, Math.max(1, Math.round(waitSpan / 1.4)));
-          const dotCol = lateWait && activeSc.netDelay > 0.05 ? "#b91c1c" : lateWait ? "#d97706" : "#15803d";
+          const dotCol = lateNow && ds.late > 0.05 ? "#b91c1c" : lateNow ? "#d97706" : "#15803d";
           return (
             <g key={ds.id}>
               <circle cx={ds.x} cy={yB} r={4.5} fill="#ffffff" stroke="#2f4f44" strokeWidth={1.8} />
@@ -348,9 +407,9 @@ export const P6HubSchematic: React.FC<Props> = ({
                   })}
                 </g>
               )}
-              {lateWait && activeSc.netDelay > 0.05 && (
-                <text x={ds.x} y={yB - 34} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#b91c1c">
-                  晚 +{activeSc.netDelay.toFixed(1)}m
+              {lateNow && ds.late > 0.05 && (
+                <text x={ds.x} y={yB - 35} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#b91c1c" className="tabular-nums">
+                  {ds.id} 晚 +{ds.late.toFixed(1)}m
                 </text>
               )}
             </g>
@@ -360,16 +419,16 @@ export const P6HubSchematic: React.FC<Props> = ({
         {/* Animated Train A Pill */}
         {showTrainA && (
           <g transform={`translate(${trainAX}, ${yA})`}>
-            <rect x={-11} y={-5.5} width={22} height={11} rx={3} fill="#1d5e8a" stroke="#ffffff" strokeWidth={1.4} />
+            <rect x={-12} y={-6} width={24} height={12} rx={3} fill="#1d5e8a" stroke="#ffffff" strokeWidth={1.4} />
             <text x={0} y={3} textAnchor="middle" fontSize={8} fontWeight={700} fill="#ffffff">
               A
             </text>
           </g>
         )}
 
-        {/* Scheduled Ghost B1 (shows delay gap vs actual B1!) */}
+        {/* Scheduled Ghost B1 (shows delay gap vs actual B1) */}
         {b1GhostX !== null && (
-          <g transform={`translate(${b1GhostX}, ${yB - 8})`} opacity={0.42}>
+          <g transform={`translate(${b1GhostX}, ${yB - 9})`} opacity={0.45}>
             <rect x={-11} y={-5} width={22} height={10} rx={3} fill="none" stroke="#124f40" strokeWidth={1.5} strokeDasharray="3 2" />
             <text x={0} y={-8} textAnchor="middle" fontSize={8} fill="#4b6158">
               图定
@@ -377,41 +436,72 @@ export const P6HubSchematic: React.FC<Props> = ({
           </g>
         )}
 
-        {/* Actual Train B1 + Onboard 180-pax visual dots */}
-        {b1ActualX !== null && (
-          <g transform={`translate(${b1ActualX}, ${yB})`}>
-            <rect
-              x={-14}
-              y={-6.5}
-              width={28}
-              height={13}
-              rx={3.5}
-              fill={b1Holding ? "#d97706" : "#124f40"}
-              stroke="#ffffff"
-              strokeWidth={1.5}
-            />
-            <text x={0} y={3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#ffffff">
-              B1
+        {/* Actual Train B1 (continuous 5-phase kinematics, ALWAYS visible, live 180 -> 225 passenger count!) */}
+        <g transform={`translate(${b1State.x}, ${yB})`} opacity={b1State.opacity}>
+          <rect
+            x={-14}
+            y={-6.5}
+            width={28}
+            height={13}
+            rx={3.5}
+            fill={b1Holding ? "#d97706" : "#124f40"}
+            stroke="#ffffff"
+            strokeWidth={1.5}
+          />
+          <text x={0} y={3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#ffffff">
+            B1
+          </text>
+          {/* Onboard passenger dots + live count */}
+          <g transform="translate(0, -15)">
+            {[-10, -5, 0, 5, 10].map((ox, oi) => (
+              <circle key={oi} cx={ox} cy={0} r={2} fill={onboardColor} />
+            ))}
+            {b1Boarded && (
+              <>
+                <circle cx={15} cy={0} r={2.2} fill="#1d5e8a" />
+                <circle cx={20} cy={0} r={2.2} fill="#1d5e8a" />
+              </>
+            )}
+            <text
+              x={b1Boarded ? 4 : 0}
+              y={-6}
+              textAnchor="middle"
+              fontSize={8.5}
+              fontWeight={700}
+              fill={b1Boarded ? "#1d5e8a" : onboardColor}
+              className="tabular-nums"
+            >
+              {b1State.phase === "staged"
+                ? `待进站 · ${b1Pax}人`
+                : b1State.phase === "passed"
+                  ? `已过 S4 · ${b1Pax}人`
+                  : b1Boarded
+                    ? `车上 ${b1Pax}人 (+${nT})`
+                    : b1Holding
+                      ? `等换乘 +${Math.max(0, t - ph).toFixed(1)}m · ${b1Pax}人`
+                      : `车上 ${b1Pax}人`}
             </text>
-            {/* Onboard passengers cluster */}
-            <g transform="translate(0, -14)">
-              {[-10, -5, 0, 5, 10].map((ox, oi) => (
-                <circle key={oi} cx={ox} cy={0} r={2} fill={onboardColor} />
-              ))}
-              <text x={0} y={-6} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={onboardColor}>
-                车上 {nOn}人
-              </text>
-            </g>
           </g>
-        )}
+        </g>
 
-        {/* Next-cycle Train B2 (picks up missed passengers!) */}
+        {/* Next-cycle Train B2 (picks up missed passengers and updates 180 -> 225!) */}
         {b2X !== null && (
           <g transform={`translate(${b2X}, ${yB})`}>
-            <rect x={-12} y={-6} width={24} height={12} rx={3} fill="#3b8272" stroke="#ffffff" strokeWidth={1.4} />
+            <rect x={-13} y={-6} width={26} height={12} rx={3} fill="#3b8272" stroke="#ffffff" strokeWidth={1.4} />
             <text x={0} y={3} textAnchor="middle" fontSize={8} fontWeight={700} fill="#ffffff">
-              B2
+              {b2Label}
             </text>
+            <g transform="translate(0, -14)">
+              {b2Boarded && (
+                <>
+                  <circle cx={-3} cy={0} r={2} fill="#1d5e8a" />
+                  <circle cx={3} cy={0} r={2} fill="#1d5e8a" />
+                </>
+              )}
+              <text x={0} y={-5} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={b2Boarded ? "#1d5e8a" : "#3b8272"} className="tabular-nums">
+                {b2Boarded ? `车上 ${b2Pax}人 (+${nT})` : `车上 ${b2Pax}人`}
+              </text>
+            </g>
           </g>
         )}
       </svg>

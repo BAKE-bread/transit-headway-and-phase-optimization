@@ -98,6 +98,7 @@ interface Props {
   canUndo: boolean;
   importError: string | null;
   isCustomScenario: boolean;
+  hasValidReferenceOptimal: boolean;
   onClearImportError: () => void;
   onUpdateDraft: (patch: Partial<DraftControls>) => void;
   onUndo: () => void;
@@ -136,6 +137,7 @@ export const ControlPanel: React.FC<Props> = ({
   canUndo,
   importError,
   isCustomScenario,
+  hasValidReferenceOptimal,
   onClearImportError,
   onUpdateDraft,
   onUndo,
@@ -227,11 +229,18 @@ export const ControlPanel: React.FC<Props> = ({
     [scenario.service_plan.patterns],
   );
 
+  const p6Walk = parseTime(scenario.timetable.perturbation?.walk, 1.5);
+  const p6H = parseTime(scenario.timetable.perturbation?.headway, 10);
   const p6PhaseBounds = useMemo(() => {
-    const raw = (scenario.timetable.perturbation?.phases as (number | string)[] | undefined) ?? [1.5, 3];
-    const nums = raw.map((v) => parseTime(v, 1.5));
-    return { min: Math.min(...nums), max: Math.max(...nums) };
+    const pert = scenario.timetable.perturbation ?? {};
+    const H = parseTime(pert.headway, 10);
+    const walk = parseTime(pert.walk, 1.5);
+    const scens = (pert.delay_scenarios as { delay: number | string }[] | undefined) ?? [];
+    const maxDelay = Math.max(0, ...scens.map((s) => parseTime(s.delay, 0)));
+    return { min: walk, max: Math.min(H - 1, Math.max(6, walk + maxDelay)) };
   }, [scenario]);
+  const p6CurPhase = Math.min(p6PhaseBounds.max, Math.max(p6PhaseBounds.min, draft.plannedPhase ?? p6PhaseBounds.min));
+  const p6CapMax = Math.min(6, Math.max(0, p6H - p6CurPhase));
 
   const ovStations = useMemo(
     () => scenario.infrastructure.stations.filter((s) => s.roles.includes("overtaking")).map((s) => s.id),
@@ -409,7 +418,7 @@ export const ControlPanel: React.FC<Props> = ({
                 min={p2LayBounds.min}
                 max={p2LayBounds.max}
                 step={0.5}
-                subHint={`随主线间隔自适应范围 ${p2LayBounds.min}–${p2LayBounds.max}m`}
+                subHint={`自适应范围 ${p2LayBounds.min}–${p2LayBounds.max}m`}
                 onChange={(v) => onUpdateDraft({ layoverEnd: v })}
               />
               <SliderRow
@@ -514,7 +523,7 @@ export const ControlPanel: React.FC<Props> = ({
                     min={2.5}
                     max={p3LayMax}
                     step={0.5}
-                    subHint={`随小交路等效间隔自适应范围 2.5–${p3LayMax}m`}
+                    subHint={`自适应范围 2.5–${p3LayMax}m`}
                     onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
                   />
                 </>
@@ -590,7 +599,7 @@ export const ControlPanel: React.FC<Props> = ({
                 min={2.5}
                 max={p4LayMax}
                 step={0.5}
-                subHint={`随辅支等效间隔自适应范围 2.5–${p4LayMax}m`}
+                subHint={`自适应范围 2.5–${p4LayMax}m（其余交路折返可在运行图拖返程点）`}
                 onChange={(v) =>
                   onUpdateDraft({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: v } })
                 }
@@ -662,27 +671,73 @@ export const ControlPanel: React.FC<Props> = ({
                 displayValue={formatClockTime(draft.curfew ?? 36, 1380, true)}
                 onChange={(v) => onUpdateDraft({ curfew: v })}
               />
+              {/* P5 user-adjustable hub extra holds so manual tuning can match solver optimal! */}
+              <div className="space-y-2 border-t border-[#e5ece8] pt-2">
+                <div className="text-[11px] font-semibold text-[#4b6158]">枢纽站延长停站 (min，用于中途待客)</div>
+                <div className="grid grid-cols-1 gap-2">
+                  {(["S2", "S5", "S8"] as const).map((hub) => (
+                    <SliderRow
+                      key={`fwd-${hub}`}
+                      label={`上行 ${hub} 加停`}
+                      value={draft.extraHoldsFwd?.[hub] ?? 0}
+                      min={0}
+                      max={4}
+                      step={0.5}
+                      displayValue={`+${(draft.extraHoldsFwd?.[hub] ?? 0).toFixed(1)}m`}
+                      onChange={(v) => {
+                        const next = { ...(draft.extraHoldsFwd ?? {}) };
+                        if (v > 0) next[hub] = v;
+                        else delete next[hub];
+                        onUpdateDraft({ extraHoldsFwd: next });
+                      }}
+                    />
+                  ))}
+                  {(["S8", "S5", "S2"] as const).map((hub) => (
+                    <SliderRow
+                      key={`bwd-${hub}`}
+                      label={`下行 ${hub} 加停`}
+                      value={draft.extraHoldsBwd?.[hub] ?? 0}
+                      min={0}
+                      max={4}
+                      step={0.5}
+                      displayValue={`+${(draft.extraHoldsBwd?.[hub] ?? 0).toFixed(1)}m`}
+                      onChange={(v) => {
+                        const next = { ...(draft.extraHoldsBwd ?? {}) };
+                        if (v > 0) next[hub] = v;
+                        else delete next[hub];
+                        onUpdateDraft({ extraHoldsBwd: next });
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
             </>
           )}
 
           {pt === "P6" && (
             <>
               <SliderRow
-                label="B 车计划发车时刻 (A 车图定后)"
-                value={Math.min(p6PhaseBounds.max, Math.max(p6PhaseBounds.min, draft.plannedPhase ?? p6PhaseBounds.min))}
+                label="B 车图定发车 (A 车图定后)"
+                value={p6CurPhase}
                 min={p6PhaseBounds.min}
                 max={p6PhaseBounds.max}
                 step={0.25}
-                displayValue={`+${(draft.plannedPhase ?? p6PhaseBounds.min).toFixed(2)}m`}
-                onChange={(v) => onUpdateDraft({ plannedPhase: v })}
+                displayValue={`+${p6CurPhase.toFixed(2)}m（缓冲 +${(p6CurPhase - p6Walk).toFixed(2)}m）`}
+                subHint={`下限 ${p6Walk}m = 换乘步行耗时；上限 ${p6PhaseBounds.max}m = 覆盖最大晚点`}
+                onChange={(v) => {
+                  const nextCapMax = Math.min(6, Math.max(0, p6H - v));
+                  const curCap = draft.holdCap ?? 0;
+                  onUpdateDraft(curCap > nextCapMax ? { plannedPhase: v, holdCap: nextCapMax } : { plannedPhase: v });
+                }}
               />
               <SliderRow
                 label="B 车最多晚发等候上限"
-                value={draft.holdCap ?? 0}
+                value={Math.min(p6CapMax, draft.holdCap ?? 0)}
                 min={0}
-                max={6}
+                max={p6CapMax}
                 step={0.25}
-                displayValue={`${(draft.holdCap ?? 0).toFixed(2)}m`}
+                displayValue={`${Math.min(p6CapMax, draft.holdCap ?? 0).toFixed(2)}m`}
+                subHint={`当前最多接住晚点 +${(p6CurPhase - p6Walk + Math.min(p6CapMax, draft.holdCap ?? 0)).toFixed(2)}m`}
                 onChange={(v) => onUpdateDraft({ holdCap: v })}
               />
             </>
@@ -788,15 +843,26 @@ export const ControlPanel: React.FC<Props> = ({
                     onChange={(v) => onUpdateDraft({ expressOffset: v })}
                   />
                   {draft.p7Bidirectional && (
-                    <SliderRow
-                      label="S14 快车折返对准附加 (min)"
-                      value={draft.p7ExpTurnbackExtra ?? 0}
-                      min={0}
-                      max={8}
-                      step={0.5}
-                      subHint="利用快车车底余量微调返程出发相位，避免返程冲突"
-                      onChange={(v) => onUpdateDraft({ p7ExpTurnbackExtra: v })}
-                    />
+                    <>
+                      <SliderRow
+                        label="S14 快车折返对准附加 (min)"
+                        value={draft.p7ExpTurnbackExtra ?? 0}
+                        min={0}
+                        max={10}
+                        step={0.5}
+                        subHint="利用快车周转余量微调返程出发相位"
+                        onChange={(v) => onUpdateDraft({ p7ExpTurnbackExtra: v })}
+                      />
+                      <SliderRow
+                        label="S14 慢车折返对准附加 (min)"
+                        value={draft.p7LocTurnbackExtra ?? 0}
+                        min={0}
+                        max={10}
+                        step={0.5}
+                        subHint="同步微调返程慢车出发相位（也可直接在运行图拖动）"
+                        onChange={(v) => onUpdateDraft({ p7LocTurnbackExtra: v })}
+                      />
+                    </>
                   )}
                   {ovStations.map((stId) => {
                     const extra = draft.overtakeDwell?.[stId] ?? 0;
@@ -948,21 +1014,17 @@ export const ControlPanel: React.FC<Props> = ({
             <>
               <button
                 type="button"
-                onClick={() => {
-                  onApplyOptimal();
-                  if (pt === "P0" || pt === "P1") onUpdateDraft({ p01Blend: 100, p01Shift: 0 });
-                }}
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30]"
+                disabled={!hasValidReferenceOptimal}
+                title={hasValidReferenceOptimal ? undefined : "当前自定义约束或导入场景下无预计算可行最优解"}
+                onClick={onApplyOptimal}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {t("controls.applyOptimal")}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onApplyBaseline();
-                  if (pt === "P0" || pt === "P1") onUpdateDraft({ p01Blend: 0, p01Shift: 0 });
-                }}
+                onClick={onApplyBaseline}
                 className="rounded-lg border border-[#ccd8d1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#172822] hover:bg-[#f4f6f4]"
               >
                 {t("controls.applyBaseline")}
@@ -1019,20 +1081,26 @@ export const ControlPanel: React.FC<Props> = ({
             </span>
           </div>
           {evalOut.feasible ? (
-            <>
-              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-[#4b6158]">{t("metrics.distanceToOptimal")}</span>
-                <span className={`font-semibold ${isNearOpt ? "text-[#15803d]" : "text-[#b45309]"}`}>
-                  {isNearOpt ? t("metrics.nearOptimal") : `差距 +${gapPct.toFixed(1)}%（最优 ${optVal.toFixed(2)}）`}
-                </span>
+            hasValidReferenceOptimal ? (
+              <>
+                <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                  <span className="text-[#4b6158]">{t("metrics.distanceToOptimal")}</span>
+                  <span className={`font-semibold ${isNearOpt ? "text-[#15803d]" : "text-[#b45309]"}`}>
+                    {isNearOpt ? t("metrics.nearOptimal") : `差距 +${gapPct.toFixed(1)}%（最优 ${optVal.toFixed(2)}）`}
+                  </span>
+                </div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#dce6e0]">
+                  <div
+                    className={`h-full rounded-full transition-all ${isNearOpt ? "bg-[#15803d]" : "bg-[#b45309]"}`}
+                    style={{ width: `${Math.max(8, Math.min(100, 100 - gapPct * 1.5))}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="mt-1.5 text-[11px] text-[#4b6158]">
+                {isCustomScenario ? "自定义导入场景：无预计算内置最优对照。" : "当前收紧约束下无预计算参考最优解，已停用一键应用。"}
               </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#dce6e0]">
-                <div
-                  className={`h-full rounded-full transition-all ${isNearOpt ? "bg-[#15803d]" : "bg-[#b45309]"}`}
-                  style={{ width: `${Math.max(8, Math.min(100, 100 - gapPct * 1.5))}%` }}
-                />
-              </div>
-            </>
+            )
           ) : (
             <div className="mt-1.5 text-[11px] font-semibold text-red-700">
               当前方案违反约束，请查看顶部状态栏中的具体冲突原因。
@@ -1104,11 +1172,16 @@ export const ControlPanel: React.FC<Props> = ({
                 </div>
               ))}
             </div>
+            {pt === "P5" && (draft.curfew ?? 36) < 37.5 && (
+              <div className="mt-1.5 rounded bg-amber-50 px-2 py-1 text-[10.5px] leading-snug text-amber-900">
+                提示：S8 D+→A+ 乘客 23:33 才到位，驶至 S10 需 4.5m（最早 23:37:30 终到）；放宽天窗至 ≥ 23:37:30 方可全接。
+              </div>
+            )}
           </div>
         )}
 
-        {/* Personal best footer */}
-        {personalBest !== undefined && (
+        {/* Personal best footer (isolated from custom imported scenarios) */}
+        {!isCustomScenario && personalBest !== undefined && (
           <div className="mt-2.5 flex items-center justify-between border-t border-[#e5ece8] pt-2 text-[11px] text-[#4b6158]">
             <span>
               {t("metrics.personalBest")}：<b className="font-mono text-[#124f40]">{personalBest.toFixed(2)}</b>

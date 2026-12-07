@@ -131,8 +131,11 @@ def evaluate_p1_departures(
     h_max = parse_time(ap["max_headway"], "max_headway")
 
     deps = tuple(sorted(departures))
+    horizon = scenario.meta.horizon
     prev = Fraction(0)
     feasible = True
+    if horizon is not None and (not deps or deps[-1] != horizon):
+        feasible = False
     total_w = Fraction(0)
     total_q = Fraction(0)
     for d in deps:

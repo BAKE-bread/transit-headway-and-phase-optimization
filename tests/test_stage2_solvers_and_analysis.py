@@ -144,6 +144,55 @@ class Stage2SolversTests(unittest.TestCase):
         self.assertGreater(res_bi.best.k_express, 0)
         self.assertTrue(res_bi.best.overtaking_occurred)
 
+        # CR-008 regression: asymmetric reverse min_run_bwd must change turnaround & generalized cost
+        d_asym = scen.to_dict()
+        d_asym["infrastructure"]["segments"][0]["min_run_bwd"] = 6
+        s_asym = OperatingScenario.from_dict(d_asym)
+        sol_sym = evaluate_p7_plan(
+            scen,
+            full_stops=full_stops,
+            express_stops=exp_stops,
+            cycle_period=res_bi.best.cycle_period,
+            k_express=res_bi.best.k_express,
+            k_local=res_bi.best.k_local,
+            express_offset=res_bi.best.express_offset,
+            local_extra_dwell=res_bi.best.local_overtake_dwell,
+            bidirectional=True,
+            exp_turnback_extra=res_bi.best.exp_turnback_extra,
+        )
+        sol_asym = evaluate_p7_plan(
+            s_asym,
+            full_stops=full_stops,
+            express_stops=exp_stops,
+            cycle_period=res_bi.best.cycle_period,
+            k_express=res_bi.best.k_express,
+            k_local=res_bi.best.k_local,
+            express_offset=res_bi.best.express_offset,
+            local_extra_dwell=res_bi.best.local_overtake_dwell,
+            bidirectional=True,
+            exp_turnback_extra=res_bi.best.exp_turnback_extra,
+        )
+        self.assertGreater(sol_asym.fleet.turnarounds["local"], sol_sym.fleet.turnarounds["local"])
+        self.assertNotEqual(sol_asym.mean_generalized, sol_sym.mean_generalized)
+
+    def test_cr008_p1_tail_coverage_and_p6_multicycle_wrap(self) -> None:
+        from transfer_phase.solvers.p1_line_dispatch import evaluate_p1_departures
+        from transfer_phase.solvers.p6_holding_control import evaluate_p6_policy
+
+        # P1 last departure < horizon must be infeasible (matching TS)
+        s1 = OperatingScenario.from_file(BDIR / "p1_line_ramp.json")
+        short_deps = [Fraction(6 * i) for i in range(1, 15)] + [Fraction(89)]
+        p1_bad = evaluate_p1_departures(s1, short_deps)
+        self.assertFalse(p1_bad.feasible)
+
+        # P6 delay exceeding headway (delay=12, phase=1.5, cap=0, H=10) -> wait = 8.0 >= 0
+        s6_d = OperatingScenario.from_file(BDIR / "p6_holding_full_cost.json").to_dict()
+        s6_d["timetable"]["perturbation"]["delay_scenarios"] = [{"delay": 12, "probability": 1}]
+        s6 = OperatingScenario.from_dict(s6_d)
+        sol6 = evaluate_p6_policy(s6, phase=Fraction(3, 2), hold_cap=Fraction(0))
+        self.assertEqual(sol6.expected_transfer_wait, Fraction(8))
+        self.assertGreater(sol6.expected_total_cost, Fraction(0))
+
 
 class Stage2AnalysisEngineTests(unittest.TestCase):
     def test_sobol_jansen_estimator_on_ishigami_like_additive_function(self) -> None:
