@@ -10,8 +10,9 @@
 | [01-data-model-and-schema.md](01-data-model-and-schema.md) | 统一“一条线的运营方案”数据模型、符号命名规范、JSON/YAML Schema、校验规则及旧算例等价迁移 | 已定稿 |
 | [02-subproblems-spec.md](02-subproblems-spec.md) | P0–P7 与行为叠加层 B 的完整数学定义、物理耦合、求解策略、现实参数区间、基准核验与问题陈述模板 | 已定稿 |
 | [03-rule-extraction-spec.md](03-rule-extraction-spec.md) | 无量纲参数实验设计、结构类别标签、全局敏感度分析、规则卡格式与覆盖率/遗憾值检验、F1–F6 检验计划 | 已定稿 |
-| [04-software-and-ui-spec.md](04-software-and-ui-spec.md) | Web-first 双端架构、技术栈细化、统一消息协议（Web Worker / QWebChannel + Python Worker）、视图矩阵、交互与 i18n | 已定稿 |
-| [CHANGELOG.md](CHANGELOG.md) | 规格变更日志（记录实施中与 v1.0 冲突的边界修订及连锁评估，当前至 v1.1） | 持续维护 |
+| [04-software-and-ui-spec.md](04-software-and-ui-spec.md) | Web-first 双端基础架构、技术栈细化、统一通信桥、核心视图矩阵、网页沙盒交互与 i18n | 已更新（v1.8） |
+| [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) | Stage 4.5 桌面专业工作台规格：Web/桌面定位分界、P0–P7 三级精细编辑、统一多交路周期编排器、三态变量锁、非破坏性多解池、参数实验台、多停靠 UI 线框与 `.topt/` 工程协议 | 已定稿（v1.8 / CR-011） |
+| [CHANGELOG.md](CHANGELOG.md) | 规格变更日志（记录实施中全部边界修订与连锁评估，当前至 v1.8 / CR-011） | 持续维护 |
 
 ## 2. 决策日志摘要
 
@@ -21,7 +22,7 @@
 | --- | --- | --- |
 | D1 | 受众定位 | 以建模学习者和规划从业者为主；路人将其作为轻松交互软件使用，不做闯关、星级或肉鸽机制 |
 | D2 | 问题陈述 | 每个子问题对应一份 MCM/ICM 式 Markdown 题面文档 |
-| D3 | 交付形态 | 轻量离线静态网页 + 完整本地桌面计算软件，双端共用前端视图 |
+| D3 | 交付形态 | 轻量离线静态网页（零门槛教学沙盒）+ 本地桌面专业工作台（多变体/精细编辑/受控多解优化/实验台），共用核心视图引擎与数据 Schema，按能力开关路由双态壳层（见 `05-desktop-workbench-spec.md`） |
 | D4 | 数据与命名 | 合成数据，量级按真实运营区间校准；全项目仅用纯符号命名（A、B、S0、S1 等），不指向真实或虚构地点 |
 | D5 | 科学计算依赖 | 允许开源/非商业库（NumPy、SciPy/HiGHS、OR-Tools、SALib、scikit-learn、PySide6 等），不用商业求解器 |
 | D6 | 子问题范围 | P0–P7 与行为叠加层 B 全部纳入，按阶段实施并在统一界面信息架构下展示 |
@@ -51,19 +52,21 @@ transit-headway-and-phase-optimization/
 │   │   ├── 01-data-model-and-schema.md
 │   │   ├── 02-subproblems-spec.md
 │   │   ├── 03-rule-extraction-spec.md
-│   │   └── 04-software-and-ui-spec.md
-│   ├── problems/                   # [实施阶段] P0-P7 的 MCM/ICM 题面与参考解要点
+│   │   ├── 04-software-and-ui-spec.md
+│   │   ├── 05-desktop-workbench-spec.md  # [现行] Stage 4.5 桌面专业工作台完整规格（CR-011）
+│   │   └── CHANGELOG.md
+│   ├── app_dist/                   # [现行] 离线单文件静态网页产物（index.html）
+│   ├── problems/                   # [现行] P0-P7 的 MCM/ICM 题面与参考解要点
 │   ├── figures/                    # [现状] 静态示意图与导出图表
-│   ├── model.md / problems.md / corridor.md / accessibility.md / interactive.html  # [现状] v0.3 文档，迁完后转归档说明
-├── transfer_phase/                 # [现状 -> 演进] Python 核心包
+│   ├── model.md / problems.md / corridor.md / accessibility.md / interactive.html  # [现状] v0.3 文档，归档对照
+├── transfer_phase/                 # [现行] Python 核心包
 │   ├── (v0.3 现有模块保留兼容入口)
-│   ├── schema/                     # [阶段 1] 统一数据模型、符号与物理校验、旧算例迁移器
-│   ├── eval/                       # [阶段 1] 闭式评价器与逐乘客事件模拟器
-│   ├── solvers/                    # [阶段 1-3] P0-P7 精确求解器与 MILP 求解器
-│   ├── analysis/                   # [阶段 2] 参数扫描、敏感度分析、规则拟合与规则卡导出
-│   └── rpc/                        # [阶段 3] 统一消息协议处理器与 Worker 进程池
-├── desktop/                        # [阶段 4] PySide6 + QtWebEngine 薄外壳与项目文件管理
-├── web/                            # [阶段 3-4] React + TypeScript + Vite 前端与离线构建
+│   ├── schema/                     # [阶段 1/4.5] 统一数据模型（Schema 1.0/1.1）、符号与物理校验、旧算例迁移器
+│   ├── eval/                       # [阶段 1/4.5] 闭式评价器、周期模板展开、车底周转链与逐乘客事件模拟器
+│   ├── solvers/                    # [阶段 1-4.5] P0-P7 精确/MILP 求解器与受控多解适配层（constrained.py）
+│   ├── analysis/                   # [阶段 2/4.5] 批量扫描、Sobol 敏感度、规则拟合与参数实验台（lab.py）
+│   └── desktop/                    # [阶段 4/4.5] PySide6 + QtWebEngine 薄外壳、app:// 协议、RPC v2 与 spawn Worker
+├── web/                            # [阶段 3-4.5] React + TypeScript + Vite 前端（Web 沙盒 + Desktop Pro Workbench 双态壳层）
 │   ├── src/
 │   │   ├── evaluator/              # TypeScript 闭式评价器（与 Python 对照测试）
 │   │   ├── bridge/                 # 统一通信适配层（Web Worker / QWebChannel）

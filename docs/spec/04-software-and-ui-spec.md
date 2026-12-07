@@ -1,6 +1,8 @@
 # 04 软件架构、通信协议与可视化交互规格
 
-本规格落实 D1、D3、D6、D9、D10：采用 **Web-first 架构**（Web UI 主导、Qt 提供系统能力、Python 负责计算），同时交付**轻量离线静态网页版**与**本地 PySide6 + QtWebEngine 桌面计算软件**，双端共用同一套 React + TypeScript 视图与同一套消息协议。
+本规格落实 D1、D3、D6、D9、D10：采用 **Web-first 架构**（Web UI 主导、Qt 提供系统能力、Python 负责计算），同时交付**轻量离线静态网页版（教学沙盒）**与**本地 PySide6 + QtWebEngine 桌面专业工作台**。双端共用核心图表组件（D3/SVG、ECharts、Three.js）、数据 Schema 与 JSON-RPC 2.0 通信契约，并按 `system.getCapabilities()` 路由双态壳层：
+- **网页运行态**：采用本规格第 5、7 节定义的轻量四区沙盒，面向零门槛体验；
+- **桌面运行态**：启用 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) 定义的 **Pro Workbench Shell**（全视口多停靠布局、P0–P7 三级精细表格编辑、覆盖 P3/P4/P7 的统一「节拍轨道编排台」、五层三态变量锁、非破坏性 Top-K/帕累托候选解池、车底周转链核查、自定义轴 Parametric Lab 与 `.topt/` 工程工作区）。
 
 ---
 
@@ -35,7 +37,7 @@ flowchart TB
 ### 1.1 职责红线
 
 1. **Qt 不绘制业务图表**：PySide6 只负责窗口生命周期、本地工程目录与原生文件对话框、自定义静态资源协议（`app://`）及 QWebChannel 桥接，严禁在 Qt 侧重复实现运行图、线路图或相图。
-2. **视图不感知运行态**：前端所有视图与控件只通过 `BridgeClient` 交互，依据 `getCapabilities()` 返回的能力开关决定是否展示“自定义批量扫描”“导出工程报告”等重型入口。
+2. **视图按能力声明分态**：前端组件只通过 `BridgeClient` 与运行态交互；网页端与桌面端共用运行图、线路图、时钟盘、ECharts 图表与 Three.js 三维渲染内核，壳层布局与专业功能面板严格由 `getCapabilities()` 返回的能力标记驱动（桌面专业版能力清单与 RPC v2 扩展详见 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) §1.2 与 §7）。
 3. **单一算法真源**：Python 计算核心是精确最优解、MILP 求解、事件模拟与大规模规律扫描的唯一真源；TypeScript 闭式评价器仅服务于 60 FPS 拖动时的即时反馈，且须通过跨语言数值一致性测试（第 4 节）。
 
 ---
@@ -57,7 +59,7 @@ flowchart TB
 
 ## 3. 统一通信协议（`BridgeClient`）
 
-网页版（基于 Web Worker / 本地函数）与桌面版（基于 QWebChannel 文本消息）共用同一套 JSON-RPC 2.0 风格消息契约。
+网页版（基于 Web Worker / 本地函数）与桌面版（基于 QWebChannel 文本消息）共用同一套 JSON-RPC 2.0 风格消息契约。下表为基础协议 v1.0 摘要；桌面专业工作台的 **RPC v2.0 扩展**（含锁感知多模态 `SolveRequestV2`/`SolveResultV2`、`plan.enumerate_corridor`、`rotation.inspect`、`lab.*`、`project.variant.*` 与 `export.deliverables`）以 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md#7-rpc-v2-通信契约topt-工程工作区与工程交付物) 为准。
 
 ### 3.1 请求方法（前端 → 运行态）
 
@@ -95,7 +97,10 @@ flowchart TB
 
 ## 5. 界面信息架构与视图矩阵（D6）
 
-界面采用固定四区布局，确保 P0–P7 全部 8 个子问题有统一的认知入口，用户无需先懂算法名称即可上手：
+> [!NOTE]
+> 本节定义的固定四区布局与第 7.1 节轻量模式面向**离线静态网页版（教学沙盒）**；**桌面专业工作台**采用全视口多停靠壳层、底部宽幅「节拍轨道编排台」、三态变量锁矩阵与非破坏性候选解池，详见 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md#6-专业桌面工作台界面与交互展示规格pro-workbench-shell)。
+
+网页版采用固定四区布局，确保 P0–P7 全部 8 个子问题有统一的认知入口，用户无需先懂算法名称即可上手：
 
 - **左栏（场景库，可折叠）**：按拓扑分组（单站 / 线段 / 交路 / 分叉 / 越行），顶部提供按决策时间尺度（规划 / 时段过渡 / 实时）筛选。每个场景卡片只写两行：*能调什么*、*观察什么*。
 - **中区（主画布）**：顶部页签按场景自动加载对应视图组合；默认首屏为“线路示意图 + 运行图”联动视图（单站 P0/P6 为“线路示意图 + 间隔/等候时序”）。

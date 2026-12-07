@@ -151,6 +151,25 @@
   - **桌面运行桥与独立计算进程**：`transfer_phase/desktop/` 提供 `protocol.py`、`worker.py`（`multiprocessing` spawn 模式，含进度事件与安全取消）、`scheme.py`（`app://local/` 资源服务）、`controller.py`（QWebChannel JSON-RPC 2.0 + 原生文件对话框）与 `app.py`/`__main__.py`（PySide6 `QWebEngineView` 薄外壳，严禁在 Qt 端重绘业务图表）；
   - **前端统一桥接与降级**：`web/src/bridge/client.ts` 自动识别 `QWebChannel` 桌面运行时与离线静态网页运行时，通过 `system.getCapabilities()` 控制桌面专属能力（实时 Python 精确求解、自定义参数扫描、原生打开/保存、P3 高级核心等间隔交错编排）。
 
+---
+
+## v1.8（2026-12-08，CR-011 桌面专业工作台定位重塑与完整架构规格）
+
+### CR-011：重塑 Stage 4 桌面版专业定位、废除窄侧栏特例卡片与破坏性单解覆盖、确立 `05-desktop-workbench-spec.md`
+
+- **触发原因**：Stage 4 首版（`8392a5f`）实机评估暴露出三项根本性产品与架构偏差：
+  1. **Web 与桌面定位混同**：桌面版仍套用面向路人的居中三栏网页壳层，全系场景底层基建、客流、权重、外线、延误分布与区段服务标准仍为只读黑盒，对专业规划与运筹用户的增量价值极低；
+  2. **求解范式破坏且单一**：点击「本地 Python 精确求解」无视用户手工调好的周期、交路配比、序列或约束，直接返回另一套毫不相关的全局单解并覆盖工作区；同时当前 `worker.py` 硬编码 2D 扫描轴且与已有 `analysis/{sampling,sensitivity,rules}.py` 脱节；
+  3. **多交路编排特例化且界面低质**：在 316px 窄右栏硬塞 P3 二元 `(大、大、小、大、小)` 卡片，文案冗长、按钮拥挤折行，且仅覆盖单一特例，遗漏了非等距折中平滑、错峰三交路、**Y 形线（P4 多交路+独立辅支穿梭车）**与**快慢车（P7 越行配对）**的统一编排需求。
+- **必要性评估**：**必要**。直接决定 Stage 4 桌面版是否具备真实专业规划软件价值；本轮先通过多位专业视角（轨道交通行车规划、运筹优化架构、桌面工程 UI/UX）完成规格定稿并同步文档，后续代码与界面严格按新规格分批落地。
+- **锁定新边界**（完整细节见 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md)）：
+  - **双态壳层分叉**：Web 保持零门槛三栏沙盒；Desktop 启用 `100vw × 100vh` 全视口多停靠 **Pro Workbench Shell**，并按细粒度 `capabilities.features`（协议 v2.0）路由；
+  - **全场景三级精细编辑**：覆盖 P0–P7 的 L1 画布/高频直操、L2 高密度电子表格编辑器（站/区间/外线/OD/区段标准/延误/越行，支持 CSV 粘贴）、L3 可配置 `ObjectiveProfile`（6 种主目标 + 车底影子成本 + 群体权重/均匀/尾部惩罚）与 Overlay B 连续参数；
+  - **统一多交路周期编排器（`CyclicDispatchTemplate` + 底部宽幅节拍轨道编排台）**：一统 P3、P4、P7，支持参考断面 `anchor_station` 反算、≤4 交路、6 种排布范式（M1 核心严格等距 / M2 交路独立等距 / M3 核心-外围折中平滑 / M4 主干锚定填缝 / M5 区段标准驱动自动枚举 / M6 全自由单槽）、3 档双向返程耦合、分数周期 `T/h₀/TPH` 三向联动与多端点车底共池；
+  - **可控求解与非破坏性候选解池**：引入五层 × 三态变量锁（`pinned / bounded / free`）与 4 种求解模式（`local_polish / diverse_topk / pareto_frontier / global_explore`），周期序列采用循环同构规范化（Canonical Necklace）分桶去重；结果统一落入 Staging Pool，支持画布悬停叠影（Ghost Layer）、变量/受损群体 Diff、不可行 `1-Lock Relaxation` 单锁松弛建议与显式提交（`采纳全部 / 仅采纳时刻 / 另存为变体`）；
+  - **专业实验台、工作区与交付物**：重构 `Parametric Lab`（动态参数注册表、What-If 稳健矩阵、自定义 1D/2D、Sobol、规则卡重拟合、内容哈希缓存与 JSONL 断点续算），确立 `.topt/` 多变体工程目录、车底周转链核查器、底部审计台坐标跳转定位与 CSV/SVG/PDF/MD 标准化交付物，并严格执行对照 `LEGACY/反例*` 的 6 条专业去噪音文案红线。
+
+
 
 
 
