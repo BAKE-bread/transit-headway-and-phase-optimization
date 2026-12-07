@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { HelpCircle } from "lucide-react";
 import type { DraftControls, EvalOutput, HeadwayStripSegment, OperatingScenario } from "../evaluator/types";
-import { parseTime, posMod } from "../evaluator/core";
+import { getP2LayoverBounds, parseTime, posMod } from "../evaluator/core";
 import { CLASS_STYLE } from "./SchematicView";
 import { P6HubSchematic } from "./P6HubSchematic";
 
@@ -101,11 +101,7 @@ export const ClockAndStripView: React.FC<Props> = ({
   const RMid = 78;
   const RInner = 64;
 
-  const p2LayBounds = useMemo(() => {
-    const h = draft.mainHeadway ?? 10;
-    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
-    return { min: minTb, max: minTb + h };
-  }, [draft.mainHeadway, scenario.infrastructure.stations]);
+  const p2LayBounds = getP2LayoverBounds(scenario, draft.mainHeadway);
 
   const p3LayMax = useMemo(() => {
     const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
@@ -225,7 +221,8 @@ export const ClockAndStripView: React.FC<Props> = ({
 
   const handles = useMemo(() => {
     if (pt === "P2") {
-      const bwdDep0 = Number(evalOut.extraMetrics.bwdDep0 ?? posMod(draft.layoverEnd ?? 4, T));
+      const layover = draft.layoverEnd ?? p2LayBounds.min;
+      const bwdDep0 = Number(evalOut.extraMetrics.bwdDep0 ?? posMod(layover, T));
       return {
         primary: {
           min: draft.mainPhase ?? 0,
@@ -236,10 +233,10 @@ export const ClockAndStripView: React.FC<Props> = ({
         },
         secondary: {
           min: bwdDep0,
-          baseVal: draft.layoverEnd ?? 4,
+          baseVal: layover,
           r: RInner,
           color: "#1d5e8a",
-          shortLabel: `A- 折返 ${(draft.layoverEnd ?? 4).toFixed(1)}m`,
+          shortLabel: `A- 折返 ${layover.toFixed(1)}m`,
         },
       };
     }
@@ -296,7 +293,7 @@ export const ClockAndStripView: React.FC<Props> = ({
       };
     }
     return { primary: null, secondary: null };
-  }, [pt, draft, evalOut.extraMetrics, T]);
+  }, [pt, draft, evalOut.extraMetrics, T, p2LayBounds.min]);
 
   const dialHint =
     pt === "P2"

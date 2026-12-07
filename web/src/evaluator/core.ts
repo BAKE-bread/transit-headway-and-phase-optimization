@@ -32,6 +32,27 @@ export function parseTime(v: TimeLike | undefined | null, fallback = 0): number 
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function getP2LayoverBounds(scenario: OperatingScenario, headway?: number) {
+  const terminusId = scenario.service_plan.patterns[0]?.stops.at(-1);
+  const terminus = scenario.infrastructure.stations.find((station) => station.id === terminusId);
+  const min = parseTime(terminus?.min_turnback, 3) || 3;
+  const h = headway ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 10);
+  return { min, max: min + h };
+}
+
+export function getP5DepartureBounds(scenario: OperatingScenario) {
+  const ap = scenario.timetable.aperiodic ?? {};
+  const earlier = parseTime(ap.max_earlier_shift, 5);
+  const later = parseTime(ap.max_later_shift, 15);
+  const baselineFwd = parseTime(scenario.optimization.baseline?.dep_fwd ?? ap.baseline_dep_fwd);
+  const baselineBwd = parseTime(scenario.optimization.baseline?.dep_bwd ?? ap.baseline_dep_bwd);
+  const fwd = { baseline: baselineFwd, min: baselineFwd - earlier, max: baselineFwd + later };
+  const bwd = { baseline: baselineBwd, min: baselineBwd - earlier, max: baselineBwd + later };
+  const min = Math.max(fwd.min, bwd.min);
+  const max = Math.min(fwd.max, bwd.max);
+  return { fwd, bwd, shared: min <= max ? { min, max } : undefined };
+}
+
 const VALID_PROBLEM_TYPES = new Set(["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]);
 
 /** Strictly validate an imported JSON payload (supports either raw OperatingScenario or { scenario, draft }). */
@@ -624,10 +645,7 @@ export function defaultDraftFromBundle(
   } else if (pt === "P2") {
     base.mainHeadway = parseTime(source.main_headway ?? scenario.service_plan.periodic_structure?.cycle_headway, 10);
     base.mainPhase = parseTime(source.main_phase, 0);
-    base.layoverEnd = parseTime(
-      source.layover_end ?? scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback,
-      4,
-    );
+    base.layoverEnd = parseTime(source.layover_end, getP2LayoverBounds(scenario, base.mainHeadway).min);
     base.runSupplements = { ...(source.run_supplements ?? {}) };
   } else if (pt === "P3") {
     const ps = scenario.service_plan.periodic_structure;
@@ -671,8 +689,9 @@ export function defaultDraftFromBundle(
     base.p4BranchLayovers =
       Object.keys(srcLays).length > 0 ? { ...srcLays } : autoChooseP4Layovers(scenario, T, trips, base.p4PatternDepartures, {});
   } else if (pt === "P5") {
-    base.depFwd = parseTime(source.dep_fwd ?? scenario.timetable.aperiodic?.baseline_dep_fwd, 5);
-    base.depBwd = parseTime(source.dep_bwd ?? scenario.timetable.aperiodic?.baseline_dep_bwd, 5);
+    const { fwd, bwd } = getP5DepartureBounds(scenario);
+    base.depFwd = parseTime(source.dep_fwd, fwd.baseline);
+    base.depBwd = parseTime(source.dep_bwd, bwd.baseline);
     base.p5Symmetric = Math.abs(base.depFwd - base.depBwd) < 1e-6;
     base.extraHoldsFwd = { ...(source.extra_holds_fwd ?? {}) };
     base.extraHoldsBwd = { ...(source.extra_holds_bwd ?? {}) };
@@ -891,7 +910,7 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const pat = scenario.service_plan.patterns[0];
   const hMain = draft.mainHeadway ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 10);
   const phiMain = draft.mainPhase ?? 0;
-  const minTbEnd = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
+  const minTbEnd = getP2LayoverBounds(scenario, hMain).min;
   const lEnd = draft.layoverEnd ?? minTbEnd;
   const supps = draft.runSupplements ?? {};
 
@@ -1600,8 +1619,9 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
 function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
   const pat = scenario.service_plan.patterns[0];
   const kin = computePatternKinematics(scenario, pat);
-  const depF = draft.depFwd ?? 5;
-  const depB = draft.depBwd ?? 5;
+  const { fwd, bwd } = getP5DepartureBounds(scenario);
+  const depF = draft.depFwd ?? fwd.baseline;
+  const depB = draft.depBwd ?? bwd.baseline;
   const hf = draft.extraHoldsFwd ?? {};
   const hb = draft.extraHoldsBwd ?? {};
   const curfew = draft.curfew ?? parseTime(scenario.optimization.constraints?.maintenance_curfew, 36);
@@ -1632,6 +1652,17 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const infeasibilityReasons: string[] = [];
   if (termF > curfew + EPS) infeasibilityReasons.push(`上行末班终到 ${termF.toFixed(1)}m 超过维修天窗 ${curfew.toFixed(1)}m`);
   if (termB > curfew + EPS) infeasibilityReasons.push(`下行末班终到 ${termB.toFixed(1)}m 超过维修天窗 ${curfew.toFixed(1)}m`);
+
+  const departureChecks = [
+    { direction: "上行", departure: depF, bounds: fwd },
+    { direction: "下行", departure: depB, bounds: bwd },
+  ];
+  for (const { direction, departure, bounds } of departureChecks) {
+    if (departure < bounds.min - EPS || departure > bounds.max + EPS) {
+      feasible = false;
+      infeasibilityReasons.push(`${direction}末班始发 ${departure}m 超出调整范围 ${bounds.min}–${bounds.max}m`);
+    }
+  }
 
   const ap5 = scenario.timetable.aperiodic ?? {};
   const maxHold = parseTime(ap5.max_station_hold, 4);
@@ -1705,9 +1736,7 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     }
   }
 
-  const baseDepF = parseTime(scenario.optimization.baseline?.dep_fwd ?? ap5.baseline_dep_fwd, 5);
-  const baseDepB = parseTime(scenario.optimization.baseline?.dep_bwd ?? ap5.baseline_dep_bwd, 5);
-  const depShift = Math.abs(depF - baseDepF) + Math.abs(depB - baseDepB);
+  const depShift = Math.abs(depF - fwd.baseline) + Math.abs(depB - bwd.baseline);
   const extraHoldSum = Object.values(hf).reduce((s, v) => s + Math.max(0, v), 0) + Object.values(hb).reduce((s, v) => s + Math.max(0, v), 0);
   const netScore = reached - depShift - 2 * extraHoldSum;
 

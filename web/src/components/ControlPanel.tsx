@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare, X } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
-import { autoChooseP4Layovers, autoStaggerP4Departures, formatClockTime, parseTime } from "../evaluator/core";
+import { autoChooseP4Layovers, autoStaggerP4Departures, formatClockTime, getP2LayoverBounds, getP5DepartureBounds, parseTime } from "../evaluator/core";
 import type { PinnedSnapshot } from "../store/useAppStore";
 import { t } from "../locales";
 
@@ -205,12 +205,7 @@ export const ControlPanel: React.FC<Props> = ({
     return `当前最短间隔 ${Math.min(...gaps).toFixed(1)}m · 最长 ${Math.max(...gaps).toFixed(1)}m（0%=均匀每 ${baseAvg}m）`;
   }, [pt, evalOut.headwayStrip, evalOut.cycleOrHorizon, baselineDraft.departures]);
 
-  // Dynamic turnaround bounds synchronized across P2, P3, P4 (P2 strictly enforces scenario min_turnback!)
-  const p2LayBounds = useMemo(() => {
-    const h = draft.mainHeadway ?? 10;
-    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
-    return { min: minTb, max: minTb + h };
-  }, [draft.mainHeadway, scenario.infrastructure.stations]);
+  const p2LayBounds = getP2LayoverBounds(scenario, draft.mainHeadway);
 
   const p3LayMax = useMemo(() => {
     const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
@@ -248,6 +243,11 @@ export const ControlPanel: React.FC<Props> = ({
   );
 
   const p5MaxHold = parseTime(scenario.timetable.aperiodic?.max_station_hold, 4);
+  const p5DepartureBounds = getP5DepartureBounds(scenario);
+  const p5SharedBounds = draft.p5Symmetric ? p5DepartureBounds.shared : undefined;
+  const p5FwdBounds = p5SharedBounds ?? p5DepartureBounds.fwd;
+  const p5DepFwd = draft.depFwd ?? p5DepartureBounds.fwd.baseline;
+  const p5DepBwd = draft.depBwd ?? p5DepartureBounds.bwd.baseline;
   const optVal = optimalOut.primaryMetricValue;
   const curVal = evalOut.primaryMetricValue;
   const beatsRef =
@@ -400,8 +400,8 @@ export const ControlPanel: React.FC<Props> = ({
                       type="button"
                       onClick={() => {
                         if (draft.mainHeadway === h) return;
-                        const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
-                        const clampedLay = Math.max(minTb, Math.min(minTb + h, draft.layoverEnd ?? minTb));
+                        const { min, max } = getP2LayoverBounds(scenario, h);
+                        const clampedLay = Math.max(min, Math.min(max, draft.layoverEnd ?? min));
                         const clampedPhase = Math.min(h - 0.25, draft.mainPhase ?? 0);
                         onUpdateDraft({ mainHeadway: h, layoverEnd: clampedLay, mainPhase: clampedPhase });
                       }}
@@ -424,7 +424,7 @@ export const ControlPanel: React.FC<Props> = ({
               />
               <SliderRow
                 label={t("controls.layoverEnd")}
-                value={draft.layoverEnd ?? 4}
+                value={draft.layoverEnd ?? p2LayBounds.min}
                 min={p2LayBounds.min}
                 max={p2LayBounds.max}
                 step={0.5}
@@ -660,31 +660,37 @@ export const ControlPanel: React.FC<Props> = ({
                 <span className="font-medium text-[#172822]">双向对称同时发末班</span>
                 <input
                   type="checkbox"
-                  checked={Boolean(draft.p5Symmetric)}
+                  checked={Boolean(p5SharedBounds)}
+                  disabled={!p5DepartureBounds.shared}
                   onChange={(e) => {
-                    const sym = e.target.checked;
-                    onUpdateDraft(sym ? { p5Symmetric: true, depBwd: draft.depFwd ?? 5 } : { p5Symmetric: false });
+                    const shared = p5DepartureBounds.shared;
+                    if (e.target.checked && shared) {
+                      const departure = Math.max(shared.min, Math.min(shared.max, p5DepFwd));
+                      onUpdateDraft({ p5Symmetric: true, depFwd: departure, depBwd: departure });
+                    } else {
+                      onUpdateDraft({ p5Symmetric: false });
+                    }
                   }}
                   className="h-4 w-4 accent-[#124f40]"
                 />
               </label>
               <SliderRow
-                label={draft.p5Symmetric ? "双向末班始发时刻" : "上行末班 (S0→S10)"}
-                value={draft.depFwd ?? 5}
-                min={0}
-                max={16}
+                label={p5SharedBounds ? "双向末班始发时刻" : "上行末班始发时刻"}
+                value={p5DepFwd}
+                min={p5FwdBounds.min}
+                max={p5FwdBounds.max}
                 step={0.5}
-                displayValue={formatClockTime(draft.depFwd ?? 5, 1380, true)}
-                onChange={(v) => onUpdateDraft(draft.p5Symmetric ? { depFwd: v, depBwd: v } : { depFwd: v })}
+                displayValue={formatClockTime(p5DepFwd, 1380, true)}
+                onChange={(v) => onUpdateDraft(p5SharedBounds ? { depFwd: v, depBwd: v } : { depFwd: v })}
               />
-              {!draft.p5Symmetric && (
+              {!p5SharedBounds && (
                 <SliderRow
-                  label="下行末班 (S10→S0)"
-                  value={draft.depBwd ?? 5}
-                  min={0}
-                  max={16}
+                  label="下行末班始发时刻"
+                  value={p5DepBwd}
+                  min={p5DepartureBounds.bwd.min}
+                  max={p5DepartureBounds.bwd.max}
                   step={0.5}
-                  displayValue={formatClockTime(draft.depBwd ?? 5, 1380, true)}
+                  displayValue={formatClockTime(p5DepBwd, 1380, true)}
                   onChange={(v) => onUpdateDraft({ depBwd: v })}
                 />
               )}

@@ -218,6 +218,24 @@ class Stage2SolversTests(unittest.TestCase):
         self.assertEqual(z_hidden.mean_generalized, z_clean.mean_generalized)
         self.assertEqual(z_hidden.fleet.active_fleet, z_clean.fleet.active_fleet)
 
+    def test_p5_departure_shift_bounds_apply_before_curfew(self) -> None:
+        from transfer_phase.solvers.p5_last_train import evaluate_p5_plan
+
+        raw = OperatingScenario.from_file(BDIR / "p5_last_train_curfew.json").to_dict()
+        raw["timetable"]["aperiodic"].update(max_earlier_shift=1, max_later_shift=1)
+        scenario = OperatingScenario.from_dict(raw)
+        curfew = Fraction(44)
+        cases = (
+            (Fraction(13, 2), Fraction(5), False),
+            (Fraction(5), Fraction(7, 2), False),
+            (Fraction(6), Fraction(4), True),
+        )
+        for dep_fwd, dep_bwd, feasible in cases:
+            with self.subTest(dep_fwd=dep_fwd, dep_bwd=dep_bwd):
+                result = evaluate_p5_plan(scenario, dep_fwd=dep_fwd, dep_bwd=dep_bwd, curfew_override=curfew)
+                self.assertGreaterEqual(result.curfew_slack, 0)
+                self.assertEqual(result.feasible, feasible)
+
 
 class Stage2AnalysisEngineTests(unittest.TestCase):
     def test_sobol_jansen_estimator_on_ishigami_like_additive_function(self) -> None:

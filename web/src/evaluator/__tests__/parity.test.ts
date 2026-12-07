@@ -263,4 +263,31 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
       }
     }
   });
+
+  it("uses the P2 service pattern terminus even if infrastructure stations are reordered", () => {
+    const b = catalog.scenarios.p2_dual_hub_sync;
+    const scenario = structuredClone(b.scenario);
+    const origin = scenario.infrastructure.stations.shift()!;
+    scenario.infrastructure.stations.push({ ...origin, min_turnback: 2 });
+    expect(validateImportedPayload(scenario).ok).toBe(true);
+
+    const draft = defaultDraftFromBundle(scenario, b.baseline);
+    const tooShort = evaluateScenario(scenario, { ...draft, layoverEnd: 3 });
+    expect(tooShort.feasible).toBe(false);
+    expect(tooShort.infeasibilityReasons).toContain("终点折返停留 3.0m 低于站点最小折返要求 4m");
+    expect(evaluateScenario(scenario, { ...draft, layoverEnd: 4 }).feasible).toBe(true);
+  });
+
+  it("enforces the P5 departure shift bounds independently of the maintenance curfew", () => {
+    const b = catalog.scenarios.p5_last_train_curfew;
+    const scenario = structuredClone(b.scenario);
+    scenario.timetable.aperiodic!.max_earlier_shift = 1;
+    scenario.timetable.aperiodic!.max_later_shift = 1;
+    const draft = { ...defaultDraftFromBundle(scenario, b.baseline), curfew: 44 };
+
+    const outside = evaluateScenario(scenario, { ...draft, depFwd: 6.5, depBwd: 3.5 });
+    expect(outside.feasible).toBe(false);
+    expect(outside.infeasibilityReasons).toHaveLength(2);
+    expect(evaluateScenario(scenario, { ...draft, depFwd: 6, depBwd: 4 }).feasible).toBe(true);
+  });
 });

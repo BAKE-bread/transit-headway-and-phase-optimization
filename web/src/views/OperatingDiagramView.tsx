@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import type { DraftControls, EvalOutput, OperatingScenario, TrainRunLine } from "../evaluator/types";
-import { autoStaggerP4Departures, formatClockTime, parseTime, posMod } from "../evaluator/core";
+import { autoStaggerP4Departures, formatClockTime, getP2LayoverBounds, getP5DepartureBounds, posMod } from "../evaluator/core";
 import { CLASS_STYLE } from "./SchematicView";
 
 interface Props {
@@ -83,12 +83,8 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     };
   }, [evalOut.stationOrder, scenario.infrastructure.stations, isY, H]);
 
-  // Dynamic layover bounds synchronized with ControlPanel & ClockAndStripView (P2 uses scenario min_turnback!)
-  const p2LayBounds = useMemo(() => {
-    const h = draft.mainHeadway ?? 10;
-    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
-    return { min: minTb, max: minTb + h };
-  }, [draft.mainHeadway, scenario.infrastructure.stations]);
+  const p2LayBounds = getP2LayoverBounds(scenario, draft.mainHeadway);
+  const p5DepartureBounds = getP5DepartureBounds(scenario);
 
   const p3LayMax = useMemo(() => {
     const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
@@ -120,7 +116,7 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     }
     if (pt === "P2") {
       if (run.direction === "+") return { ok: true, kind: "p2_phase", baseVal: draft.mainPhase ?? 0, label: "正向相位" };
-      return { ok: true, kind: "p2_layover", baseVal: draft.layoverEnd ?? 4, label: "终点折返" };
+      return { ok: true, kind: "p2_layover", baseVal: draft.layoverEnd ?? p2LayBounds.min, label: "终点折返" };
     }
     if (pt === "P3") {
       if (run.serviceClass === "short_turn") {
@@ -159,8 +155,8 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     }
     if (pt === "P5") {
       return run.direction === "+"
-        ? { ok: true, kind: "p5_fwd", baseVal: draft.depFwd ?? 5, label: "上行末班" }
-        : { ok: true, kind: "p5_bwd", baseVal: draft.depBwd ?? 5, label: "下行末班" };
+        ? { ok: true, kind: "p5_fwd", baseVal: draft.depFwd ?? p5DepartureBounds.fwd.baseline, label: "上行末班" }
+        : { ok: true, kind: "p5_bwd", baseVal: draft.depBwd ?? p5DepartureBounds.bwd.baseline, label: "下行末班" };
     }
     if (pt === "P7") {
       if (run.direction === "+") {
@@ -291,13 +287,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       const nv = Math.max(0, Math.min(10, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ p7LocTurnbackExtra: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
-    } else if (dragInfo.kind === "p5_fwd") {
-      const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
-      onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depFwd: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
-    } else if (dragInfo.kind === "p5_bwd") {
-      const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
-      onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depBwd: nv }, false);
+    } else if (dragInfo.kind === "p5_fwd" || dragInfo.kind === "p5_bwd") {
+      const isFwd = dragInfo.kind === "p5_fwd";
+      const shared = draft.p5Symmetric ? p5DepartureBounds.shared : undefined;
+      const { min, max } = shared ?? (isFwd ? p5DepartureBounds.fwd : p5DepartureBounds.bwd);
+      const nv = Math.max(min, Math.min(max, snapH(dragInfo.baseVal + deltaMin)));
+      onDraftChange(shared ? { depFwd: nv, depBwd: nv } : isFwd ? { depFwd: nv } : { depBwd: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
     } else if (dragInfo.kind === "p5_curfew") {
       const nv = Math.max(30, Math.min(44, snapH(dragInfo.baseVal + deltaMin)));

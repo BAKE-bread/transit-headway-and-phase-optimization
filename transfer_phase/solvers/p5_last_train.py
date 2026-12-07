@@ -78,6 +78,16 @@ def _walk_time(scenario: OperatingScenario, fl: TransferFlowSpec) -> Fraction:
     return Fraction(0)
 
 
+def _departure_window(scenario: OperatingScenario) -> Tuple[Fraction, Fraction, Fraction, Fraction]:
+    ap = scenario.timetable.aperiodic
+    baseline = scenario.optimization.baseline
+    base_fwd = parse_time(baseline.get("dep_fwd", ap.get("baseline_dep_fwd", 0)), "dep_fwd")
+    base_bwd = parse_time(baseline.get("dep_bwd", ap.get("baseline_dep_bwd", 0)), "dep_bwd")
+    max_earlier = parse_time(ap.get("max_earlier_shift", 5), "max_earlier_shift")
+    max_later = parse_time(ap.get("max_later_shift", 15), "max_later_shift")
+    return base_fwd, base_bwd, max_earlier, max_later
+
+
 def evaluate_p5_plan(
     scenario: OperatingScenario,
     *,
@@ -126,8 +136,11 @@ def evaluate_p5_plan(
     for h_val in list(hf.values()) + list(hb.values()):
         if h_val < 0 or h_val > max_hold:
             feasible = False
-    base_dep_f = parse_time(scenario.optimization.baseline.get("dep_fwd", ap.get("baseline_dep_fwd", 0)), "dep_fwd")
-    base_dep_b = parse_time(scenario.optimization.baseline.get("dep_bwd", ap.get("baseline_dep_bwd", 0)), "dep_bwd")
+    base_dep_f, base_dep_b, win_early, win_late = _departure_window(scenario)
+    if not (base_dep_f - win_early <= dep_fwd <= base_dep_f + win_late):
+        feasible = False
+    if not (base_dep_b - win_early <= dep_bwd <= base_dep_b + win_late):
+        feasible = False
 
     flow_res: List[P5FlowResult] = []
     reached = Fraction(0)
@@ -209,10 +222,7 @@ def _solve_p5_single_curfew(scenario: OperatingScenario, curfew: Fraction) -> P5
     ext_map = {l.id: l for l in scenario.infrastructure.external_lines}
     ap = scenario.timetable.aperiodic
 
-    base_f = parse_time(scenario.optimization.baseline.get("dep_fwd", ap.get("baseline_dep_fwd", 0)), "dep_fwd")
-    base_b = parse_time(scenario.optimization.baseline.get("dep_bwd", ap.get("baseline_dep_bwd", 0)), "dep_bwd")
-    win_early = parse_time(ap.get("max_earlier_shift", 5), "max_earlier_shift")
-    win_late = parse_time(ap.get("max_later_shift", 15), "max_later_shift")
+    base_f, base_b, win_early, win_late = _departure_window(scenario)
     max_hold = parse_time(ap.get("max_station_hold", 4), "max_station_hold")
 
     hubs = sorted({fl.hub for fl in scenario.demand.transfer_flows}, key=lambda s: pat.stops.index(s))
@@ -355,8 +365,8 @@ def _solve_p5_single_curfew(scenario: OperatingScenario, curfew: Fraction) -> P5
     def _snap(v: float) -> Fraction:
         return Fraction(round(v * 4), 4) if abs(v * 4 - round(v * 4)) < 1e-5 else Fraction(round(v * 60), 60)
 
-    dep_f = _snap(x[0])
-    dep_b = _snap(x[1])
+    dep_f = max(base_f - win_early, min(base_f + win_late, _snap(x[0])))
+    dep_b = max(base_b - win_early, min(base_b + win_late, _snap(x[1])))
     hf = {hubs[i]: _snap(x[off_hf + i]) for i in range(nh) if x[off_hf + i] > 1e-6}
     hb = {hubs[i]: _snap(x[off_hb + i]) for i in range(nh) if x[off_hb + i] > 1e-6}
     return evaluate_p5_plan(scenario, dep_fwd=dep_f, dep_bwd=dep_b, extra_holds_fwd=hf, extra_holds_bwd=hb, curfew_override=curfew)
@@ -364,9 +374,7 @@ def _solve_p5_single_curfew(scenario: OperatingScenario, curfew: Fraction) -> P5
 
 def optimize_p5(scenario: OperatingScenario) -> P5OptimizationResult:
     """Solve P5 last-train coordination and build curfew marginal value step curve."""
-    ap = scenario.timetable.aperiodic
-    base_f = parse_time(scenario.optimization.baseline.get("dep_fwd", ap.get("baseline_dep_fwd", 0)), "dep_fwd")
-    base_b = parse_time(scenario.optimization.baseline.get("dep_bwd", ap.get("baseline_dep_bwd", 0)), "dep_bwd")
+    base_f, base_b, _, _ = _departure_window(scenario)
     curfew = parse_time(scenario.optimization.constraints["maintenance_curfew"], "maintenance_curfew")
 
     baseline = evaluate_p5_plan(scenario, dep_fwd=base_f, dep_bwd=base_b, curfew_override=curfew)

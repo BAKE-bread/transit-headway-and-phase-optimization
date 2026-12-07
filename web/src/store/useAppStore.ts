@@ -237,6 +237,12 @@ interface AppState {
   setSelectedRuleId: (id: string | null) => void;
 }
 
+function saveBuiltInDraft(state: AppState): AppState["savedDrafts"] {
+  if (state.isCustomScenario) return state.savedDrafts;
+  const { scenarioId, draft, history, snapshot, savedDrafts } = state;
+  return { ...savedDrafts, [scenarioId]: { draft, history, snapshot } };
+}
+
 const initialId = "p0_peak_ramp";
 const initBundle = WEB_CATALOG.scenarios[initialId];
 const initBaseDraft = { ...defaultDraftFromBundle(initBundle.scenario, initBundle.baseline), p01Blend: 0, p01Shift: 0 };
@@ -294,13 +300,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Clicking the already-active built-in scenario keeps current edits, history & snapshot intact!
     if (!st.isCustomScenario && id === st.scenarioId) return;
 
-    // Save current scenario's edits before leaving so returning preserves user work!
-    const nextSaved = st.isCustomScenario
-      ? st.savedDrafts
-      : {
-          ...st.savedDrafts,
-          [st.scenarioId]: { draft: st.draft, history: st.history, snapshot: st.snapshot },
-        };
+    const nextSaved = saveBuiltInDraft(st);
 
     const b = bridge.loadBundle(id);
     const pt = b.scenario.meta.problem_type;
@@ -467,7 +467,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const out = bridge.evalSync(scen, dStart);
       const baseOut = bridge.evalSync(scen, dBase);
-      const nextTab = chooseValidTab(scen.meta.problem_type, get().scenario.meta.problem_type, get().activeTab);
+      const st = get();
+      const nextTab = chooseValidTab(scen.meta.problem_type, st.scenario.meta.problem_type, st.activeTab);
       set({
         scenarioId: scen.meta.id,
         isCustomScenario: true,
@@ -478,6 +479,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         baselineDraft: dBase,
         optimalDraft: dStart,
         history: [],
+        savedDrafts: saveBuiltInDraft(st),
         evalOutput: out,
         baselineOutput: baseOut,
         optimalOutput: out,
