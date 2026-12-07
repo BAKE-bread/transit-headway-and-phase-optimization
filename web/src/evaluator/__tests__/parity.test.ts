@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { defaultDraftFromBundle, evaluateScenario, parseTime, validateImportedPayload } from "../core";
+import { buildP3CoreUniformPlan, defaultDraftFromBundle, evaluateScenario, parseTime, validateImportedPayload } from "../core";
 import type { WebCatalog } from "../types";
 
 const catalogPath = path.resolve(__dirname, "../../../../scenarios/benchmarks/bundles/web_catalog.json");
@@ -289,5 +289,32 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
     expect(outside.feasible).toBe(false);
     expect(outside.infeasibilityReasons).toHaveLength(2);
     expect(evaluateScenario(scenario, { ...draft, depFwd: 6, depBwd: 4 }).feasible).toBe(true);
+  });
+
+  it("matches Python exact evaluator on P3 core-uniform (大、大、小、大、小) interleaving for radial and diametral lines", () => {
+    const seq: ("full" | "short")[] = ["full", "full", "short", "full", "short"];
+    const cases: [string, number, number, number][] = [
+      ["p3_short_turn", 10.0, 23, 24.547273],
+      ["p3_diametral_short_turn", 8.0, 24, 22.37],
+    ];
+    for (const [sid, expLay, expFleet, expGen] of cases) {
+      const b = catalog.scenarios[sid];
+      const base = defaultDraftFromBundle(b.scenario, b.baseline);
+      const plan = buildP3CoreUniformPlan(b.scenario, 20, seq, base.shortPatternId, 0);
+      expect(plan.idealShortLayover).toBeCloseTo(expLay, 4);
+      const out = evaluateScenario(b.scenario, {
+        ...base,
+        cyclePeriod: 20,
+        p3InterleavingMode: "core_uniform",
+        p3InterleavingSeq: seq,
+        p3CoreShift: 0,
+        layoverShortEnd: plan.idealShortLayover,
+      });
+      expect(out.feasible).toBe(true);
+      expect(out.cv).toBeCloseTo(0, 6);
+      expect(out.cvBwd).toBeCloseTo(0, 6);
+      expect(out.fleetActive).toBe(expFleet);
+      expect(out.meanGeneralized).toBeCloseTo(expGen, 4);
+    }
   });
 });

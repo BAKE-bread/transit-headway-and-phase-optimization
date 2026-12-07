@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
-import { WEB_CATALOG } from "../bridge/client";
+import { WEB_CATALOG, type LiveSweepResult, type RuntimeCapabilities } from "../bridge/client";
+import type { ActiveDesktopTask } from "../store/useAppStore";
 import type { AnalysisBundle, DraftControls, EvalOutput, ScenarioBundle } from "../evaluator/types";
 
 const REGIME_META: Record<string, { label: string; color: string }> = {
@@ -11,6 +12,18 @@ const REGIME_META: Record<string, { label: string; color: string }> = {
   no_hold: { label: "准点发车不等候", color: "#4b6158" },
   capped_hold: { label: "限时等候", color: "#124f40" },
   full_protection: { label: "全量保底接续", color: "#b45309" },
+  full_only: { label: "仅大交路", color: "#4b6158" },
+  short_1_1: { label: "大小交路 1:1", color: "#124f40" },
+  short_1_2: { label: "大小交路 1:2", color: "#1d5e8a" },
+  short_2_1: { label: "大小交路 2:1", color: "#0f766e" },
+  core_uniform_3_2: { label: "核心等间隔 (大大小大小)", color: "#b45309" },
+  core_uniform_2_1: { label: "核心等间隔 (大大小)", color: "#047857" },
+  core_uniform_1_2: { label: "核心等间隔 (大小小)", color: "#2563eb" },
+  core_uniform_2_3: { label: "核心等间隔 (大小大小小)", color: "#7c3aed" },
+  core_uniform_3_1: { label: "核心等间隔 (大大大小)", color: "#0e7490" },
+  core_uniform_1_1: { label: "核心等间隔 (大小)", color: "#15803d" },
+  staggered_1_1_1: { label: "错峰三交路 1:1:1", color: "#9333ea" },
+  infeasible: { label: "无可行解", color: "#dc2626" },
 };
 
 const PARAM_LABELS: Record<string, string> = {
@@ -85,20 +98,38 @@ interface Props {
   bundle: ScenarioBundle;
   evalOut: EvalOutput;
   isCustomScenario?: boolean;
+  capabilities?: RuntimeCapabilities;
+  activeTask?: ActiveDesktopTask | null;
+  liveSweepResult?: LiveSweepResult | null;
+  onStartLiveSweep?: (xSteps: number, ySteps: number) => void;
+  onCancelActiveTask?: () => void;
   onApplyParams: (patch: Partial<DraftControls>) => void;
   onOpenAllLaws?: () => void;
 }
 
-export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomScenario, onApplyParams, onOpenAllLaws }) => {
+export const RegimeAndRulesView: React.FC<Props> = ({
+  bundle,
+  evalOut,
+  isCustomScenario,
+  capabilities,
+  activeTask,
+  liveSweepResult,
+  onStartLiveSweep,
+  onCancelActiveTask,
+  onApplyParams,
+  onOpenAllLaws,
+}) => {
   const frontierRef = useRef<HTMLDivElement | null>(null);
   const regimeRef = useRef<HTMLDivElement | null>(null);
   const sobolRef = useRef<HTMLDivElement | null>(null);
+  const liveSweepRef = useRef<HTMLDivElement | null>(null);
   const onApplyRef = useRef(onApplyParams);
   onApplyRef.current = onApplyParams;
 
   const pt = bundle.scenario.meta.problem_type;
   const analysis: AnalysisBundle | undefined = isCustomScenario ? undefined : WEB_CATALOG.analyses[pt];
   const [clickedCell, setClickedCell] = useState<{ x: number; y: number; regime: string; applied: boolean } | null>(null);
+  const [sweepSize, setSweepSize] = useState<number>(5);
 
   const frontierHint =
     pt === "P5"
@@ -278,8 +309,120 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
     };
   }, [analysis]);
 
+  // 4. Desktop Live Custom Sweep Phase Map (Stage 4)
+  useEffect(() => {
+    if (!liveSweepRef.current || !liveSweepResult || liveSweepResult.points.length === 0) return;
+    const chart = echarts.init(liveSweepRef.current);
+    const xs = Array.from(new Set(liveSweepResult.points.map((p) => p.x))).sort((a, b) => a - b);
+    const ys = Array.from(new Set(liveSweepResult.points.map((p) => p.y))).sort((a, b) => a - b);
+    const regimes = Array.from(new Set(liveSweepResult.points.map((p) => p.regime)));
+    const palette = ["#124f40", "#1d5e8a", "#b45309", "#7c3aed", "#0e7490", "#047857", "#9333ea", "#4b6158"];
+    const data = liveSweepResult.points.map((p) => [
+      xs.indexOf(p.x),
+      ys.indexOf(p.y),
+      regimes.indexOf(p.regime),
+      p.objective,
+    ]);
+    chart.setOption({
+      animation: false,
+      grid: { left: 64, right: 20, top: 24, bottom: 72 },
+      tooltip: {
+        formatter: (p: any) => {
+          const [xi, yi, ri, obj] = p.value;
+          const rg = regimes[ri];
+          const lbl = REGIME_META[rg]?.label ?? rg;
+          return `<b>${lbl}</b><br/>${liveSweepResult.x_label}: ${xs[xi]}<br/>${liveSweepResult.y_label}: ${ys[yi]}${
+            obj !== null && obj !== undefined ? `<br/>最优目标: ${Number(obj).toFixed(2)}` : ""
+          }`;
+        },
+      },
+      xAxis: { type: "category", data: xs.map(String), name: liveSweepResult.x_label, nameLocation: "middle", nameGap: 24 },
+      yAxis: { type: "category", data: ys.map(String), name: liveSweepResult.y_label },
+      visualMap: {
+        type: "piecewise",
+        orient: "horizontal",
+        bottom: 2,
+        left: "center",
+        itemWidth: 12,
+        itemHeight: 10,
+        itemGap: 8,
+        textStyle: { fontSize: 10.5 },
+        pieces: regimes.map((rg, i) => ({
+          value: i,
+          label: REGIME_META[rg]?.label ?? rg,
+          color: REGIME_META[rg]?.color ?? palette[i % palette.length],
+        })),
+      },
+      series: [{ type: "heatmap", data, itemStyle: { borderColor: "#ffffff", borderWidth: 1 } }],
+    });
+    const onResize = () => chart.resize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      chart.dispose();
+    };
+  }, [liveSweepResult]);
+
   return (
     <div className="space-y-4">
+      {/* Desktop Live Parameter Sweep Panel (Stage 4) */}
+      {capabilities?.features.custom_sweep && (
+        <div className="rounded-xl border border-[#b9d4e6] bg-[#f7fbfe] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1d5e8a]">实时参数空间扫描（Python 独立计算进程）</h3>
+              <p className="text-xs text-[#4b6158]">
+                针对当前场景实时调用后台求解器遍历二维参数网格并绘制策略相图，支持中途取消。
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <select
+                aria-label="扫描网格分辨率"
+                value={sweepSize}
+                onChange={(e) => setSweepSize(Number(e.target.value))}
+                disabled={Boolean(activeTask)}
+                className="rounded-lg border border-[#b9d4e6] bg-white px-2 py-1 text-xs"
+              >
+                <option value={4}>4×4（16 组）</option>
+                <option value={5}>5×5（25 组）</option>
+                <option value={7}>7×7（49 组）</option>
+              </select>
+              {activeTask?.kind === "sweep" ? (
+                <button
+                  type="button"
+                  onClick={onCancelActiveTask}
+                  className="rounded-lg border border-red-300 bg-white px-3 py-1 font-semibold text-red-700 hover:bg-red-50"
+                >
+                  取消扫描 ({activeTask.pct.toFixed(0)}%)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(activeTask)}
+                  onClick={() => onStartLiveSweep?.(sweepSize, sweepSize)}
+                  className="rounded-lg bg-[#1d5e8a] px-3 py-1 font-semibold text-white hover:bg-[#16496b] disabled:opacity-45"
+                >
+                  启动实时扫描
+                </button>
+              )}
+            </div>
+          </div>
+          {liveSweepResult && (
+            <div className="mt-3">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4b6158]">
+                <span>
+                  已完成 {liveSweepResult.points.length} 组精确求解（耗时 {liveSweepResult.elapsed_ms} ms）
+                </span>
+                <span className="rounded bg-white px-2 py-0.5 font-semibold text-[#124f40]">
+                  主导策略：{REGIME_META[liveSweepResult.dominant_regime]?.label ?? liveSweepResult.dominant_regime}
+                </span>
+              </div>
+              <div ref={liveSweepRef} className="h-72 w-full rounded-lg border border-[#dbe9f3] bg-white" />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Pareto Frontier + Key Feature Drivers */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-[#ccd8d1] bg-white p-4 lg:col-span-2">

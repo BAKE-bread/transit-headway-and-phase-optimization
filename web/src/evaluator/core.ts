@@ -32,6 +32,54 @@ export function parseTime(v: TimeLike | undefined | null, fallback = 0): number 
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function buildP3CoreUniformPlan(
+  scenario: OperatingScenario,
+  cyclePeriod: number,
+  seq: ("full" | "short")[],
+  shortPatternId?: string | null,
+  shortShift = 0,
+  layoverFullEnd?: number,
+): { depsF: number[]; depsS: number[]; idealShortLayover: number; kFull: number; kShort: number } {
+  const fullPat = scenario.service_plan.patterns.find((p) => p.service_class === "full") ?? scenario.service_plan.patterns[0];
+  const shortPat = shortPatternId
+    ? scenario.service_plan.patterns.find((p) => p.id === shortPatternId)
+    : scenario.service_plan.patterns.find((p) => p.service_class === "short_turn");
+  const kinF = computePatternKinematics(scenario, fullPat, {}, undefined, layoverFullEnd);
+  const m = Math.max(1, seq.length);
+  const slotStep = cyclePeriod / m;
+  const fAtStart = shortPat ? (kinF.fwd.find((c) => c.station === shortPat.stops[0])?.departure ?? 0) : 0;
+  const depsF: number[] = [];
+  const depsS: number[] = [];
+  const fullSlots = new Set<number>();
+  const shortSlots: number[] = [];
+  for (let i = 0; i < seq.length; i++) {
+    if (seq[i] === "full") {
+      depsF.push(posMod(i * slotStep, cyclePeriod));
+      fullSlots.add(i);
+    } else if (shortPat) {
+      depsS.push(posMod(fAtStart + i * slotStep + shortShift, cyclePeriod));
+      shortSlots.push(i);
+    }
+  }
+  let idealShortLayover = 4;
+  if (shortPat && shortSlots.length > 0) {
+    const kinS = computePatternKinematics(scenario, shortPat);
+    const stEnd = scenario.infrastructure.stations.find((s) => s.id === shortPat.stops[shortPat.stops.length - 1]);
+    const minTb = parseTime(stEnd?.min_turnback, 3) || 3;
+    const fBwdAtEnd = kinF.bwd.find((c) => c.station === shortPat.stops[shortPat.stops.length - 1])?.departure ?? 0;
+    const cFullBwd = kinF.fwdTotal + kinF.layoverEnd + fBwdAtEnd;
+    const cShortBwd0 = fAtStart + shortShift + kinS.fwdTotal + minTb;
+    const validShifts: number[] = [];
+    for (let k = 0; k < m; k++) {
+      if (shortSlots.every((s) => !fullSlots.has((s + k) % m))) validShifts.push(k);
+    }
+    if (validShifts.length === 0) validShifts.push(0);
+    const cands = validShifts.map((k) => minTb + posMod(cFullBwd + k * slotStep - cShortBwd0, cyclePeriod));
+    idealShortLayover = Math.min(...cands);
+  }
+  return { depsF, depsS, idealShortLayover, kFull: depsF.length, kShort: depsS.length };
+}
+
 export function getP2LayoverBounds(scenario: OperatingScenario, headway?: number) {
   const terminusId = scenario.service_plan.patterns[0]?.stops.at(-1);
   const terminus = scenario.infrastructure.stations.find((station) => station.id === terminusId);
@@ -666,6 +714,15 @@ export function defaultDraftFromBundle(
       4,
     );
     base.layoverShortEnd = parseTime(source.layover_short_end, 4);
+    if (Array.isArray(source.interleaving_sequence) && source.interleaving_sequence.length > 0) {
+      base.p3InterleavingMode = "core_uniform";
+      base.p3InterleavingSeq = source.interleaving_sequence.map((x: any) => (x === "short" ? "short" : "full"));
+      base.p3CoreShift = 0;
+    } else {
+      base.p3InterleavingMode = "independent";
+      base.p3InterleavingSeq = undefined;
+      base.p3CoreShift = 0;
+    }
   } else if (pt === "P4") {
     const ps = scenario.service_plan.periodic_structure;
     const T = parseTime(source.cycle_period ?? ps?.cycle_headway, 20);
@@ -1111,14 +1168,33 @@ function evaluateP3(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     ? scenario.service_plan.patterns.find((p) => p.id === draft.shortPatternId)
     : scenario.service_plan.patterns.find((p) => p.service_class === "short_turn");
   const T = draft.cyclePeriod ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 12);
-  const kFull = Math.max(1, Math.round(draft.kFull ?? 2));
-  const kShort = Math.max(0, Math.round(draft.kShort ?? 0));
+  const useCoreUniform =
+    draft.p3InterleavingMode === "core_uniform" &&
+    Array.isArray(draft.p3InterleavingSeq) &&
+    draft.p3InterleavingSeq.length > 0 &&
+    Boolean(shortPat);
+  const corePlan = useCoreUniform
+    ? buildP3CoreUniformPlan(
+        scenario,
+        T,
+        draft.p3InterleavingSeq!,
+        shortPat?.id ?? null,
+        draft.p3CoreShift ?? 0,
+        draft.layoverFullEnd,
+      )
+    : null;
+  const kFull = corePlan ? corePlan.kFull : Math.max(1, Math.round(draft.kFull ?? 2));
+  const kShort = corePlan ? corePlan.kShort : Math.max(0, Math.round(draft.kShort ?? 0));
   const offShort = draft.offsetShort ?? T / 2;
 
   const kinF = computePatternKinematics(scenario, fullPat, {}, undefined, draft.layoverFullEnd);
-  const depsF = Array.from({ length: kFull }, (_, i) => posMod((i * T) / kFull, T));
+  const depsF = corePlan ? corePlan.depsF : Array.from({ length: kFull }, (_, i) => posMod((i * T) / kFull, T));
   const kinS = shortPat && kShort > 0 ? computePatternKinematics(scenario, shortPat, {}, undefined, draft.layoverShortEnd) : null;
-  const depsS = shortPat && kShort > 0 ? Array.from({ length: kShort }, (_, i) => posMod(offShort + (i * T) / kShort, T)) : [];
+  const depsS = corePlan
+    ? corePlan.depsS
+    : shortPat && kShort > 0
+      ? Array.from({ length: kShort }, (_, i) => posMod(offShort + (i * T) / kShort, T))
+      : [];
 
   const nFull = exactPeriodicPooledFleet(T, depsF.map((d) => [d, kinF.turnaround]));
   const nShort = kinS ? exactPeriodicPooledFleet(T, depsS.map((d) => [d, kinS.turnaround])) : 0;

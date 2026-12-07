@@ -1,8 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare, X } from "lucide-react";
+import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare, X, Cpu, Square } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
-import { autoChooseP4Layovers, autoStaggerP4Departures, formatClockTime, getP2LayoverBounds, getP5DepartureBounds, parseTime } from "../evaluator/core";
-import type { PinnedSnapshot } from "../store/useAppStore";
+import {
+  autoChooseP4Layovers,
+  autoStaggerP4Departures,
+  buildP3CoreUniformPlan,
+  formatClockTime,
+  getP2LayoverBounds,
+  getP5DepartureBounds,
+  parseTime,
+} from "../evaluator/core";
+import type { RuntimeCapabilities } from "../bridge/client";
+import type { ActiveDesktopTask, PinnedSnapshot } from "../store/useAppStore";
 import { t } from "../locales";
 
 /** Top-level stable slider component (NEVER recreated inside parent render, guaranteeing smooth 60fps native drag). */
@@ -99,6 +108,15 @@ interface Props {
   importError: string | null;
   isCustomScenario: boolean;
   hasValidReferenceOptimal: boolean;
+  capabilities: RuntimeCapabilities;
+  activeTask: ActiveDesktopTask | null;
+  taskError: string | null;
+  lastSolveNotice: string | null;
+  onStartLiveSolve: () => void;
+  onCancelActiveTask: () => void;
+  onOpenNativeProject: () => void;
+  onSaveNativeProject: () => void;
+  onClearTaskNotices: () => void;
   onClearImportError: () => void;
   onUpdateDraft: (patch: Partial<DraftControls>) => void;
   onUndo: () => void;
@@ -111,6 +129,14 @@ interface Props {
   onCompareOptimal: () => void;
   onImportScenario: (raw: unknown) => { ok: boolean; error?: string };
 }
+
+const P3_INTERLEAVING_PRESETS: { label: string; seq: ("full" | "short")[] }[] = [
+  { label: "(大、小)", seq: ["full", "short"] },
+  { label: "(大、大、小)", seq: ["full", "full", "short"] },
+  { label: "(大、小、小)", seq: ["full", "short", "short"] },
+  { label: "(大、大、小、大、小)", seq: ["full", "full", "short", "full", "short"] },
+  { label: "(大、小、大、小、小)", seq: ["full", "short", "full", "short", "short"] },
+];
 
 const P4_CLASS_LABELS: Record<string, string> = {
   branch_primary: "主支全程 (S0-S15)",
@@ -138,6 +164,15 @@ export const ControlPanel: React.FC<Props> = ({
   importError,
   isCustomScenario,
   hasValidReferenceOptimal,
+  capabilities,
+  activeTask,
+  taskError,
+  lastSolveNotice,
+  onStartLiveSolve,
+  onCancelActiveTask,
+  onOpenNativeProject,
+  onSaveNativeProject,
+  onClearTaskNotices,
   onClearImportError,
   onUpdateDraft,
   onUndo,
@@ -208,9 +243,34 @@ export const ControlPanel: React.FC<Props> = ({
   const p2LayBounds = getP2LayoverBounds(scenario, draft.mainHeadway);
 
   const p3LayMax = useMemo(() => {
-    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
+    const T = draft.cyclePeriod ?? 12;
+    if (draft.p3InterleavingMode === "core_uniform") {
+      return Math.round((2.5 + Math.min(24, T)) * 2) / 2;
+    }
+    const hEff = T / Math.max(1, draft.kShort ?? 1);
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
-  }, [draft.cyclePeriod, draft.kShort]);
+  }, [draft.cyclePeriod, draft.kShort, draft.p3InterleavingMode]);
+
+  const applyP3InterleavingSeq = (seq: ("full" | "short")[], alignLayover = true) => {
+    const T = draft.cyclePeriod ?? 12;
+    const plan = buildP3CoreUniformPlan(
+      scenario,
+      T,
+      seq,
+      draft.shortPatternId ?? p3ShortPats[0]?.id ?? null,
+      0,
+      draft.layoverFullEnd,
+    );
+    const snappedLay = Math.round(plan.idealShortLayover * 100) / 100;
+    onUpdateDraft({
+      p3InterleavingMode: "core_uniform",
+      p3InterleavingSeq: seq,
+      p3CoreShift: 0,
+      kFull: plan.kFull,
+      kShort: plan.kShort,
+      ...(alignLayover && plan.kShort > 0 ? { layoverShortEnd: snappedLay } : {}),
+    });
+  };
 
   const p4LayMax = useMemo(() => {
     const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
@@ -264,7 +324,7 @@ export const ControlPanel: React.FC<Props> = ({
       : 0;
   const isNearOpt = evalOut.feasible && (beatsRef || gapPct <= 1.0);
   const refButtonLabel =
-    pt === "P5" ? "当前天窗参考" : pt === "P3" || pt === "P4" || pt === "P7" ? "当前约束参考" : "预计算参考";
+    pt === "P5" ? "当前天窗参考" : pt === "P4" || pt === "P7" ? "当前约束参考" : pt === "P3" ? "最优方案" : "预计算参考";
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify({ scenario, draft }, null, 2)], { type: "application/json" });
@@ -326,7 +386,7 @@ export const ControlPanel: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={handleExport}
+              onClick={capabilities.features.native_dialogs ? onSaveNativeProject : handleExport}
               title={t("controls.exportJson")}
               aria-label={t("controls.exportJson")}
               className="rounded border border-[#ccd8d1] p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
@@ -335,7 +395,7 @@ export const ControlPanel: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => fileRef.current?.click()}
+              onClick={capabilities.features.native_dialogs ? onOpenNativeProject : () => fileRef.current?.click()}
               title={t("controls.importJson")}
               aria-label={t("controls.importJson")}
               className="rounded border border-[#ccd8d1] p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
@@ -453,7 +513,10 @@ export const ControlPanel: React.FC<Props> = ({
                     min={6}
                     max={60}
                     onCommit={(c) => {
-                      const nextShortMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
+                      const nextShortMax =
+                        draft.p3InterleavingMode === "core_uniform"
+                          ? Math.round((2.5 + Math.min(24, c)) * 2) / 2
+                          : Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
                       const nextFullMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kFull ?? 1))) * 2) / 2;
                       onUpdateDraft({
                         cyclePeriod: c,
@@ -471,7 +534,10 @@ export const ControlPanel: React.FC<Props> = ({
                       type="button"
                       onClick={() => {
                         if (draft.cyclePeriod === c) return;
-                        const nextShortMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
+                        const nextShortMax =
+                          draft.p3InterleavingMode === "core_uniform"
+                            ? Math.round((2.5 + Math.min(24, c)) * 2) / 2
+                            : Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
                         const nextFullMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kFull ?? 1))) * 2) / 2;
                         onUpdateDraft({
                           cyclePeriod: c,
@@ -512,46 +578,205 @@ export const ControlPanel: React.FC<Props> = ({
                   </div>
                 </div>
               )}
-              <SliderRow
-                label="每周期全程大交路班次"
-                value={draft.kFull ?? 2}
-                min={1}
-                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
-                step={1}
-                displayValue={`${draft.kFull ?? 2} 班 (${fmtTph(draft.kFull ?? 2, draft.cyclePeriod ?? 12)})`}
-                onChange={(v) => onUpdateDraft({ kFull: v })}
-              />
-              <SliderRow
-                label="每周期小交路班次"
-                value={draft.kShort ?? 0}
-                min={0}
-                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
-                step={1}
-                displayValue={`${draft.kShort ?? 0} 班 (${fmtTph(draft.kShort ?? 0, draft.cyclePeriod ?? 12)})`}
-                onChange={(v) => {
-                  const nextMax = Math.round((2.5 + Math.min(16, (draft.cyclePeriod ?? 12) / Math.max(1, v))) * 2) / 2;
-                  onUpdateDraft({ kShort: v, layoverShortEnd: Math.min(nextMax, draft.layoverShortEnd ?? 4) });
-                }}
-              />
-              {(draft.kShort ?? 0) > 0 && (
+              {capabilities.features.advanced_interleaving && p3ShortPats.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-[#ccd8d1] bg-[#f7faf8] p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#124f40]">发车编排模式（桌面高级）</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateDraft({ p3InterleavingMode: "independent", p3CoreShift: 0 })}
+                      className={`rounded py-1 text-[11px] font-semibold ${
+                        (draft.p3InterleavingMode ?? "independent") === "independent"
+                          ? "bg-[#124f40] text-white"
+                          : "border border-[#ccd8d1] bg-white text-[#172822]"
+                      }`}
+                    >
+                      各交路独立等间隔
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existing =
+                          draft.p3InterleavingSeq && draft.p3InterleavingSeq.length >= 2
+                            ? draft.p3InterleavingSeq
+                            : (["full", "full", "short", "full", "short"] as ("full" | "short")[]);
+                        applyP3InterleavingSeq(existing, true);
+                      }}
+                      className={`rounded py-1 text-[11px] font-semibold ${
+                        draft.p3InterleavingMode === "core_uniform"
+                          ? "bg-[#124f40] text-white"
+                          : "border border-[#ccd8d1] bg-white text-[#172822]"
+                      }`}
+                    >
+                      核心段等间隔交错
+                    </button>
+                  </div>
+
+                  {draft.p3InterleavingMode === "core_uniform" && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-[11px] text-[#4b6158]">
+                        周期内全部列车在核心段按等间隔发车（正向不均系数 = 0），点击下方预设或槽位可自由编排比例：
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {P3_INTERLEAVING_PRESETS.map((preset) => {
+                          const curSeq = draft.p3InterleavingSeq ?? [];
+                          const active =
+                            curSeq.length === preset.seq.length &&
+                            curSeq.every((v, idx) => v === preset.seq[idx]);
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => applyP3InterleavingSeq(preset.seq, true)}
+                              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                                active
+                                  ? "bg-[#1d5e8a] text-white"
+                                  : "border border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#e9f2ec]"
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="min-w-0 font-medium text-[#172822]">
+                            周期序列（{(draft.p3InterleavingSeq ?? []).length} 槽，点击切换）
+                          </span>
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              disabled={(draft.p3InterleavingSeq?.length ?? 0) >= 10}
+                              onClick={() => {
+                                const cur = [...(draft.p3InterleavingSeq ?? ["full", "short"]), "short" as const];
+                                applyP3InterleavingSeq(cur, false);
+                              }}
+                              className="whitespace-nowrap rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#124f40] disabled:opacity-40"
+                            >
+                              +槽位
+                            </button>
+                            <button
+                              type="button"
+                              disabled={(draft.p3InterleavingSeq?.length ?? 0) <= 2}
+                              onClick={() => {
+                                const cur = [...(draft.p3InterleavingSeq ?? ["full", "short"])];
+                                cur.pop();
+                                if (!cur.includes("full")) cur[0] = "full";
+                                applyP3InterleavingSeq(cur, false);
+                              }}
+                              className="whitespace-nowrap rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#4b6158] disabled:opacity-40"
+                            >
+                              -槽位
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(draft.p3InterleavingSeq ?? []).map((slot, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => {
+                                const cur = [...(draft.p3InterleavingSeq ?? [])];
+                                const nextVal = slot === "full" ? "short" : "full";
+                                if (nextVal === "short" && cur.filter((x) => x === "full").length <= 1) return;
+                                cur[idx] = nextVal;
+                                applyP3InterleavingSeq(cur, false);
+                              }}
+                              className={`rounded px-2 py-1 font-mono text-[11px] font-bold transition ${
+                                slot === "full"
+                                  ? "bg-[#124f40] text-white"
+                                  : "bg-[#1d5e8a] text-white"
+                              }`}
+                            >
+                              {idx + 1}:{slot === "full" ? "大" : "小"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => applyP3InterleavingSeq(draft.p3InterleavingSeq ?? ["full", "short"], true)}
+                        className="w-full rounded border border-[#124f40]/40 bg-white py-1 text-[11px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+                      >
+                        对齐双向等间隔折返停留
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {draft.p3InterleavingMode === "core_uniform" && capabilities.features.advanced_interleaving ? (
                 <>
                   <SliderRow
-                    label={t("controls.offsetShort")}
-                    value={draft.offsetShort ?? 6}
-                    min={0}
-                    max={(draft.cyclePeriod ?? 12) - 0.5}
-                    step={0.5}
-                    onChange={(v) => onUpdateDraft({ offsetShort: v })}
+                    label="小交路核心微调 (min)"
+                    value={draft.p3CoreShift ?? 0}
+                    min={-Math.max(0.5, Math.round(((draft.cyclePeriod ?? 12) / (2 * Math.max(1, draft.p3InterleavingSeq?.length ?? 2))) * 4) / 4)}
+                    max={Math.max(0.5, Math.round(((draft.cyclePeriod ?? 12) / (2 * Math.max(1, draft.p3InterleavingSeq?.length ?? 2))) * 4) / 4)}
+                    step={0.25}
+                    subHint="0.00m 时核心段正向发车严格等间隔"
+                    onChange={(v) => onUpdateDraft({ p3CoreShift: v })}
+                  />
+                  {(draft.kShort ?? 0) > 0 && (
+                    <SliderRow
+                      label={t("controls.shortLayover")}
+                      value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
+                      min={2.5}
+                      max={p3LayMax}
+                      step={0.25}
+                      subHint={`自适应范围 2.5–${p3LayMax}m`}
+                      onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <SliderRow
+                    label="每周期全程大交路班次"
+                    value={draft.kFull ?? 2}
+                    min={1}
+                    max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                    step={1}
+                    displayValue={`${draft.kFull ?? 2} 班 (${fmtTph(draft.kFull ?? 2, draft.cyclePeriod ?? 12)})`}
+                    onChange={(v) => onUpdateDraft({ kFull: v })}
                   />
                   <SliderRow
-                    label={t("controls.shortLayover")}
-                    value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
-                    min={2.5}
-                    max={p3LayMax}
-                    step={0.5}
-                    subHint={`自适应范围 2.5–${p3LayMax}m`}
-                    onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
+                    label="每周期小交路班次"
+                    value={draft.kShort ?? 0}
+                    min={0}
+                    max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                    step={1}
+                    displayValue={`${draft.kShort ?? 0} 班 (${fmtTph(draft.kShort ?? 0, draft.cyclePeriod ?? 12)})`}
+                    onChange={(v) => {
+                      const nextMax = Math.round((2.5 + Math.min(16, (draft.cyclePeriod ?? 12) / Math.max(1, v))) * 2) / 2;
+                      onUpdateDraft({ kShort: v, layoverShortEnd: Math.min(nextMax, draft.layoverShortEnd ?? 4) });
+                    }}
                   />
+                  {(draft.kShort ?? 0) > 0 && (
+                    <>
+                      <SliderRow
+                        label={t("controls.offsetShort")}
+                        value={draft.offsetShort ?? 6}
+                        min={0}
+                        max={(draft.cyclePeriod ?? 12) - 0.5}
+                        step={0.5}
+                        onChange={(v) => onUpdateDraft({ offsetShort: v })}
+                      />
+                      <SliderRow
+                        label={t("controls.shortLayover")}
+                        value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
+                        min={2.5}
+                        max={p3LayMax}
+                        step={0.5}
+                        subHint={`自适应范围 2.5–${p3LayMax}m`}
+                        onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
+                      />
+                    </>
+                  )}
                 </>
               )}
             </>
@@ -1088,7 +1313,58 @@ export const ControlPanel: React.FC<Props> = ({
               {t("controls.applyBaseline")}
             </button>
           )}
+          {capabilities.features.live_milp && (
+            <button
+              type="button"
+              disabled={Boolean(activeTask)}
+              onClick={onStartLiveSolve}
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#1d5e8a] bg-[#eef5fa] px-2.5 py-1.5 text-xs font-semibold text-[#1d5e8a] hover:bg-[#dfedf7] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              本地 Python 精确求解（含当前约束）
+            </button>
+          )}
         </div>
+
+        {/* Desktop Worker Progress & Status Strip */}
+        {activeTask && (
+          <div className="mt-2.5 rounded-lg border border-[#b9d4e6] bg-[#f4f9fc] p-2.5 text-xs">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="truncate font-semibold text-[#1d5e8a]">{activeTask.message}</span>
+              <span className="shrink-0 font-mono text-[11px] font-bold text-[#1d5e8a] tabular-nums">
+                {activeTask.pct.toFixed(0)}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#dbe9f3]">
+              <div className="h-full bg-[#1d5e8a] transition-all" style={{ width: `${Math.min(100, activeTask.pct)}%` }} />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#4b6158]">
+              <span>耗时 {(activeTask.elapsedMs / 1000).toFixed(1)}s</span>
+              <button
+                type="button"
+                onClick={onCancelActiveTask}
+                className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                取消计算
+              </button>
+            </div>
+          </div>
+        )}
+        {(taskError || lastSolveNotice) && !activeTask && (
+          <div
+            className={`mt-2 flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+              taskError
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-[#cce2d6] bg-[#f2f9f5] text-[#124f40]"
+            }`}
+          >
+            <span>{taskError ?? lastSolveNotice}</span>
+            <button type="button" aria-label="关闭提示" onClick={onClearTaskNotices} className="shrink-0 rounded p-0.5 hover:bg-black/5">
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Live Metrics */}

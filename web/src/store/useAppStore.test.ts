@@ -24,4 +24,12 @@ describe("scenario transitions", () => {
     state().undoDraft();
     expect(state().draft.mainHeadway).toBe(10);
   });
+
+  it("defaults to web runtime capabilities when Qt bridge is absent", async () => {
+    const state = useAppStore.getState;
+    await state().initCapabilities();
+    expect(state().capabilities.runtime).toBe("web");
+    expect(state().capabilities.features.live_milp).toBe(false);
+    expect(state().capabilities.features.advanced_interleaving).toBe(false);
+  });
 });

@@ -33,7 +33,7 @@ class P3Solution:
     pattern_trips: Dict[str, int]
     offset_short: Fraction
     layover_short_end: Fraction
-    regime_label: str  # full_only | short_1_1 | short_1_2 | short_2_1 | staggered_1_1_1
+    regime_label: str  # full_only | short_1_1 | short_1_2 | short_2_1 | staggered_1_1_1 | core_uniform_*
     fleet: FleetSummary
     overlap_tph: Fraction
     outer_tph: Fraction
@@ -45,6 +45,7 @@ class P3Solution:
     rerouting_gain: Fraction
     groups: Tuple[P3GroupMetrics, ...]
     feasible: bool
+    interleaving_sequence: Optional[Tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,66 @@ def _pattern_departures_in_cycle(cycle: Fraction, count: int, phase: Fraction) -
     return [(phase + i * step) % cycle for i in range(count)]
 
 
+def build_p3_interleaving_departures(
+    scenario: OperatingScenario,
+    *,
+    full_pattern: ServicePatternSpec,
+    short_pattern: ServicePatternSpec,
+    cycle_period: Fraction,
+    interleaving_sequence: Sequence[str],
+    short_phase_shift: Fraction = Fraction(0),
+    layover_full_end: Optional[Fraction] = None,
+) -> Tuple[List[Fraction], List[Fraction], Fraction]:
+    """Compute exact full & short origin departures for a core-uniform interleaving sequence.
+
+    For a sequence such as ("full", "full", "short", "full", "short") of length M,
+    the M slots depart the core entry station S_L at strictly uniform times
+    `(f_at_start + i * T / M) % T`. Also returns the smallest short-turn layover
+    `>= min_turnback` that aligns the reverse core departures with zero headway CV.
+    """
+    seq = tuple(str(x) for x in interleaving_sequence)
+    if not seq:
+        raise ValueError("interleaving_sequence must be non-empty")
+    for item in seq:
+        if item not in ("full", "short"):
+            raise ValueError(f"Unsupported interleaving slot {item!r}; expected 'full' or 'short'")
+
+    infra = scenario.infrastructure
+    st_map = infra.station_map()
+    kin_f = compute_pattern_kinematics(infra, full_pattern, layover_end=layover_full_end)
+    kin_s = compute_pattern_kinematics(infra, short_pattern)
+    m = len(seq)
+    slot_step = cycle_period / m
+    f_at_start = kin_f.fwd_call(short_pattern.stops[0]).departure
+
+    deps_full: List[Fraction] = []
+    deps_short: List[Fraction] = []
+    full_slots: List[int] = []
+    short_slots: List[int] = []
+    for idx, kind in enumerate(seq):
+        if kind == "full":
+            deps_full.append((idx * slot_step) % cycle_period)
+            full_slots.append(idx)
+        else:
+            deps_short.append((f_at_start + idx * slot_step + short_phase_shift) % cycle_period)
+            short_slots.append(idx)
+
+    # Find smallest layover_short_end >= min_tb achieving uniform reverse core headways (CV_bwd == 0)
+    min_tb = st_map[short_pattern.stops[-1]].min_turnback or Fraction(3)
+    c_full_bwd = kin_f.fwd_run_total + kin_f.layover_end + kin_f.bwd_call(short_pattern.stops[-1]).departure
+    c_short_bwd0 = f_at_start + short_phase_shift + kin_s.fwd_run_total + min_tb
+    full_set = set(full_slots)
+    valid_shifts = [k for k in range(m) if all(((s + k) % m) not in full_set for s in short_slots)]
+    if not valid_shifts:
+        valid_shifts = [0]
+    candidate_lays = [
+        min_tb + ((c_full_bwd + k * slot_step - c_short_bwd0) % cycle_period)
+        for k in valid_shifts
+    ]
+    ideal_layover = min(candidate_lays)
+    return deps_full, deps_short, ideal_layover
+
+
 def evaluate_p3_multi_plan(
     scenario: OperatingScenario,
     *,
@@ -82,8 +143,11 @@ def evaluate_p3_multi_plan(
     active_patterns: Sequence[Tuple[ServicePatternSpec, int, Fraction, Optional[Fraction]]],
     cycle_period: Fraction,
     regime_override: Optional[str] = None,
+    explicit_departures: Optional[Mapping[str, Sequence[Fraction]]] = None,
+    interleaving_sequence: Optional[Sequence[str]] = None,
 ) -> P3Solution:
-    """Exact generalized P3 evaluator supporting radial, diametral nested (S4-S14), and staggered (1:1:1) plans.
+    """Exact generalized P3 evaluator supporting radial, diametral nested (S4-S14), staggered (1:1:1),
+    and core-uniform custom interleaving sequences such as (F, F, S, F, S).
 
     Each item in `active_patterns` is (pattern, trips_in_cycle, origin_phase, layover_end_override).
     """
@@ -104,18 +168,23 @@ def evaluate_p3_multi_plan(
     layover_short_end = Fraction(0)
 
     for pat, k, phase, l_end in active_patterns:
-        if k <= 0:
+        explicit = explicit_departures.get(pat.id) if explicit_departures is not None else None
+        effective_k = len(explicit) if explicit is not None else k
+        if effective_k <= 0:
             continue
         kin = compute_pattern_kinematics(infra, pat, layover_end=l_end)
         kinematics[pat.id] = kin
-        pat_deps[pat.id] = _pattern_departures_in_cycle(cycle_period, k, phase)
-        pat_trips[pat.id] = k
+        if explicit is not None:
+            pat_deps[pat.id] = [d % cycle_period for d in explicit]
+        else:
+            pat_deps[pat.id] = _pattern_departures_in_cycle(cycle_period, effective_k, phase)
+        pat_trips[pat.id] = effective_k
         used_patterns.append(pat)
         if pat.id == full_pattern.id:
-            k_full = k
+            k_full = effective_k
         else:
-            k_short += k
-            offset_short = phase % cycle_period
+            k_short += effective_k
+            offset_short = (pat_deps[pat.id][0] if pat_deps[pat.id] else phase) % cycle_period
             layover_short_end = kin.layover_end
             for end_st in (pat.stops[0], pat.stops[-1]):
                 if end_st not in full_ends and end_st not in tb_set:
@@ -331,6 +400,7 @@ def evaluate_p3_multi_plan(
         rerouting_gain=mean_gen_nc - mean_gen,
         groups=tuple(group_list),
         feasible=feasible,
+        interleaving_sequence=tuple(interleaving_sequence) if interleaving_sequence else None,
     )
 
 
@@ -344,10 +414,41 @@ def evaluate_p3_plan(
     k_short: int,
     offset_short: Fraction,
     layover_short_end: Optional[Fraction] = None,
+    layover_full_end: Optional[Fraction] = None,
+    interleaving_sequence: Optional[Sequence[str]] = None,
+    short_phase_shift: Fraction = Fraction(0),
 ) -> P3Solution:
     """Backward-compatible single short-turn wrapper around `evaluate_p3_multi_plan`."""
+    if interleaving_sequence and short_pattern is not None:
+        deps_f, deps_s, ideal_lay = build_p3_interleaving_departures(
+            scenario,
+            full_pattern=full_pattern,
+            short_pattern=short_pattern,
+            cycle_period=cycle_period,
+            interleaving_sequence=interleaving_sequence,
+            short_phase_shift=short_phase_shift,
+            layover_full_end=layover_full_end,
+        )
+        eff_short_lay = layover_short_end if layover_short_end is not None else ideal_lay
+        active_il: List[Tuple[ServicePatternSpec, int, Fraction, Optional[Fraction]]] = [
+            (full_pattern, len(deps_f), Fraction(0), layover_full_end)
+        ]
+        explicit: Dict[str, List[Fraction]] = {full_pattern.id: deps_f}
+        if deps_s:
+            active_il.append((short_pattern, len(deps_s), deps_s[0], eff_short_lay))
+            explicit[short_pattern.id] = deps_s
+        return evaluate_p3_multi_plan(
+            scenario,
+            full_pattern=full_pattern,
+            active_patterns=active_il,
+            cycle_period=cycle_period,
+            regime_override=f"core_uniform_{len(deps_f)}_{len(deps_s)}" if deps_s else "full_only",
+            explicit_departures=explicit,
+            interleaving_sequence=tuple(interleaving_sequence),
+        )
+
     active: List[Tuple[ServicePatternSpec, int, Fraction, Optional[Fraction]]] = [
-        (full_pattern, k_full, Fraction(0), None)
+        (full_pattern, k_full, Fraction(0), layover_full_end)
     ]
     if short_pattern is not None and k_short > 0:
         active.append((short_pattern, k_short, offset_short, layover_short_end))
@@ -359,12 +460,24 @@ def evaluate_p3_plan(
     )
 
 
+DEFAULT_CORE_UNIFORM_SEQUENCES: Tuple[Tuple[str, ...], ...] = (
+    ("full", "short"),
+    ("full", "full", "short"),
+    ("full", "short", "short"),
+    ("full", "full", "short", "full", "short"),  # (大、大、小、大、小) 3:2 core-uniform!
+    ("full", "short", "full", "short", "short"),  # (大、小、大、小、小) 2:3 core-uniform!
+    ("full", "full", "full", "short"),            # (大、大、大、小) 3:1 core-uniform!
+)
+
+
 def optimize_p3(
     scenario: OperatingScenario,
     *,
     ratio_candidates: Sequence[Tuple[int, int]] = ((1, 0), (1, 1), (1, 2), (2, 1), (3, 2)),
     offset_step: Optional[Fraction] = None,
     include_staggered: bool = True,
+    include_core_uniform_interleaving: bool = False,
+    interleaving_candidates: Sequence[Sequence[str]] = DEFAULT_CORE_UNIFORM_SEQUENCES,
 ) -> P3OptimizationResult:
     """Exact optimization over radial, diametral nested (S4-S14), and staggered (1:1:1) short-turn plans."""
     infra = scenario.infrastructure
@@ -513,6 +626,38 @@ def optimize_p3(
                     )
                     if sol.feasible:
                         candidates.append(sol)
+
+        # 4. Core-uniform mixed-ratio interleaving sequences such as (F, F, S, F, S) (CR-010 Desktop)
+        if include_core_uniform_interleaving:
+            for sp in short_pats:
+                min_tb = st_map[sp.stops[-1]].min_turnback or Fraction(3)
+                for seq in interleaving_candidates:
+                    if not seq or "full" not in seq or "short" not in seq:
+                        continue
+                    _, _, ideal_lay = build_p3_interleaving_departures(
+                        scenario,
+                        full_pattern=full_pat,
+                        short_pattern=sp,
+                        cycle_period=cycle,
+                        interleaving_sequence=seq,
+                    )
+                    best_seq_sol: Optional[P3Solution] = None
+                    for l_cand in sorted({min_tb, ideal_lay}):
+                        sol = evaluate_p3_plan(
+                            scenario,
+                            full_pattern=full_pat,
+                            short_pattern=sp,
+                            cycle_period=cycle,
+                            k_full=sum(1 for x in seq if x == "full"),
+                            k_short=sum(1 for x in seq if x == "short"),
+                            offset_short=Fraction(0),
+                            layover_short_end=l_cand,
+                            interleaving_sequence=seq,
+                        )
+                        if sol.feasible and (best_seq_sol is None or sol.mean_generalized < best_seq_sol.mean_generalized):
+                            best_seq_sol = sol
+                    if best_seq_sol is not None:
+                        candidates.append(best_seq_sol)
 
     if not candidates:
         raise ValueError("P3 在当前车底与区间频率约束下无可行方案")

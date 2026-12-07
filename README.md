@@ -50,7 +50,24 @@ npm run build
 npm run build:singlefile
 ```
 
-### 3. JSON 导出与导入格式
+### 3. 本地桌面计算版（Stage 4：PySide6 + QtWebEngine + 独立求解进程）
+
+桌面版沿用 Web-first 薄外壳架构（`app://local/` 自定义协议 + `QWebChannel` JSON-RPC 2.0 + 独立 `spawn` 后台求解进程），在保留网页版全部交互的同时开放：
+- **本地 Python 精确求解**：针对自定义约束或导入场景在独立进程实时运行精确/MILP 求解，支持进度条与中途取消；
+- **实时参数空间扫描**：在「规律与参数相图」中自定义网格分辨率实时计算并绘制二维策略分区图；
+- **大小交路核心段等间隔交错编排（高级）**：支持 `(大、大、小、大、小)` 等任意非等比核心段等间隔序列编排与双向折返一键对齐；
+- **原生文件对话框与快捷键**：支持 `Ctrl+O` / `Ctrl+S` 原生打开与保存方案 JSON。
+
+```powershell
+# 首次创建虚拟环境并安装 PySide6（或在已安装 PySide6>=6.6 的 Python 3.12 环境中直接运行）
+py -3.12 -m venv --system-site-packages .venv
+.\.venv\Scripts\python.exe -m pip install "PySide6>=6.6"
+
+# 启动桌面计算版（自动加载 web/dist 或 docs/app_dist）
+.\.venv\Scripts\python.exe -m transfer_phase.desktop
+```
+
+### 4. JSON 导出与导入格式
 
 点击实验台右侧控制面板的「导出 JSON」会保存包含 `{ "scenario": ..., "draft": ... }` 的完整草稿包；点击「导入 JSON」同时兼容导出草稿包与 `scenarios/benchmarks/*.json` 原始场景文件（内置 2 MB 体积上限与站序/数值合法性校验，非法输入会提示原因而不破坏当前状态）。
 

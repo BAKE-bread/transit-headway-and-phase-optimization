@@ -17,6 +17,7 @@ desktop = ["PySide6>=6.6"]
 
 [project.scripts]
 transit-headway-and-phase-optimization = "transfer_phase.__main__:main"
+transit-workbench-desktop = "transfer_phase.desktop.__main__:main"
 
 [tool.setuptools]
 packages = [
@@ -25,6 +26,7 @@ packages = [
     "transfer_phase.eval",
     "transfer_phase.solvers",
     "transfer_phase.analysis",
+    "transfer_phase.desktop",
     "transfer_phase_examples",
 ]
 

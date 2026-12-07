@@ -116,6 +116,19 @@ export const App: React.FC = () => {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [showConflictDetails, setShowConflictDetails] = useState(false);
 
+  // Initialize desktop/web capabilities & bind native PySide6 menu shortcuts
+  useEffect(() => {
+    useAppStore.getState().initCapabilities();
+    const onMenuOpen = () => useAppStore.getState().openNativeProject();
+    const onMenuSave = () => useAppStore.getState().saveNativeProject();
+    window.addEventListener("desktop-menu-open", onMenuOpen);
+    window.addEventListener("desktop-menu-save", onMenuSave);
+    return () => {
+      window.removeEventListener("desktop-menu-open", onMenuOpen);
+      window.removeEventListener("desktop-menu-save", onMenuSave);
+    };
+  }, []);
+
   // Close conflict popover whenever plan becomes feasible or scenario switches
   useEffect(() => {
     if (st.evalOutput.feasible) setShowConflictDetails(false);
@@ -175,16 +188,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const bundle = st.isCustomScenario
-    ? {
-        scenario: st.scenario,
-        baseline: {},
-        optimal: {},
-        frontier: [],
-        frontier_axes: { x: "车底数 (列)", y: st.evalOutput.primaryMetricLabel },
-        drivers: {},
-      }
-    : bridge.loadBundle(st.scenarioId);
+  const bundle = st.liveBundleOverride
+    ? st.liveBundleOverride
+    : st.isCustomScenario
+      ? {
+          scenario: st.scenario,
+          baseline: {},
+          optimal: {},
+          frontier: [],
+          frontier_axes: { x: "车底数 (列)", y: st.evalOutput.primaryMetricLabel },
+          drivers: {},
+        }
+      : bridge.loadBundle(st.scenarioId);
   const pt = st.scenario.meta.problem_type;
   const supportsOverview = pt !== "P6";
   const supportsClock = ["P2", "P3", "P4", "P6", "P7"].includes(pt);
@@ -238,7 +253,14 @@ export const App: React.FC = () => {
       {/* Minimal Header with Global Cross-Scenario Laws Entry */}
       <header className="border-b-4 border-[#367e65] bg-[#12372e] text-white">
         <div className="mx-auto flex max-w-[1480px] items-center justify-between px-4 py-3">
-          <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t("app.title")}</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t("app.title")}</h1>
+            {st.capabilities.runtime === "desktop" && (
+              <span className="rounded-md border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-100">
+                本地计算版
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => st.setShowLawsModal(true)}
@@ -446,6 +468,11 @@ export const App: React.FC = () => {
               bundle={bundle}
               evalOut={st.evalOutput}
               isCustomScenario={st.isCustomScenario}
+              capabilities={st.capabilities}
+              activeTask={st.activeTask}
+              liveSweepResult={st.liveSweepResult}
+              onStartLiveSweep={st.startLiveSweep}
+              onCancelActiveTask={st.cancelActiveTask}
               onApplyParams={st.updateDraft}
               onOpenAllLaws={() => st.setShowLawsModal(true)}
             />
@@ -480,6 +507,15 @@ export const App: React.FC = () => {
           importError={st.importError}
           isCustomScenario={st.isCustomScenario}
           hasValidReferenceOptimal={st.hasValidReferenceOptimal}
+          capabilities={st.capabilities}
+          activeTask={st.activeTask}
+          taskError={st.taskError}
+          lastSolveNotice={st.lastSolveNotice}
+          onStartLiveSolve={st.startLiveSolve}
+          onCancelActiveTask={st.cancelActiveTask}
+          onOpenNativeProject={st.openNativeProject}
+          onSaveNativeProject={st.saveNativeProject}
+          onClearTaskNotices={st.clearTaskNotices}
           onClearImportError={st.clearImportError}
           onUpdateDraft={st.updateDraft}
           onUndo={st.undoDraft}

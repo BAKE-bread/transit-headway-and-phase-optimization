@@ -87,9 +87,13 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
   const p5DepartureBounds = getP5DepartureBounds(scenario);
 
   const p3LayMax = useMemo(() => {
-    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
+    const T = draft.cyclePeriod ?? 12;
+    if (draft.p3InterleavingMode === "core_uniform") {
+      return Math.round((2.5 + Math.min(24, T)) * 2) / 2;
+    }
+    const hEff = T / Math.max(1, draft.kShort ?? 1);
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
-  }, [draft.cyclePeriod, draft.kShort]);
+  }, [draft.cyclePeriod, draft.kShort, draft.p3InterleavingMode]);
 
   const p3FullLayMax = useMemo(() => {
     const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kFull ?? 1);
@@ -120,7 +124,12 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     }
     if (pt === "P3") {
       if (run.serviceClass === "short_turn") {
-        if (run.direction === "+") return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
+        if (run.direction === "+") {
+          if (draft.p3InterleavingMode === "core_uniform") {
+            return { ok: true, kind: "p3_core_shift", baseVal: draft.p3CoreShift ?? 0, label: "交错小交路微调" };
+          }
+          return { ok: true, kind: "p3_offset", baseVal: draft.offsetShort ?? 6, label: "小交路错位" };
+        }
         return { ok: true, kind: "p3_layover", baseVal: draft.layoverShortEnd ?? 4, label: "小交路折返" };
       }
       if (run.serviceClass === "full" && run.direction === "-") {
@@ -253,6 +262,13 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     } else if (dragInfo.kind === "p2_supp") {
       const nv = Math.max(0, Math.min(1, snapQ(dragInfo.baseVal + deltaMin * 0.5)));
       onDraftChange({ runSupplements: nv > 0 ? { "S3-S4": nv, "S4-S3": nv } : {} }, false);
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
+    } else if (dragInfo.kind === "p3_core_shift") {
+      const T = draft.cyclePeriod ?? 12;
+      const m = Math.max(1, draft.p3InterleavingSeq?.length ?? 2);
+      const lim = Math.max(0.5, Math.round((T / (2 * m)) * 4) / 4);
+      const nv = Math.max(-lim, Math.min(lim, snapQ(dragInfo.baseVal + deltaMin)));
+      onDraftChange({ p3CoreShift: nv }, false);
       setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p3_offset") {
       const T = draft.cyclePeriod ?? 12;

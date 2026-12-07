@@ -162,6 +162,9 @@ export interface DraftControls {
   offsetShort?: number;
   layoverFullEnd?: number;
   layoverShortEnd?: number;
+  p3InterleavingMode?: "independent" | "core_uniform";
+  p3InterleavingSeq?: ("full" | "short")[];
+  p3CoreShift?: number;
   // P4 & P7 adjustable constraint limits
   fleetMaxOverride?: number;
   maxTphLimit?: number;

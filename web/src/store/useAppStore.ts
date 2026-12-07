@@ -1,5 +1,12 @@
 import { create } from "zustand";
-import { bridge, WEB_CATALOG } from "../bridge/client";
+import {
+  bridge,
+  WEB_CATALOG,
+  WEB_DEFAULT_CAPABILITIES,
+  type DesktopEventMessage,
+  type LiveSweepResult,
+  type RuntimeCapabilities,
+} from "../bridge/client";
 import { defaultDraftFromBundle, validateImportedPayload } from "../evaluator/core";
 import type { DraftControls, EvalOutput, OperatingScenario, ScenarioBundle } from "../evaluator/types";
 
@@ -189,11 +196,28 @@ interface SavedScenarioState {
   snapshot: PinnedSnapshot | null;
 }
 
+export interface ActiveDesktopTask {
+  taskId: string;
+  kind: "solve" | "sweep";
+  pct: number;
+  completed: number;
+  total: number;
+  elapsedMs: number;
+  message: string;
+  bestObjective?: number;
+}
+
 interface AppState {
   scenarioId: string;
   isCustomScenario: boolean;
   hasValidReferenceOptimal: boolean;
   importError: string | null;
+  capabilities: RuntimeCapabilities;
+  activeTask: ActiveDesktopTask | null;
+  taskError: string | null;
+  lastSolveNotice: string | null;
+  liveSweepResult: LiveSweepResult | null;
+  liveBundleOverride: ScenarioBundle | null;
   scenario: OperatingScenario;
   draft: DraftControls;
   baselineDraft: DraftControls;
@@ -214,6 +238,13 @@ interface AppState {
   showLawsModal: boolean;
   selectedRuleId: string | null;
 
+  initCapabilities: () => Promise<void>;
+  startLiveSolve: () => Promise<void>;
+  startLiveSweep: (xSteps?: number, ySteps?: number) => Promise<void>;
+  cancelActiveTask: () => Promise<void>;
+  openNativeProject: () => Promise<void>;
+  saveNativeProject: () => Promise<void>;
+  clearTaskNotices: () => void;
   selectScenario: (id: string) => void;
   updateDraft: (patch: Partial<DraftControls>, recordHistory?: boolean) => void;
   commitHistorySnapshot: (prevDraft: DraftControls) => void;
@@ -270,11 +301,19 @@ function updateBestRecord(
   return next;
 }
 
+let desktopEventsUnsub: (() => void) | null = null;
+
 export const useAppStore = create<AppState>((set, get) => ({
   scenarioId: initialId,
   isCustomScenario: false,
   hasValidReferenceOptimal: true,
   importError: null,
+  capabilities: WEB_DEFAULT_CAPABILITIES,
+  activeTask: null,
+  taskError: null,
+  lastSolveNotice: null,
+  liveSweepResult: null,
+  liveBundleOverride: null,
   scenario: initBundle.scenario,
   draft: initDraft,
   baselineDraft: initBaseDraft,
@@ -294,6 +333,206 @@ export const useAppStore = create<AppState>((set, get) => ({
   showCompareModal: false,
   showLawsModal: false,
   selectedRuleId: null,
+
+  initCapabilities: async () => {
+    const caps = await bridge.getCapabilities();
+    set({ capabilities: caps });
+    if (caps.runtime === "desktop" && !desktopEventsUnsub) {
+      desktopEventsUnsub = bridge.subscribeEvents((ev: DesktopEventMessage) => {
+        const cur = get();
+        const tid = ev.payload?.task_id;
+        if (!cur.activeTask || (tid && tid !== cur.activeTask.taskId)) return;
+
+        if (ev.event === "task.progress") {
+          set({
+            activeTask: {
+              ...cur.activeTask,
+              pct: Number(ev.payload.pct ?? cur.activeTask.pct),
+              completed: Number(ev.payload.completed ?? cur.activeTask.completed),
+              total: Number(ev.payload.total ?? cur.activeTask.total),
+              elapsedMs: Number(ev.payload.elapsed_ms ?? cur.activeTask.elapsedMs),
+              message: String(ev.payload.message ?? cur.activeTask.message),
+              bestObjective:
+                typeof ev.payload.best_objective === "number"
+                  ? ev.payload.best_objective
+                  : cur.activeTask.bestObjective,
+            },
+          });
+        } else if (ev.event === "task.cancelled") {
+          set({ activeTask: null, lastSolveNotice: "已取消后台计算任务。" });
+        } else if (ev.event === "task.failed") {
+          set({
+            activeTask: null,
+            taskError: `后台计算失败：${ev.payload?.error ?? "未知错误"}`,
+          });
+        } else if (ev.event === "task.completed") {
+          const kind = ev.payload?.kind ?? cur.activeTask.kind;
+          const res = ev.payload?.result;
+          if (kind === "solve" && res?.bundle) {
+            const solvedBundle = res.bundle as ScenarioBundle;
+            const pt = cur.scenario.meta.problem_type;
+            const rawOpt = defaultDraftFromBundle(cur.scenario, solvedBundle.optimal);
+            const nextDraft: DraftControls = {
+              ...rawOpt,
+              arrivalMode: cur.draft.arrivalMode,
+              allowBranchTransfer: cur.draft.allowBranchTransfer,
+              sharedPool: cur.draft.sharedPool,
+              ...(pt === "P0" || pt === "P1" ? { p01Blend: 100, p01Shift: 0 } : {}),
+              ...(pt === "P4" || pt === "P7"
+                ? {
+                    fleetMaxOverride: cur.draft.fleetMaxOverride,
+                    maxTphLimit: cur.draft.maxTphLimit,
+                    ...(pt === "P7"
+                      ? { maxLocalWait: cur.draft.maxLocalWait, p7Bidirectional: cur.draft.p7Bidirectional }
+                      : {}),
+                  }
+                : {}),
+              ...(pt === "P5" && cur.draft.curfew !== undefined ? { curfew: cur.draft.curfew } : {}),
+            };
+            const out = bridge.evalSync(cur.scenario, nextDraft);
+            const nextBests = updateBestRecord(cur.personalBests, cur.scenarioId, out, cur.isCustomScenario);
+            set({
+              activeTask: null,
+              taskError: null,
+              lastSolveNotice: `本地 Python 精确求解完成（耗时 ${res.elapsed_ms ?? 0} ms）`,
+              liveBundleOverride: solvedBundle,
+              draft: nextDraft,
+              history: [...cur.history.slice(-24), cur.draft],
+              evalOutput: out,
+              optimalDraft: nextDraft,
+              optimalOutput: out,
+              hasValidReferenceOptimal: out.feasible,
+              personalBests: nextBests,
+            });
+          } else if (kind === "sweep" && res) {
+            set({
+              activeTask: null,
+              taskError: null,
+              lastSolveNotice: `参数扫描完成（共 ${res.points?.length ?? 0} 组样本，耗时 ${res.elapsed_ms ?? 0} ms）`,
+              liveSweepResult: res as LiveSweepResult,
+            });
+          } else {
+            set({ activeTask: null });
+          }
+        }
+      });
+    }
+  },
+
+  startLiveSolve: async () => {
+    const st = get();
+    if (!st.capabilities.features.live_milp || st.activeTask) return;
+    const pt = st.scenario.meta.problem_type;
+    const options: Record<string, any> = {
+      arrival_mode: st.draft.arrivalMode,
+      allow_branch_transfer: st.draft.allowBranchTransfer,
+      shared_pool: st.draft.sharedPool,
+    };
+    if (pt === "P3") {
+      options.include_core_uniform_interleaving = true;
+      if (st.draft.cyclePeriod !== undefined) options.cycle_period = st.draft.cyclePeriod;
+      if (st.draft.p3InterleavingMode === "core_uniform" && st.draft.p3InterleavingSeq?.length) {
+        options.custom_interleaving_sequence = st.draft.p3InterleavingSeq;
+      }
+    }
+    if (pt === "P4" || pt === "P7") {
+      if (st.draft.fleetMaxOverride !== undefined) options.fleet_max = st.draft.fleetMaxOverride;
+      if (st.draft.maxTphLimit !== undefined) options.max_tph = st.draft.maxTphLimit;
+    }
+    if (pt === "P5" && st.draft.curfew !== undefined) {
+      options.curfew = st.draft.curfew;
+    }
+    if (pt === "P7") {
+      options.bidirectional = Boolean(st.draft.p7Bidirectional);
+      if (st.draft.maxLocalWait !== undefined) options.max_local_wait = st.draft.maxLocalWait;
+    }
+    set({ taskError: null, lastSolveNotice: null });
+    try {
+      const resp = await bridge.startLiveSolve(st.scenario, options);
+      set({
+        activeTask: {
+          taskId: resp.task_id,
+          kind: "solve",
+          pct: 5,
+          completed: 0,
+          total: 4,
+          elapsedMs: 0,
+          message: "正在启动后台精确求解进程…",
+        },
+      });
+    } catch (e) {
+      set({ taskError: e instanceof Error ? e.message : "启动后台求解失败" });
+    }
+  },
+
+  startLiveSweep: async (xSteps = 5, ySteps = 5) => {
+    const st = get();
+    if (!st.capabilities.features.custom_sweep || st.activeTask) return;
+    set({ taskError: null, lastSolveNotice: null });
+    try {
+      const resp = await bridge.startCustomSweep({
+        scenario: st.scenario,
+        x_steps: xSteps,
+        y_steps: ySteps,
+        include_core_uniform_interleaving: true,
+      });
+      set({
+        activeTask: {
+          taskId: resp.task_id,
+          kind: "sweep",
+          pct: 0,
+          completed: 0,
+          total: xSteps * ySteps,
+          elapsedMs: 0,
+          message: `正在启动 ${xSteps}×${ySteps} 参数扫描…`,
+        },
+      });
+    } catch (e) {
+      set({ taskError: e instanceof Error ? e.message : "启动参数扫描失败" });
+    }
+  },
+
+  cancelActiveTask: async () => {
+    const st = get();
+    if (!st.activeTask) return;
+    try {
+      await bridge.cancelTask(st.activeTask.taskId);
+      set({ activeTask: null, lastSolveNotice: "已取消后台计算任务。" });
+    } catch (e) {
+      set({ activeTask: null, taskError: e instanceof Error ? e.message : "取消任务失败" });
+    }
+  },
+
+  openNativeProject: async () => {
+    const st = get();
+    if (!st.capabilities.features.native_dialogs) return;
+    try {
+      const res = await bridge.openNativeProject();
+      if (!res.canceled && res.payload !== undefined) {
+        st.importScenarioJson(res.payload);
+      }
+    } catch (e) {
+      set({ importError: e instanceof Error ? e.message : "打开本地文件失败" });
+    }
+  },
+
+  saveNativeProject: async () => {
+    const st = get();
+    if (!st.capabilities.features.native_dialogs) return;
+    try {
+      const res = await bridge.saveNativeProject(
+        { scenario: st.scenario, draft: st.draft },
+        `${st.scenario.meta.id}_draft.json`,
+      );
+      if (!res.canceled && res.path) {
+        set({ lastSolveNotice: `已保存方案至 ${res.path}` });
+      }
+    } catch (e) {
+      set({ taskError: e instanceof Error ? e.message : "保存方案失败" });
+    }
+  },
+
+  clearTaskNotices: () => set({ taskError: null, lastSolveNotice: null }),
 
   selectScenario: (id) => {
     const st = get();
@@ -338,6 +577,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeTab: nextTab,
       showCompareModal: false,
       selectedRuleId: null,
+      liveSweepResult: null,
+      liveBundleOverride: null,
+      lastSolveNotice: null,
+      taskError: null,
     });
   },
 
@@ -488,6 +731,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeTab: nextTab,
         showCompareModal: false,
         selectedRuleId: null,
+        liveSweepResult: null,
+        liveBundleOverride: null,
+        lastSolveNotice: null,
+        taskError: null,
       });
       return { ok: true };
     } catch (e) {
