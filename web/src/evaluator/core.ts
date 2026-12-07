@@ -891,7 +891,8 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const pat = scenario.service_plan.patterns[0];
   const hMain = draft.mainHeadway ?? parseTime(scenario.service_plan.periodic_structure?.cycle_headway, 10);
   const phiMain = draft.mainPhase ?? 0;
-  const lEnd = draft.layoverEnd ?? parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1].min_turnback, 4);
+  const minTbEnd = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
+  const lEnd = draft.layoverEnd ?? minTbEnd;
   const supps = draft.runSupplements ?? {};
 
   const kin = computePatternKinematics(scenario, pat, supps, undefined, lEnd);
@@ -900,6 +901,10 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const maxFl = scenario.service_plan.fleet?.max_trains;
   let feasible = true;
   const infeasibilityReasons: string[] = [];
+  if (lEnd < minTbEnd - EPS) {
+    feasible = false;
+    infeasibilityReasons.push(`终点折返停留 ${lEnd.toFixed(1)}m 低于站点最小折返要求 ${minTbEnd}m`);
+  }
   if (maxFl !== undefined && fleetMain > maxFl) {
     feasible = false;
     infeasibilityReasons.push(`需要车底 ${fleetMain} 列，超过上限 ${maxFl} 列`);
@@ -1623,10 +1628,25 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   }
   const termB = bwdMap.get(pat.stops[0])![0];
   const slack = curfew - Math.max(termF, termB);
-  const feasible = slack >= -EPS;
+  let feasible = slack >= -EPS;
   const infeasibilityReasons: string[] = [];
   if (termF > curfew + EPS) infeasibilityReasons.push(`上行末班终到 ${termF.toFixed(1)}m 超过维修天窗 ${curfew.toFixed(1)}m`);
   if (termB > curfew + EPS) infeasibilityReasons.push(`下行末班终到 ${termB.toFixed(1)}m 超过维修天窗 ${curfew.toFixed(1)}m`);
+
+  const ap5 = scenario.timetable.aperiodic ?? {};
+  const maxHold = parseTime(ap5.max_station_hold, 4);
+  for (const [st, hv] of Object.entries(hf)) {
+    if (hv < -EPS || hv > maxHold + EPS) {
+      feasible = false;
+      infeasibilityReasons.push(`上行 ${st} 站加停 ${hv.toFixed(1)}m 超过上限 ${maxHold}m`);
+    }
+  }
+  for (const [st, hv] of Object.entries(hb)) {
+    if (hv < -EPS || hv > maxHold + EPS) {
+      feasible = false;
+      infeasibilityReasons.push(`下行 ${st} 站加停 ${hv.toFixed(1)}m 超过上限 ${maxHold}m`);
+    }
+  }
 
   const extMap = new Map((scenario.infrastructure.external_lines ?? []).map((l) => [l.id, l]));
   const flows: FlowWaitRow[] = [];
@@ -1685,15 +1705,21 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     }
   }
 
+  const baseDepF = parseTime(scenario.optimization.baseline?.dep_fwd ?? ap5.baseline_dep_fwd, 5);
+  const baseDepB = parseTime(scenario.optimization.baseline?.dep_bwd ?? ap5.baseline_dep_bwd, 5);
+  const depShift = Math.abs(depF - baseDepF) + Math.abs(depB - baseDepB);
+  const extraHoldSum = Object.values(hf).reduce((s, v) => s + Math.max(0, v), 0) + Object.values(hb).reduce((s, v) => s + Math.max(0, v), 0);
+  const netScore = reached - depShift - 2 * extraHoldSum;
+
   return {
     problemType: "P5",
     feasible,
     infeasibilityReasons,
-    primaryMetricLabel: "末班可达人数",
-    primaryMetricValue: reached,
+    primaryMetricLabel: "末班综合得分",
+    primaryMetricValue: netScore,
     lowerIsBetter: false,
     meanWait: 0,
-    meanGeneralized: reached,
+    meanGeneralized: netScore,
     fleetIndependent: 2,
     fleetPooled: 2,
     fleetActive: 2,
@@ -1713,8 +1739,38 @@ function evaluateP5(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     headwayStrip: [],
     clockMarkers: feederMarkers,
     stationOrder: pat.stops,
-    extraMetrics: { curfewSlack: Math.round(slack * 100) / 100, termArrFwd: Math.round(termF * 100) / 100, termArrBwd: Math.round(termB * 100) / 100 },
+    extraMetrics: {
+      curfewSlack: Math.round(slack * 100) / 100,
+      termArrFwd: Math.round(termF * 100) / 100,
+      termArrBwd: Math.round(termB * 100) / 100,
+      depShift: Math.round(depShift * 100) / 100,
+      extraHoldSum: Math.round(extraHoldSum * 100) / 100,
+      netScore: Math.round(netScore * 100) / 100,
+      maxHold,
+    },
   };
+}
+
+/** Shared P6 playback window helper so global RAF clock and P6HubSchematic scrubber stay 100% synchronized. */
+export function getP6PlaybackWindow(
+  scenario: OperatingScenario,
+  draft: DraftControls,
+  activeScenarioIdx: number,
+): number {
+  const pert = scenario.timetable.perturbation ?? {};
+  const H = parseTime(pert.headway, 10);
+  const walk = parseTime(pert.walk, 1.5);
+  const ph = draft.plannedPhase ?? walk;
+  const cap = draft.holdCap ?? 0;
+  const raw = (pert.delay_scenarios as { delay: number | string }[] | undefined) ?? [];
+  const sc = raw[Math.min(Math.max(0, activeScenarioIdx), Math.max(0, raw.length - 1))];
+  const delay = sc ? parseTime(sc.delay, 2) : 2;
+  const ready = delay + walk;
+  const caught = ready <= ph + cap + EPS;
+  const hold = ready <= ph + EPS ? 0 : caught ? ready - ph : cap;
+  const kNext = caught ? 0 : Math.max(1, Math.ceil((ready - ph - EPS) / H));
+  const nextDep = ph + kNext * H;
+  return Math.max(14, Math.ceil(Math.max(nextDep + 2, ph + hold + 8.5)));
 }
 
 function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutput {
@@ -1832,7 +1888,7 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   const kExp = Math.max(0, Math.round(draft.kExpress ?? 0));
   const kLoc = Math.max(1, Math.round(draft.kLocal ?? 8));
   const offExp = draft.expressOffset ?? 0;
-  const ovDwell = draft.overtakeDwell ?? {};
+  const ovDwell = kExp > 0 ? (draft.overtakeDwell ?? {}) : {};
   const skipSaving = parseTime(scenario.timetable.periodic?.skip_saving_per_stop, 1);
 
   const stMap = new Map(scenario.infrastructure.stations.map((s) => [s.id, s]));

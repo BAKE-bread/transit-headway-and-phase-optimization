@@ -2095,6 +2095,16 @@
           "label": "15 列 (short_1_1)"
         },
         {
+          "x": 16,
+          "y": 25.73636364,
+          "label": "16 列（沿用 15 列 最优）"
+        },
+        {
+          "x": 17,
+          "y": 25.73636364,
+          "label": "17 列（沿用 15 列 最优）"
+        },
+        {
           "x": 18,
           "y": 25.0,
           "label": "18 列 (full_only)"
@@ -2105,9 +2115,24 @@
           "label": "19 列 (short_1_1)"
         },
         {
+          "x": 20,
+          "y": 24.86363636,
+          "label": "20 列（沿用 19 列 最优）"
+        },
+        {
           "x": 21,
           "y": 24.25,
           "label": "21 列 (full_only)"
+        },
+        {
+          "x": 22,
+          "y": 24.25,
+          "label": "22 列（沿用 21 列 最优）"
+        },
+        {
+          "x": 23,
+          "y": 24.25,
+          "label": "23 列（沿用 21 列 最优）"
         },
         {
           "x": 24,
@@ -2697,14 +2722,44 @@
           "label": "14 列 (short_1_1)"
         },
         {
+          "x": 15,
+          "y": 24.5,
+          "label": "15 列（沿用 14 列 最优）"
+        },
+        {
+          "x": 16,
+          "y": 24.5,
+          "label": "16 列（沿用 14 列 最优）"
+        },
+        {
+          "x": 17,
+          "y": 24.5,
+          "label": "17 列（沿用 14 列 最优）"
+        },
+        {
           "x": 18,
           "y": 23.15,
           "label": "18 列 (full_only)"
         },
         {
+          "x": 19,
+          "y": 23.15,
+          "label": "19 列（沿用 18 列 最优）"
+        },
+        {
+          "x": 20,
+          "y": 23.15,
+          "label": "20 列（沿用 18 列 最优）"
+        },
+        {
           "x": 21,
           "y": 22.4,
           "label": "21 列 (full_only)"
+        },
+        {
+          "x": 22,
+          "y": 22.4,
+          "label": "22 列（沿用 21 列 最优）"
         },
         {
           "x": 23,
@@ -4400,6 +4455,11 @@
           "label": "17 列 (even_branches)"
         },
         {
+          "x": 18,
+          "y": 23.375,
+          "label": "18 列（沿用 17 列 最优）"
+        },
+        {
           "x": 19,
           "y": 23.24502446,
           "label": "19 列 (branches_plus_trunk_short)"
@@ -4413,6 +4473,11 @@
           "x": 21,
           "y": 22.43842975,
           "label": "21 列 (asym_branches)"
+        },
+        {
+          "x": 22,
+          "y": 22.43842975,
+          "label": "22 列（沿用 21 列 最优）"
         },
         {
           "x": 23,
@@ -6599,6 +6664,11 @@
           "label": "17 列 (even_branches)"
         },
         {
+          "x": 18,
+          "y": 23.375,
+          "label": "18 列（沿用 17 列 最优）"
+        },
+        {
           "x": 19,
           "y": 23.26033058,
           "label": "19 列 (main_plus_branch_shuttle)"
@@ -7089,6 +7159,9 @@
         "reached_weight": 0.0,
         "total_weight": 420.0,
         "reach_rate": 0.0,
+        "dep_shift": 0.0,
+        "extra_hold_sum": 0.0,
+        "net_score": 0.0,
         "regime_label": "catch_priority_subset",
         "flows": [
           {
@@ -7149,12 +7222,9 @@
       },
       "optimal": {
         "dep_fwd": 9.5,
-        "dep_bwd": 5.0,
+        "dep_bwd": 9.0,
         "extra_holds_fwd": {},
-        "extra_holds_bwd": {
-          "S2": 1.0,
-          "S8": 3.0
-        },
+        "extra_holds_bwd": {},
         "terminal_arr_fwd": 34.0,
         "terminal_arr_bwd": 33.5,
         "curfew": 36.0,
@@ -7162,6 +7232,9 @@
         "reached_weight": 365.0,
         "total_weight": 420.0,
         "reach_rate": 0.86904762,
+        "dep_shift": 8.5,
+        "extra_hold_sum": 0.0,
+        "net_score": 356.5,
         "regime_label": "catch_priority_subset",
         "flows": [
           {
@@ -7198,7 +7271,7 @@
             "to": "A-",
             "weight": 50.0,
             "connected": true,
-            "margin": 0.0
+            "margin": 1.0
           },
           {
             "id": "F5",
@@ -7207,7 +7280,7 @@
             "to": "A-",
             "weight": 95.0,
             "connected": true,
-            "margin": 1.5
+            "margin": 2.5
           },
           {
             "id": "F6",
@@ -7233,6 +7306,9 @@
           "reached_weight": 0.0,
           "total_weight": 420.0,
           "reach_rate": 0.0,
+          "dep_shift": 0.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 0.0,
           "regime_label": "curfew_locked",
           "flows": [
             {
@@ -7303,6 +7379,9 @@
           "reached_weight": 0.0,
           "total_weight": 420.0,
           "reach_rate": 0.0,
+          "dep_shift": 0.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 0.0,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7363,11 +7442,9 @@
         },
         "31.0": {
           "dep_fwd": 5.0,
-          "dep_bwd": 5.016666666666667,
+          "dep_bwd": 6.5,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S8": 1.4833333333333334
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 29.5,
           "terminal_arr_bwd": 31.0,
           "curfew": 31.0,
@@ -7375,6 +7452,9 @@
           "reached_weight": 95.0,
           "total_weight": 420.0,
           "reach_rate": 0.22619048,
+          "dep_shift": 1.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 93.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7435,12 +7515,9 @@
         },
         "31.5": {
           "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
+          "dep_bwd": 6.5,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S5": 0.016666666666666666,
-            "S8": 1.4833333333333334
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 29.5,
           "terminal_arr_bwd": 31.0,
           "curfew": 31.5,
@@ -7448,6 +7525,9 @@
           "reached_weight": 95.0,
           "total_weight": 420.0,
           "reach_rate": 0.22619048,
+          "dep_shift": 1.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 93.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7484,7 +7564,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": false,
-              "margin": -1.51666667
+              "margin": -1.5
             },
             {
               "id": "F5",
@@ -7518,6 +7598,9 @@
           "reached_weight": 95.0,
           "total_weight": 420.0,
           "reach_rate": 0.22619048,
+          "dep_shift": 1.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 93.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7588,6 +7671,9 @@
           "reached_weight": 145.0,
           "total_weight": 420.0,
           "reach_rate": 0.3452381,
+          "dep_shift": 3.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 142.0,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7658,6 +7744,9 @@
           "reached_weight": 145.0,
           "total_weight": 420.0,
           "reach_rate": 0.3452381,
+          "dep_shift": 3.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 142.0,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7717,15 +7806,10 @@
           ]
         },
         "33.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 9.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 33.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 33.5,
@@ -7733,6 +7817,9 @@
           "reached_weight": 255.0,
           "total_weight": 420.0,
           "reach_rate": 0.60714286,
+          "dep_shift": 8.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 247.0,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7769,7 +7856,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -7778,7 +7865,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -7793,12 +7880,9 @@
         },
         "34.0": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 34.0,
@@ -7806,6 +7890,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7842,7 +7929,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -7851,7 +7938,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -7866,12 +7953,9 @@
         },
         "34.5": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 34.5,
@@ -7879,6 +7963,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7915,7 +8002,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -7924,7 +8011,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -7939,12 +8026,9 @@
         },
         "35.0": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 35.0,
@@ -7952,6 +8036,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -7988,7 +8075,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -7997,7 +8084,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8012,12 +8099,9 @@
         },
         "35.5": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 35.5,
@@ -8025,6 +8109,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -8061,7 +8148,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8070,7 +8157,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8085,12 +8172,9 @@
         },
         "36.0": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 36.0,
@@ -8098,6 +8182,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -8134,7 +8221,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8143,7 +8230,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8158,12 +8245,9 @@
         },
         "36.5": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 36.5,
@@ -8171,6 +8255,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -8207,7 +8294,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8216,7 +8303,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8231,12 +8318,9 @@
         },
         "37.0": {
           "dep_fwd": 9.5,
-          "dep_bwd": 5.0,
+          "dep_bwd": 9.0,
           "extra_holds_fwd": {},
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 34.0,
           "terminal_arr_bwd": 33.5,
           "curfew": 37.0,
@@ -8244,6 +8328,9 @@
           "reached_weight": 365.0,
           "total_weight": 420.0,
           "reach_rate": 0.86904762,
+          "dep_shift": 8.5,
+          "extra_hold_sum": 0.0,
+          "net_score": 356.5,
           "regime_label": "catch_priority_subset",
           "flows": [
             {
@@ -8280,7 +8367,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8289,7 +8376,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8303,17 +8390,10 @@
           ]
         },
         "37.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 37.5,
@@ -8321,6 +8401,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8330,7 +8413,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8339,7 +8422,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8357,7 +8440,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8366,7 +8449,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8380,17 +8463,10 @@
           ]
         },
         "38.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 38.0,
@@ -8398,6 +8474,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8407,7 +8486,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8416,7 +8495,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8434,7 +8513,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8443,7 +8522,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8457,17 +8536,10 @@
           ]
         },
         "38.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 38.5,
@@ -8475,6 +8547,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8484,7 +8559,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8493,7 +8568,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8511,7 +8586,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8520,7 +8595,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8534,17 +8609,10 @@
           ]
         },
         "39.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 39.0,
@@ -8552,6 +8620,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8561,7 +8632,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8570,7 +8641,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8588,7 +8659,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8597,7 +8668,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8611,17 +8682,10 @@
           ]
         },
         "39.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 39.5,
@@ -8629,6 +8693,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8638,7 +8705,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8647,7 +8714,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8665,7 +8732,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8674,7 +8741,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8688,17 +8755,10 @@
           ]
         },
         "40.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 40.0,
@@ -8706,6 +8766,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8715,7 +8778,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8724,7 +8787,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8742,7 +8805,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8751,7 +8814,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8765,17 +8828,10 @@
           ]
         },
         "40.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 40.5,
@@ -8783,6 +8839,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8792,7 +8851,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8801,7 +8860,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8819,7 +8878,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8828,7 +8887,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8842,17 +8901,10 @@
           ]
         },
         "41.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 41.0,
@@ -8860,6 +8912,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8869,7 +8924,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8878,7 +8933,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8896,7 +8951,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8905,7 +8960,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8919,17 +8974,10 @@
           ]
         },
         "41.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 41.5,
@@ -8937,6 +8985,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -8946,7 +8997,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -8955,7 +9006,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -8973,7 +9024,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -8982,7 +9033,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -8996,17 +9047,10 @@
           ]
         },
         "42.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 42.0,
@@ -9014,6 +9058,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -9023,7 +9070,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -9032,7 +9079,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -9050,7 +9097,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -9059,7 +9106,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -9073,17 +9120,10 @@
           ]
         },
         "42.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 42.5,
@@ -9091,6 +9131,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -9100,7 +9143,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -9109,7 +9152,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -9127,7 +9170,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -9136,7 +9179,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -9150,17 +9193,10 @@
           ]
         },
         "43.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 43.0,
@@ -9168,6 +9204,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -9177,7 +9216,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -9186,7 +9225,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -9204,7 +9243,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -9213,7 +9252,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -9227,17 +9266,10 @@
           ]
         },
         "43.5": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 43.5,
@@ -9245,6 +9277,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -9254,7 +9289,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -9263,7 +9298,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -9281,7 +9316,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -9290,7 +9325,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -9304,17 +9339,10 @@
           ]
         },
         "44.0": {
-          "dep_fwd": 5.0,
-          "dep_bwd": 5.0,
-          "extra_holds_fwd": {
-            "S2": 4.0,
-            "S5": 0.5,
-            "S8": 3.5
-          },
-          "extra_holds_bwd": {
-            "S2": 1.0,
-            "S8": 3.0
-          },
+          "dep_fwd": 13.0,
+          "dep_bwd": 9.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
           "terminal_arr_fwd": 37.5,
           "terminal_arr_bwd": 33.5,
           "curfew": 44.0,
@@ -9322,6 +9350,9 @@
           "reached_weight": 420.0,
           "total_weight": 420.0,
           "reach_rate": 1.0,
+          "dep_shift": 12.0,
+          "extra_hold_sum": 0.0,
+          "net_score": 408.0,
           "regime_label": "catch_all",
           "flows": [
             {
@@ -9331,7 +9362,7 @@
               "to": "A+",
               "weight": 65.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 4.0
             },
             {
               "id": "F2",
@@ -9340,7 +9371,7 @@
               "to": "A+",
               "weight": 110.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 3.5
             },
             {
               "id": "F3",
@@ -9358,7 +9389,7 @@
               "to": "A-",
               "weight": 50.0,
               "connected": true,
-              "margin": 0.0
+              "margin": 1.0
             },
             {
               "id": "F5",
@@ -9367,7 +9398,7 @@
               "to": "A-",
               "weight": 95.0,
               "connected": true,
-              "margin": 1.5
+              "margin": 2.5
             },
             {
               "id": "F6",
@@ -9383,94 +9414,84 @@
       },
       "frontier": [
         {
-          "x": 29.5,
+          "x": 30,
           "y": 0.0,
-          "label": "curfew_locked"
+          "label": "天窗 +30m · 可达 0 人"
         },
         {
-          "x": 30.5,
-          "y": 0.0,
-          "label": "catch_priority_subset"
+          "x": 31,
+          "y": 93.5,
+          "label": "天窗 +31m · 可达 95 人"
         },
         {
-          "x": 31.5,
-          "y": 95.0,
-          "label": "catch_priority_subset"
+          "x": 32,
+          "y": 93.5,
+          "label": "天窗 +32m · 可达 95 人"
         },
         {
-          "x": 32.5,
-          "y": 145.0,
-          "label": "catch_priority_subset"
+          "x": 33,
+          "y": 142.0,
+          "label": "天窗 +33m · 可达 145 人"
         },
         {
-          "x": 33.5,
-          "y": 255.0,
-          "label": "catch_priority_subset"
+          "x": 34,
+          "y": 356.5,
+          "label": "天窗 +34m · 可达 365 人"
         },
         {
-          "x": 34.5,
-          "y": 365.0,
-          "label": "catch_priority_subset"
+          "x": 35,
+          "y": 356.5,
+          "label": "天窗 +35m · 可达 365 人"
         },
         {
-          "x": 35.5,
-          "y": 365.0,
-          "label": "catch_priority_subset"
+          "x": 36,
+          "y": 356.5,
+          "label": "天窗 +36m · 可达 365 人"
         },
         {
-          "x": 36.5,
-          "y": 365.0,
-          "label": "catch_priority_subset"
+          "x": 37,
+          "y": 356.5,
+          "label": "天窗 +37m · 可达 365 人"
         },
         {
-          "x": 37.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 38,
+          "y": 408.0,
+          "label": "天窗 +38m · 可达 420 人"
         },
         {
-          "x": 38.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 39,
+          "y": 408.0,
+          "label": "天窗 +39m · 可达 420 人"
         },
         {
-          "x": 39.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 40,
+          "y": 408.0,
+          "label": "天窗 +40m · 可达 420 人"
         },
         {
-          "x": 40.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 41,
+          "y": 408.0,
+          "label": "天窗 +41m · 可达 420 人"
         },
         {
-          "x": 41.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 42,
+          "y": 408.0,
+          "label": "天窗 +42m · 可达 420 人"
         },
         {
-          "x": 42.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 43,
+          "y": 408.0,
+          "label": "天窗 +43m · 可达 420 人"
         },
         {
-          "x": 43.5,
-          "y": 420.0,
-          "label": "catch_all"
-        },
-        {
-          "x": 44.5,
-          "y": 420.0,
-          "label": "catch_all"
-        },
-        {
-          "x": 45.5,
-          "y": 420.0,
-          "label": "catch_all"
+          "x": 44,
+          "y": 408.0,
+          "label": "天窗 +44m · 可达 420 人"
         }
       ],
       "frontier_axes": {
-        "x": "维修天窗截止时刻 (min)",
-        "y": "末班可达人数"
+        "x": "维修天窗截止时刻 (+min)",
+        "y": "末班综合得分"
       },
       "drivers": {
         "curfew_slack_ratio": 0.8125,
@@ -11007,9 +11028,24 @@
           "label": "11 列 (all_local)"
         },
         {
+          "x": 12,
+          "y": 45.78,
+          "label": "12 列（沿用 11 列 最优）"
+        },
+        {
+          "x": 13,
+          "y": 45.78,
+          "label": "13 列（沿用 11 列 最优）"
+        },
+        {
           "x": 14,
           "y": 43.905,
           "label": "14 列 (all_local)"
+        },
+        {
+          "x": 15,
+          "y": 43.905,
+          "label": "15 列（沿用 14 列 最优）"
         },
         {
           "x": 16,
@@ -11017,9 +11053,19 @@
           "label": "16 列 (all_local)"
         },
         {
+          "x": 17,
+          "y": 43.28,
+          "label": "17 列（沿用 16 列 最优）"
+        },
+        {
           "x": 18,
           "y": 42.78,
           "label": "18 列 (all_local)"
+        },
+        {
+          "x": 19,
+          "y": 42.78,
+          "label": "19 列（沿用 18 列 最优）"
         },
         {
           "x": 20,

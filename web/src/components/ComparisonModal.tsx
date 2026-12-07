@@ -59,12 +59,12 @@ function buildDiffPoints(
     pts.push(`人均综合耗时：当前 ${curOut.primaryMetricValue.toFixed(2)}m，最优 ${optOut.primaryMetricValue.toFixed(2)}m。`);
   } else if (pt === "P5") {
     const curfew = cur.curfew ?? 36;
-    pts.push(`当前维修天窗截止：${formatClockTime(curfew, 1380, true)}（应用最优方案将保持此天窗不变）。`);
+    pts.push(`当前维修天窗截止：${formatClockTime(curfew, 1380, true)}（应用参考方案将保持此天窗不变）。`);
     pts.push(
-      `上/下行末班始发：当前 ${formatClockTime(cur.depFwd ?? 5, 1380, true)} / ${formatClockTime(cur.depBwd ?? 5, 1380, true)}，当前天窗最优 ${formatClockTime(opt.depFwd ?? 5, 1380, true)} / ${formatClockTime(opt.depBwd ?? 5, 1380, true)}。`,
+      `综合得分（可达人数 − 推迟×1 − 加停×2）：当前 ${curOut.primaryMetricValue.toFixed(1)}（可达 ${Math.round(curOut.reachedWeight ?? 0)} 人，推迟 ${Number(curOut.extraMetrics.depShift ?? 0).toFixed(1)}m，加停 ${Number(curOut.extraMetrics.extraHoldSum ?? 0).toFixed(1)}m），参考 ${optOut.primaryMetricValue.toFixed(1)}（可达 ${Math.round(optOut.reachedWeight ?? 0)} 人）。`,
     );
     pts.push(
-      `上/下行终到时刻：当前 ${formatClockTime(Number(curOut.extraMetrics.termArrFwd ?? 0), 1380, true)} / ${formatClockTime(Number(curOut.extraMetrics.termArrBwd ?? 0), 1380, true)}；末班可达人数当前 ${curOut.primaryMetricValue.toFixed(0)} 人，最优 ${optOut.primaryMetricValue.toFixed(0)} 人。`,
+      `上/下行终到时刻：当前 ${formatClockTime(Number(curOut.extraMetrics.termArrFwd ?? 0), 1380, true)} / ${formatClockTime(Number(curOut.extraMetrics.termArrBwd ?? 0), 1380, true)}。`,
     );
     if (curfew < 37.5) {
       pts.push("S8 D+→A+（55人）23:33 到位、驶至终点 S10 最早 23:37:30，在当前天窗下物理不可达；放宽天窗至 23:38 可全部接上（420人）。");
@@ -99,7 +99,18 @@ export const ComparisonModal: React.FC<Props> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const points = buildDiffPoints(scenario, draft, optimalDraft, evalOut, optimalOut);
+  const beatsRef =
+    evalOut.feasible &&
+    hasValidReferenceOptimal &&
+    (evalOut.lowerIsBetter
+      ? evalOut.primaryMetricValue < optimalOut.primaryMetricValue - 1e-4
+      : evalOut.primaryMetricValue > optimalOut.primaryMetricValue + 1e-4);
+  const points = hasValidReferenceOptimal
+    ? [
+        ...(beatsRef ? ["当前手调方案已优于预计算网格参考，您可以直接保留当前方案。"] : []),
+        ...buildDiffPoints(scenario, draft, optimalDraft, evalOut, optimalOut),
+      ]
+    : ["当前自定义场景或已收紧的约束边界下无可用预计算参考方案；您可以继续手动调参或适当放宽约束。"];
   const unit = scenario.meta.problem_type === "P0" ? "班" : "列";
   const fleetLabel = scenario.meta.problem_type === "P0" ? "班次" : "车底";
 
@@ -150,7 +161,7 @@ export const ComparisonModal: React.FC<Props> = ({
       <div ref={dialogRef} className="w-full max-w-lg rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <h3 id="compare-modal-title" className="text-base font-bold text-[#172822]">
-            当前方案与最优方案对比
+            当前方案与预计算参考对比
           </h3>
           <button
             ref={closeBtnRef}
@@ -172,11 +183,20 @@ export const ComparisonModal: React.FC<Props> = ({
             </div>
           </div>
           <div className="border-l border-[#dce6e0] pl-3">
-            <div className="text-[#124f40]">参考最优</div>
-            <div className="mt-0.5 text-lg font-bold text-[#124f40]">{optimalOut.primaryMetricValue.toFixed(2)}</div>
-            <div className="text-[#4b6158]">
-              {fleetLabel} {optimalOut.fleetActive} {unit} · {optimalOut.feasible ? "可行" : "超约束"}
-            </div>
+            <div className="text-[#124f40]">预计算参考</div>
+            {hasValidReferenceOptimal ? (
+              <>
+                <div className="mt-0.5 text-lg font-bold text-[#124f40]">{optimalOut.primaryMetricValue.toFixed(2)}</div>
+                <div className="text-[#4b6158]">
+                  {fleetLabel} {optimalOut.fleetActive} {unit} · {optimalOut.feasible ? "可行" : "超约束"}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mt-1 text-sm font-semibold text-[#4b6158]">当前条件下无可用参考</div>
+                <div className="mt-0.5 text-[11px] text-[#4b6158]">请放宽约束或继续手动优化</div>
+              </>
+            )}
           </div>
         </div>
 
@@ -219,7 +239,7 @@ export const ComparisonModal: React.FC<Props> = ({
               className="inline-flex items-center gap-1 rounded-lg bg-[#124f40] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              应用最优方案
+              套用预计算参考
             </button>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { Play, Pause } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
-import { parseTime } from "../evaluator/core";
+import { getP6PlaybackWindow, parseTime } from "../evaluator/core";
 
 interface Props {
   scenario: OperatingScenario;
@@ -66,8 +66,8 @@ export const P6HubSchematic: React.FC<Props> = ({
     netDelay: 0,
   };
 
-  // Playback spans from 0 through B1 reaching S4 and next-train B2 pickup
-  const maxT = Math.max(14, Math.ceil(Math.max(activeSc.nextDep + 2, ph + activeSc.hold + 8.5)));
+  // Shared playback window synchronized with App.tsx global RAF clock
+  const maxT = getP6PlaybackWindow(scenario, draft, activeScenarioIdx);
   const t = Math.min(maxT, Math.max(0, simTime));
 
   useEffect(() => {

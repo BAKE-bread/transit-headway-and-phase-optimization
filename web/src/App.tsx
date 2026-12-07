@@ -1,5 +1,5 @@
-import React, { Suspense, useEffect, useRef } from "react";
-import { Play, Pause, AlertTriangle, CheckCircle2, BookOpen, X } from "lucide-react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
+import { Play, Pause, AlertTriangle, CheckCircle2, BookOpen, X, ChevronDown, ChevronUp } from "lucide-react";
 import { bridge, WEB_CATALOG } from "./bridge/client";
 import { useAppStore } from "./store/useAppStore";
 import { ScenarioSidebar, SCENARIO_META } from "./components/ScenarioSidebar";
@@ -11,15 +11,117 @@ import { ClockAndStripView } from "./views/ClockAndStripView";
 import { RegimeAndRulesView } from "./views/RegimeAndRulesView";
 import { DataTableView } from "./views/DataTableView";
 import { t } from "./locales";
-import { formatClockTime } from "./evaluator/core";
+import { formatClockTime, getP6PlaybackWindow } from "./evaluator/core";
 
 const LazySpaceTimeCube = React.lazy(() => import("./views/SpaceTimeCubeView"));
+
+/** Accessible Global Cross-Scenario Laws Modal with full focus-trap, Escape close, and focus restoration. */
+const GlobalLawsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const prevFocus = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="global-laws-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 id="global-laws-title" className="text-base font-bold text-[#172822]">
+            跨场景通用调度规律总览（F1–F6）
+          </h2>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            aria-label="关闭"
+            onClick={onClose}
+            className="rounded p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
+            <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                    law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
+                </span>
+              </div>
+              <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 flex justify-end border-t border-[#e5ece8] pt-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#ccd8d1] px-3 py-1.5 text-xs font-medium text-[#172822] hover:bg-[#f4f6f4]"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
   const st = useAppStore();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [showConflictDetails, setShowConflictDetails] = useState(false);
 
-  // Continuous playback loop for SchematicView & P6HubSchematic
+  // Close conflict popover whenever plan becomes feasible or scenario switches
+  useEffect(() => {
+    if (st.evalOutput.feasible) setShowConflictDetails(false);
+  }, [st.evalOutput.feasible, st.scenarioId]);
+
+  // Continuous playback loop synchronized with P6HubSchematic's exact active-scenario window
   useEffect(() => {
     if (!st.playing) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -32,7 +134,7 @@ export const App: React.FC = () => {
       const cur = useAppStore.getState();
       const isP6 = cur.scenario.meta.problem_type === "P6";
       const maxT = isP6
-        ? Math.max(14, Math.ceil(cur.evalOutput.cycleOrHorizon + (cur.draft.plannedPhase ?? 1.5) + 1.5))
+        ? getP6PlaybackWindow(cur.scenario, cur.draft, cur.p6ActiveScenarioIdx)
         : Math.max(10, cur.evalOutput.playbackWindow);
       const rate = isP6 ? cur.speed * 0.16 : cur.speed * 0.35;
       const nextT = (cur.simTime + dtSec * rate) % maxT;
@@ -43,9 +145,12 @@ export const App: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [st.playing]);
 
-  // Global keyboard shortcuts: Space plays/pauses anywhere on the page; Ctrl/Cmd+Z undoes (ignores form inputs & buttons)
+  // Global keyboard shortcuts (disabled while any modal is open!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const cur = useAppStore.getState();
+      if (cur.showCompareModal || cur.showLawsModal) return;
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName ?? "";
       const isEditable =
@@ -56,23 +161,12 @@ export const App: React.FC = () => {
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !isEditable) {
         e.preventDefault();
-        useAppStore.getState().undoDraft();
+        cur.undoDraft();
         return;
-      }
-
-      if (e.key === "Escape") {
-        const cur = useAppStore.getState();
-        if (cur.showLawsModal) {
-          e.preventDefault();
-          cur.setShowLawsModal(false);
-          return;
-        }
       }
 
       if (e.code === "Space" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (isEditable || tag === "BUTTON" || tag === "A") return;
-        const cur = useAppStore.getState();
-        if (cur.showCompareModal || cur.showLawsModal) return;
         e.preventDefault();
         cur.togglePlaying();
       }
@@ -133,6 +227,7 @@ export const App: React.FC = () => {
   };
 
   const conflictSummary = st.evalOutput.infeasibilityReasons.join("；");
+  const conflictCount = st.evalOutput.infeasibilityReasons.length;
 
   return (
     <div className="min-h-screen bg-[#f4f6f4] text-[#172822]">
@@ -159,37 +254,103 @@ export const App: React.FC = () => {
       <main id="main-workspace" className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 xl:grid-cols-[232px_minmax(0,1fr)_316px]">
         <ScenarioSidebar activeId={st.scenarioId} isCustom={st.isCustomScenario} onSelect={st.selectScenario} />
 
-        {/* Center: Goal Bar + Zero-Layout-Shift Status Strip + Tabs + Views */}
+        {/* Center: Goal Bar + Zero-Layout-Shift Status Strip + Mobile Quick Strip + Tabs + Views */}
         <div className="min-w-0 space-y-3">
-          <div className="rounded-xl border border-[#ccd8d1] bg-white px-3.5 py-2.5">
+          <div className="relative rounded-xl border border-[#ccd8d1] bg-white px-3.5 py-2.5">
             {meta && (
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-sm font-bold text-[#124f40]">{meta.title}</span>
                 <span className="text-xs text-[#2f453c]">{meta.goal}</span>
               </div>
             )}
-            {/* Fixed-height status row: toggles calm green <-> red conflict with ZERO vertical layout shift! */}
+
+            {/* Fixed-height status row (0px vertical layout shift!) with focusable conflict detail popover */}
             <div
               role={st.evalOutput.feasible ? "status" : "alert"}
               title={st.evalOutput.feasible ? "当前参数满足全部安全间隔、车底与频率约束" : conflictSummary}
-              className={`mt-2 flex h-7 items-center gap-2 overflow-hidden rounded-lg border px-2.5 text-xs transition-colors ${
+              className={`mt-2 flex h-7 items-center justify-between gap-2 overflow-hidden rounded-lg border px-2.5 text-xs transition-colors ${
                 st.evalOutput.feasible
                   ? "border-[#dce6e0] bg-[#f4f8f6] text-[#124f40]"
                   : "border-red-300 bg-red-50 text-red-900"
               }`}
             >
-              {st.evalOutput.feasible ? (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#15803d]" />
-                  <span className="truncate font-medium">方案可行 · 满足全部间隔与资源约束（按空格键可随时播放/暂停）</span>
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-700" />
-                  <span className="shrink-0 font-bold">存在约束冲突：</span>
-                  <span className="min-w-0 truncate font-medium">{conflictSummary}</span>
-                </>
+              <div className="flex min-w-0 items-center gap-2">
+                {st.evalOutput.feasible ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#15803d]" />
+                    <span className="truncate font-medium">方案可行 · 满足全部间隔与资源约束（按空格键可随时播放/暂停）</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-700" />
+                    <span className="shrink-0 font-bold">冲突 ({conflictCount})：</span>
+                    <span className="min-w-0 truncate font-medium">{conflictSummary}</span>
+                  </>
+                )}
+              </div>
+              {!st.evalOutput.feasible && (
+                <button
+                  type="button"
+                  aria-expanded={showConflictDetails}
+                  onClick={() => setShowConflictDetails((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-900 hover:bg-red-200"
+                >
+                  {showConflictDetails ? "收起" : "查看全部"}
+                  {showConflictDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                </button>
               )}
+            </div>
+
+            {/* Absolute-positioned popover so expanding full conflict text causes 0px vertical shift */}
+            {showConflictDetails && !st.evalOutput.feasible && (
+              <div className="absolute left-3.5 right-3.5 top-full z-30 mt-1 rounded-xl border border-red-300 bg-white p-3 text-xs text-red-950 shadow-lg">
+                <div className="mb-1.5 flex items-center justify-between font-bold text-red-800">
+                  <span>全部约束冲突明细（共 {conflictCount} 项）</span>
+                  <button
+                    type="button"
+                    aria-label="关闭冲突明细"
+                    onClick={() => setShowConflictDetails(false)}
+                    className="rounded p-0.5 hover:bg-red-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <ul className="space-y-1">
+                  {st.evalOutput.infeasibilityReasons.map((r, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-600" />
+                      <span>{r}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Compact above-the-fold KPI + quick jump bar on narrow/mobile screens (< 1280px) */}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5ece8] pt-2 text-xs tabular-nums xl:hidden">
+              <div className="flex items-center gap-2">
+                <span className="text-[#4b6158]">{st.evalOutput.primaryMetricLabel}</span>
+                <span className={`font-mono text-sm font-bold ${st.evalOutput.feasible ? "text-[#124f40]" : "text-red-700"}`}>
+                  {st.evalOutput.primaryMetricValue.toFixed(2)}
+                </span>
+                <span className="text-[11px] text-[#4b6158]">
+                  · {st.evalOutput.fleetActive} {pt === "P0" ? "班" : "列"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href="#controls-section"
+                  className="rounded-md border border-[#ccd8d1] bg-[#f4f8f6] px-2 py-0.5 text-[11px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+                >
+                  调参数
+                </a>
+                <a
+                  href="#results-section"
+                  className="rounded-md border border-[#ccd8d1] bg-[#f4f8f6] px-2 py-0.5 text-[11px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+                >
+                  看结果
+                </a>
+              </div>
             </div>
           </div>
 
@@ -269,6 +430,8 @@ export const App: React.FC = () => {
               draft={st.draft}
               evalOut={st.evalOutput}
               simTime={st.simTime}
+              p6ActiveIdx={st.p6ActiveScenarioIdx}
+              onSelectP6Scenario={st.setP6ActiveScenarioIdx}
               playing={st.playing}
               onTogglePlaying={st.togglePlaying}
               onSeekTime={st.setSimTime}
@@ -283,7 +446,7 @@ export const App: React.FC = () => {
               bundle={bundle}
               evalOut={st.evalOutput}
               isCustomScenario={st.isCustomScenario}
-              onApplyParams={(patch) => st.updateDraft(patch)}
+              onApplyParams={st.updateDraft}
               onOpenAllLaws={() => st.setShowLawsModal(true)}
             />
           )}
@@ -345,51 +508,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Global Top-Level Cross-Scenario Laws Modal (shown once at app level instead of repeated per scenario!) */}
-      {st.showLawsModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="global-laws-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) st.setShowLawsModal(false);
-          }}
-        >
-          <div className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 id="global-laws-title" className="text-base font-bold text-[#172822]">
-                跨场景通用调度规律总览（F1–F6）
-              </h2>
-              <button
-                type="button"
-                aria-label="关闭"
-                onClick={() => st.setShowLawsModal(false)}
-                className="rounded p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
-                <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                        law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"
-                      }`}
-                    >
-                      {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
-                    </span>
-                  </div>
-                  <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {st.showLawsModal && <GlobalLawsModal onClose={() => st.setShowLawsModal(false)} />}
     </div>
   );
 };

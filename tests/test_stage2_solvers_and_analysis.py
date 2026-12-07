@@ -193,6 +193,31 @@ class Stage2SolversTests(unittest.TestCase):
         self.assertEqual(sol6.expected_transfer_wait, Fraction(8))
         self.assertGreater(sol6.expected_total_cost, Fraction(0))
 
+    def test_cr009_p5_hold_cap_and_p7_zero_express_dwell(self) -> None:
+        from transfer_phase.solvers.p5_last_train import evaluate_p5_plan
+        from transfer_phase.solvers.p7_express_local import evaluate_p7_plan
+
+        # P5 max_station_hold enforced in public evaluator
+        s5_d = OperatingScenario.from_file(BDIR / "p5_last_train_curfew.json").to_dict()
+        s5_d["timetable"]["aperiodic"]["max_station_hold"] = 1
+        s5 = OperatingScenario.from_dict(s5_d)
+        p5_bad = evaluate_p5_plan(s5, dep_fwd=Fraction(9), dep_bwd=Fraction(5), extra_holds_bwd={"S8": Fraction(3)})
+        self.assertFalse(p5_bad.feasible)
+
+        # P7 k_express=0 ignores hidden local_extra_dwell
+        s7 = OperatingScenario.from_file(BDIR / "p7_express_local.json")
+        stops = s7.service_plan.patterns[0].stops
+        z_hidden = evaluate_p7_plan(
+            s7, full_stops=stops, express_stops=stops, cycle_period=Fraction(20),
+            k_express=0, k_local=2, express_offset=Fraction(0), local_extra_dwell={"S4": Fraction(4), "S10": Fraction(4)},
+        )
+        z_clean = evaluate_p7_plan(
+            s7, full_stops=stops, express_stops=stops, cycle_period=Fraction(20),
+            k_express=0, k_local=2, express_offset=Fraction(0), local_extra_dwell={},
+        )
+        self.assertEqual(z_hidden.mean_generalized, z_clean.mean_generalized)
+        self.assertEqual(z_hidden.fleet.active_fleet, z_clean.fleet.active_fleet)
+
 
 class Stage2AnalysisEngineTests(unittest.TestCase):
     def test_sobol_jansen_estimator_on_ishigami_like_additive_function(self) -> None:

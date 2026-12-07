@@ -324,7 +324,7 @@ def evaluate_p7_plan(
     infra = scenario.infrastructure
     st_map = infra.station_map()
     skip_saving = parse_time(scenario.timetable.periodic.get("skip_saving_per_stop", 1), "skip_saving_per_stop")
-    extra_d = dict(local_extra_dwell or {})
+    extra_d = dict(local_extra_dwell or {}) if k_express > 0 else {}
     rev_stops = tuple(reversed(full_stops))
 
     _, exp_fwd, _, exp_fwd_tot = _build_express_local_timetables(scenario, full_stops, express_stops, skip_saving, {})

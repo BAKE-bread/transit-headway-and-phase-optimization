@@ -24,6 +24,39 @@ def _f(val: Any) -> float:
     return round(float(val), 8)
 
 
+def _uniform_int_frontier(
+    points: List[Dict[str, Any]],
+    *,
+    lower_is_better: bool = True,
+    unit: str = "列",
+) -> List[Dict[str, Any]]:
+    """Expand sparse Pareto points to uniform 1-unit integer X steps (monotone achievable envelope)."""
+    if not points:
+        return []
+    ordered = sorted(points, key=lambda p: p["x"])
+    x_min = int(round(ordered[0]["x"]))
+    x_max = int(round(ordered[-1]["x"]))
+    by_x: Dict[int, Dict[str, Any]] = {}
+    for p in ordered:
+        xi = int(round(p["x"]))
+        prev = by_x.get(xi)
+        if prev is None or (p["y"] < prev["y"] if lower_is_better else p["y"] > prev["y"]):
+            by_x[xi] = p
+    out: List[Dict[str, Any]] = []
+    cur_best: Dict[str, Any] | None = None
+    for x in range(x_min, x_max + 1):
+        cand = by_x.get(x)
+        if cand is not None:
+            if cur_best is None or (cand["y"] < cur_best["y"] if lower_is_better else cand["y"] > cur_best["y"]):
+                cur_best = cand
+                out.append({"x": x, "y": cand["y"], "label": cand["label"]})
+            else:
+                out.append({"x": x, "y": cur_best["y"], "label": f"{x} {unit}（沿用 {cur_best['x']} {unit} 最优）"})
+        elif cur_best is not None:
+            out.append({"x": x, "y": cur_best["y"], "label": f"{x} {unit}（沿用 {cur_best['x']} {unit} 最优）"})
+    return out
+
+
 def _export_p0(scen: OperatingScenario) -> Dict[str, Any]:
     res = solve_p0_dispatch(scen)
     return {
@@ -41,10 +74,10 @@ def _export_p0(scen: OperatingScenario) -> Dict[str, Any]:
             "total_wait": _f(res.best.total_wait),
             "regime_label": "peak_concentrated",
         },
-        "frontier": [
-            {"x": len(p.departures), "y": _f(p.mean_wait), "label": f"{len(p.departures)} 班"}
-            for p in res.frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": len(p.departures), "y": _f(p.mean_wait), "label": f"{len(p.departures)} 班"} for p in res.frontier],
+            unit="班",
+        ),
         "frontier_axes": {"x": "发车班次 (K)", "y": "平均候车 (min)"},
         "drivers": {"r_peak": 2.13, "h_ratio": 4.0},
     }
@@ -74,10 +107,10 @@ def _export_p1(scen: OperatingScenario) -> Dict[str, Any]:
             "newell_regret_pct": res.newell_regret_pct,
             "regime_label": res.best.regime_label,
         },
-        "frontier": [
-            {"x": s.fleet_used, "y": _f(s.mean_wait), "label": f"{s.fleet_used} 列 / {s.trips} 班"}
-            for s in res.fleet_frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": s.fleet_used, "y": _f(s.mean_wait), "label": f"{s.fleet_used} 列 / {s.trips} 班"} for s in res.fleet_frontier],
+            unit="列",
+        ),
         "frontier_axes": {"x": "所需列车数 (列)", "y": "全线平均候车 (min)"},
         "drivers": res.dimensionless_drivers,
     }
@@ -125,10 +158,10 @@ def _export_p2(scen: OperatingScenario) -> Dict[str, Any]:
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
         "optimal_by_headway": {hk: _ser(sol) for hk, sol in by_h.items()},
-        "frontier": [
-            {"x": s.fleet_main, "y": _f(s.total_objective), "label": f"{s.fleet_main} 列 (h={float(s.main_headway):g})"}
-            for s in res.fleet_frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": s.fleet_main, "y": _f(s.total_objective), "label": f"{s.fleet_main} 列 (h={float(s.main_headway):g})"} for s in res.fleet_frontier],
+            unit="列",
+        ),
         "frontier_axes": {"x": "占用车底数 (列)", "y": "换乘与出行总耗时"},
         "drivers": res.dimensionless_drivers,
     }
@@ -172,10 +205,10 @@ def _export_p3(scen: OperatingScenario) -> Dict[str, Any]:
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
-        "frontier": [
-            {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
-            for s in res.fleet_frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"} for s in res.fleet_frontier],
+            unit="列",
+        ),
         "frontier_axes": {"x": "总车底数 (列)", "y": "平均广义时间 (min)"},
         "drivers": res.dimensionless_drivers,
     }
@@ -230,10 +263,10 @@ def _export_p4(scen: OperatingScenario) -> Dict[str, Any]:
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
         "candidates": list(bucketed_p4.values()),
-        "frontier": [
-            {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
-            for s in res.fleet_frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"} for s in res.fleet_frontier],
+            unit="列",
+        ),
         "frontier_axes": {"x": "总车底数 (列)", "y": "平均广义时间 (min)"},
         "drivers": res.dimensionless_drivers,
     }
@@ -254,6 +287,9 @@ def _export_p5(scen: OperatingScenario) -> Dict[str, Any]:
             "reached_weight": float(s.reached_weight),
             "total_weight": float(s.total_weight),
             "reach_rate": _f(s.reach_rate),
+            "dep_shift": _f(s.dep_shift),
+            "extra_hold_sum": _f(s.extra_hold_sum),
+            "net_score": _f(s.net_score),
             "regime_label": s.regime_label,
             "flows": [
                 {
@@ -278,16 +314,23 @@ def _export_p5(scen: OperatingScenario) -> Dict[str, Any]:
             by_curfew[f"{float(c_val):.1f}"] = _ser(r_c.best)
         except Exception:
             pass
+    # Uniform 1-min integer curfew curve from 30..44 using net_score
+    uniform_p5_curve = [
+        {
+            "x": c_int,
+            "y": by_curfew[f"{float(c_int):.1f}"]["net_score"],
+            "label": f"天窗 +{c_int}m · 可达 {int(by_curfew[f'{float(c_int):.1f}']['reached_weight'])} 人",
+        }
+        for c_int in range(30, 45)
+        if f"{float(c_int):.1f}" in by_curfew
+    ]
     return {
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
         "optimal_by_curfew": by_curfew,
-        "frontier": [
-            {"x": float(t), "y": float(w), "label": rg}
-            for t, w, rg in res.curfew_marginal_curve
-        ],
-        "frontier_axes": {"x": "维修天窗截止时刻 (min)", "y": "末班可达人数"},
+        "frontier": uniform_p5_curve,
+        "frontier_axes": {"x": "维修天窗截止时刻 (+min)", "y": "末班综合得分"},
         "drivers": res.dimensionless_drivers,
     }
 
@@ -373,10 +416,10 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
         "optimal_bidirectional": _ser(res_bi.best),
         "candidates": _bucket_p7(res.all_candidates),
         "candidates_bidirectional": _bucket_p7(res_bi.all_candidates),
-        "frontier": [
-            {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
-            for s in res.fleet_frontier
-        ],
+        "frontier": _uniform_int_frontier(
+            [{"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"} for s in res.fleet_frontier],
+            unit="列",
+        ),
         "frontier_axes": {"x": "总车底数 (列)", "y": "人均综合耗时 (min)"},
         "drivers": res.dimensionless_drivers,
     }

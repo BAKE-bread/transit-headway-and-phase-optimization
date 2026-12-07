@@ -10,6 +10,8 @@ interface Props {
   draft: DraftControls;
   evalOut: EvalOutput;
   simTime: number;
+  p6ActiveIdx: number;
+  onSelectP6Scenario: (idx: number) => void;
   playing: boolean;
   onTogglePlaying: () => void;
   onSeekTime: (t: number) => void;
@@ -78,6 +80,8 @@ export const ClockAndStripView: React.FC<Props> = ({
   draft,
   evalOut,
   simTime,
+  p6ActiveIdx,
+  onSelectP6Scenario,
   playing,
   onTogglePlaying,
   onSeekTime,
@@ -88,7 +92,6 @@ export const ClockAndStripView: React.FC<Props> = ({
   const dialRef = useRef<SVGSVGElement | null>(null);
   const [dragState, setDragState] = useState<DialDragState | null>(null);
   const [showCvTip, setShowCvTip] = useState(false);
-  const [p6ActiveIdx, setP6ActiveIdx] = useState(3);
 
   const pt = scenario.meta.problem_type;
   const T = Math.max(1, evalOut.cycleOrHorizon);
@@ -100,7 +103,7 @@ export const ClockAndStripView: React.FC<Props> = ({
 
   const p2LayBounds = useMemo(() => {
     const h = draft.mainHeadway ?? 10;
-    const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
+    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
 
@@ -317,7 +320,7 @@ export const ClockAndStripView: React.FC<Props> = ({
           draft={draft}
           evalOut={evalOut}
           activeScenarioIdx={p6ActiveIdx}
-          onSelectScenario={setP6ActiveIdx}
+          onSelectScenario={onSelectP6Scenario}
           simTime={simTime}
           playing={playing}
           onTogglePlaying={onTogglePlaying}
@@ -400,7 +403,7 @@ export const ClockAndStripView: React.FC<Props> = ({
                       key={sc.id}
                       className="cursor-pointer"
                       onClick={() => {
-                        setP6ActiveIdx(sc.idx);
+                        onSelectP6Scenario(sc.idx);
                         onSeekTime(0);
                       }}
                     >
@@ -610,7 +613,7 @@ export const ClockAndStripView: React.FC<Props> = ({
                           onClick={
                             pt === "P6"
                               ? () => {
-                                  setP6ActiveIdx(fIdx);
+                                  onSelectP6Scenario(fIdx);
                                   onSeekTime(0);
                                 }
                               : undefined

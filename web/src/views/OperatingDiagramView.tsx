@@ -83,10 +83,10 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     };
   }, [evalOut.stationOrder, scenario.infrastructure.stations, isY, H]);
 
-  // Dynamic layover bounds synchronized with ControlPanel & ClockAndStripView
+  // Dynamic layover bounds synchronized with ControlPanel & ClockAndStripView (P2 uses scenario min_turnback!)
   const p2LayBounds = useMemo(() => {
     const h = draft.mainHeadway ?? 10;
-    const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
+    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
 

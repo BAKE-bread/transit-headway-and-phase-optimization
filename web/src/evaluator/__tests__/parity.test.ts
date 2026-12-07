@@ -210,4 +210,57 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
       }
     }
   });
+
+  it("enforces CR-009 contracts: P2 min_turnback, P5 net_score & hold cap, P7 zero-express ignores dwell, uniform frontiers", () => {
+    // 1. P2 layover below scenario min_turnback (4m) MUST be infeasible
+    const b2 = catalog.scenarios["p2_dual_hub_sync"];
+    const p2BadLay = evaluateScenario(b2.scenario, {
+      ...defaultDraftFromBundle(b2.scenario, b2.optimal),
+      layoverEnd: 2.5,
+    });
+    expect(p2BadLay.feasible).toBe(false);
+
+    // 2. P5 enforces max_station_hold AND distinguishes unnecessary holds via net_score
+    const b5 = catalog.scenarios["p5_last_train_curfew"];
+    const p5Opt = evaluateScenario(b5.scenario, defaultDraftFromBundle(b5.scenario, b5.optimal));
+    expect(p5Opt.primaryMetricValue).toBeCloseTo(b5.optimal.net_score, 6);
+    const p5WithExtraHold = evaluateScenario(b5.scenario, {
+      ...defaultDraftFromBundle(b5.scenario, b5.optimal),
+      depBwd: 5,
+      extraHoldsBwd: { S8: 3.5, S2: 0.5 },
+    });
+    expect(p5WithExtraHold.reachedWeight).toBeCloseTo(365, 6);
+    expect(p5WithExtraHold.primaryMetricValue).toBeLessThan(p5Opt.primaryMetricValue);
+
+    const p5TightHoldScen = JSON.parse(JSON.stringify(b5.scenario));
+    p5TightHoldScen.timetable.aperiodic.max_station_hold = 1;
+    const p5HoldViol = evaluateScenario(p5TightHoldScen, {
+      ...defaultDraftFromBundle(p5TightHoldScen, b5.baseline),
+      extraHoldsBwd: { S8: 3 },
+    });
+    expect(p5HoldViol.feasible).toBe(false);
+
+    // 3. P7 kExpress=0 MUST ignore hidden overtakeDwell
+    const b7 = catalog.scenarios["p7_express_local"];
+    const p7ZeroWithHidden = evaluateScenario(b7.scenario, {
+      ...defaultDraftFromBundle(b7.scenario, b7.optimal),
+      kExpress: 0,
+      overtakeDwell: { S4: 4, S10: 4 },
+    });
+    const p7ZeroClean = evaluateScenario(b7.scenario, {
+      ...defaultDraftFromBundle(b7.scenario, b7.optimal),
+      kExpress: 0,
+      overtakeDwell: {},
+    });
+    expect(p7ZeroWithHidden.meanGeneralized).toBeCloseTo(p7ZeroClean.meanGeneralized, 6);
+    expect(p7ZeroWithHidden.fleetActive).toBe(p7ZeroClean.fleetActive);
+
+    // 4. Integer resource frontiers have uniform 1-unit X spacing
+    for (const key of ["p0_peak_ramp", "p1_line_ramp", "p2_dual_hub_sync", "p3_short_turn", "p4_y_branch_mode2", "p5_last_train_curfew", "p7_express_local"]) {
+      const f = catalog.scenarios[key].frontier;
+      for (let i = 1; i < f.length; i++) {
+        expect(f[i].x - f[i - 1].x).toBeCloseTo(1, 6);
+      }
+    }
+  });
 });

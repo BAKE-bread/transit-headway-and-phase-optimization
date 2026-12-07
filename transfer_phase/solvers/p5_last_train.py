@@ -39,6 +39,9 @@ class P5Solution:
     reach_rate: Fraction
     stranded_weight: Fraction
     total_pushback: Fraction
+    dep_shift: Fraction
+    extra_hold_sum: Fraction
+    net_score: Fraction
     flow_results: Tuple[P5FlowResult, ...]
     regime_label: str  # catch_all | catch_priority_subset | curfew_locked
     feasible: bool
@@ -119,6 +122,10 @@ def evaluate_p5_plan(
 
     ext_map = {l.id: l for l in scenario.infrastructure.external_lines}
     ap = scenario.timetable.aperiodic
+    max_hold = parse_time(ap.get("max_station_hold", 4), "max_station_hold")
+    for h_val in list(hf.values()) + list(hb.values()):
+        if h_val < 0 or h_val > max_hold:
+            feasible = False
     base_dep_f = parse_time(scenario.optimization.baseline.get("dep_fwd", ap.get("baseline_dep_fwd", 0)), "dep_fwd")
     base_dep_b = parse_time(scenario.optimization.baseline.get("dep_bwd", ap.get("baseline_dep_bwd", 0)), "dep_bwd")
 
@@ -160,7 +167,11 @@ def evaluate_p5_plan(
             )
         )
 
-    pushback = abs(dep_fwd - base_dep_f) + abs(dep_bwd - base_dep_b) + sum(hf.values(), Fraction(0)) + sum(hb.values(), Fraction(0))
+    dep_shift = abs(dep_fwd - base_dep_f) + abs(dep_bwd - base_dep_b)
+    extra_hold_sum = sum(hf.values(), Fraction(0)) + sum(hb.values(), Fraction(0))
+    pushback = dep_shift + extra_hold_sum
+    # Composite net score: +1 per reached passenger, -1 per min departure shift from baseline, -2 per min mid-route hold
+    net_score = reached - dep_shift - 2 * extra_hold_sum
     if reached == total_w:
         regime = "catch_all"
     elif pushback == 0 and slack <= Fraction(1, 2):
@@ -182,6 +193,9 @@ def evaluate_p5_plan(
         reach_rate=reached / total_w if total_w > 0 else Fraction(1),
         stranded_weight=total_w - reached,
         total_pushback=pushback,
+        dep_shift=dep_shift,
+        extra_hold_sum=extra_hold_sum,
+        net_score=net_score,
         flow_results=tuple(flow_res),
         regime_label=regime,
         feasible=feasible,
@@ -234,16 +248,16 @@ def _solve_p5_single_curfew(scenario: OperatingScenario, curfew: Fraction) -> P5
     for i in range(nh):
         lb[off_hf + i], ub[off_hf + i] = 0.0, float(max_hold)
         lb[off_hb + i], ub[off_hb + i] = 0.0, float(max_hold)
-        c[off_hf + i] = 1e-4  # tiny tie-breaker: avoid unnecessary dwell holds
-        c[off_hb + i] = 1e-4
+        c[off_hf + i] = 2.0  # -2 score per min of mid-route station hold
+        c[off_hb + i] = 2.0
 
     for idx, fl in enumerate(flows):
         integrality[off_y + idx] = 1
         lb[off_y + idx], ub[off_y + idx] = 0.0, 1.0
-        c[off_y + idx] = -float(fl.weight)  # maximize reached weight
+        c[off_y + idx] = -float(fl.weight)  # +1 score per reached passenger
 
-    c[off_dev] = 1e-4
-    c[off_dev + 1] = 1e-4
+    c[off_dev] = 1.0  # -1 score per min departure pushback from baseline
+    c[off_dev + 1] = 1.0
 
     rows = []
     rlb = []

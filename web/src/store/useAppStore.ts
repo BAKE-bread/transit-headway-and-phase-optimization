@@ -183,6 +183,12 @@ function resolveReferenceOptimal(
   return { valid: out.feasible, draft: synced, output: out };
 }
 
+interface SavedScenarioState {
+  draft: DraftControls;
+  history: DraftControls[];
+  snapshot: PinnedSnapshot | null;
+}
+
 interface AppState {
   scenarioId: string;
   isCustomScenario: boolean;
@@ -193,6 +199,7 @@ interface AppState {
   baselineDraft: DraftControls;
   optimalDraft: DraftControls;
   history: DraftControls[];
+  savedDrafts: Record<string, SavedScenarioState>;
   evalOutput: EvalOutput;
   baselineOutput: EvalOutput;
   optimalOutput: EvalOutput;
@@ -200,6 +207,7 @@ interface AppState {
   personalBests: Record<string, number>;
   activeTab: "overview" | "clockStrip" | "regimeRules" | "cube3d" | "dataTable";
   simTime: number;
+  p6ActiveScenarioIdx: number;
   playing: boolean;
   speed: number;
   showCompareModal: boolean;
@@ -220,6 +228,7 @@ interface AppState {
   clearImportError: () => void;
   setActiveTab: (tab: AppState["activeTab"]) => void;
   setSimTime: (t: number) => void;
+  setP6ActiveScenarioIdx: (idx: number) => void;
   togglePlaying: () => void;
   setPlaying: (v: boolean) => void;
   setSpeed: (s: number) => void;
@@ -265,6 +274,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   baselineDraft: initBaseDraft,
   optimalDraft: initOptDraft,
   history: [],
+  savedDrafts: {},
   evalOutput: initEval,
   baselineOutput: initBaseEval,
   optimalOutput: initOptEval,
@@ -272,6 +282,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   personalBests: loadPersonalBests(),
   activeTab: "overview",
   simTime: 0,
+  p6ActiveScenarioIdx: 3,
   playing: !prefersReducedMotion(),
   speed: 6,
   showCompareModal: false,
@@ -279,36 +290,50 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedRuleId: null,
 
   selectScenario: (id) => {
+    const st = get();
+    // Clicking the already-active built-in scenario keeps current edits, history & snapshot intact!
+    if (!st.isCustomScenario && id === st.scenarioId) return;
+
+    // Save current scenario's edits before leaving so returning preserves user work!
+    const nextSaved = st.isCustomScenario
+      ? st.savedDrafts
+      : {
+          ...st.savedDrafts,
+          [st.scenarioId]: { draft: st.draft, history: st.history, snapshot: st.snapshot },
+        };
+
     const b = bridge.loadBundle(id);
     const pt = b.scenario.meta.problem_type;
     const dBase: DraftControls =
       pt === "P0" || pt === "P1"
         ? { ...defaultDraftFromBundle(b.scenario, b.baseline), p01Blend: 0, p01Shift: 0 }
         : defaultDraftFromBundle(b.scenario, b.baseline);
-    const dStart = buildInitialDraft(b);
-    const dOpt: DraftControls =
+    const restored = nextSaved[id];
+    const dStart = restored ? restored.draft : buildInitialDraft(b);
+    const dOptFallback: DraftControls =
       pt === "P0" || pt === "P1"
         ? { ...defaultDraftFromBundle(b.scenario, b.optimal), p01Blend: 100, p01Shift: 0 }
         : defaultDraftFromBundle(b.scenario, b.optimal);
     const out = bridge.evalSync(b.scenario, dStart);
     const baseOut = bridge.evalSync(b.scenario, dBase);
-    const optOut = bridge.evalSync(b.scenario, dOpt);
-    const nextTab = chooseValidTab(pt, get().scenario.meta.problem_type, get().activeTab);
+    const ref = resolveReferenceOptimal(id, false, b.scenario, dOptFallback, dStart);
+    const nextTab = chooseValidTab(pt, st.scenario.meta.problem_type, st.activeTab);
 
     set({
       scenarioId: id,
       isCustomScenario: false,
-      hasValidReferenceOptimal: optOut.feasible,
+      hasValidReferenceOptimal: ref.valid,
       importError: null,
       scenario: b.scenario,
       draft: dStart,
       baselineDraft: dBase,
-      optimalDraft: dOpt,
-      history: [],
+      optimalDraft: ref.draft,
+      history: restored ? restored.history : [],
+      savedDrafts: nextSaved,
       evalOutput: out,
       baselineOutput: baseOut,
-      optimalOutput: optOut,
-      snapshot: null,
+      optimalOutput: ref.output,
+      snapshot: restored ? restored.snapshot : null,
       simTime: 0,
       activeTab: nextTab,
       showCompareModal: false,
@@ -474,6 +499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSimTime: (t) => set({ simTime: t }),
+  setP6ActiveScenarioIdx: (idx) => set({ p6ActiveScenarioIdx: idx }),
   togglePlaying: () => set((s) => ({ playing: !s.playing })),
   setPlaying: (v) => set({ playing: v }),
   setSpeed: (s) => set({ speed: s }),

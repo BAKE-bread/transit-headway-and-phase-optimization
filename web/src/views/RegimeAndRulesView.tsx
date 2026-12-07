@@ -93,6 +93,8 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
   const frontierRef = useRef<HTMLDivElement | null>(null);
   const regimeRef = useRef<HTMLDivElement | null>(null);
   const sobolRef = useRef<HTMLDivElement | null>(null);
+  const onApplyRef = useRef(onApplyParams);
+  onApplyRef.current = onApplyParams;
 
   const pt = bundle.scenario.meta.problem_type;
   const analysis: AnalysisBundle | undefined = isCustomScenario ? undefined : WEB_CATALOG.analyses[pt];
@@ -100,10 +102,10 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
 
   const frontierHint =
     pt === "P5"
-      ? "越靠右上方表示可达人数越多（绿线为天窗对应上限，橙菱形为当前方案）"
+      ? "横轴按每 1 分钟等步长采样：越靠上方综合得分越高（绿线为天窗对应参考，橙菱形为当前方案）"
       : pt === "P6"
         ? "越靠左下方越好：横轴为 B 车平均晚发时长，纵轴为换乘平均等待（橙菱形为当前方案）"
-        : "越靠左下方越好：用更少的列车获得更短的乘客耗时（绿线为最优边界，橙菱形为当前方案）";
+        : "横轴按每 1 单位等步长展示各档资源可达最优（平台段表示增车暂未解锁新结构，橙菱形为当前方案）";
 
   // 1. Pareto Frontier Chart
   useEffect(() => {
@@ -119,7 +121,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
             ? Number(evalOut.extraMetrics.trips ?? 15)
             : evalOut.fleetActive;
     const curY = pt === "P6" ? evalOut.meanWait : evalOut.primaryMetricValue;
-    const integerX = !["P5", "P6"].includes(pt);
+    const integerX = pt !== "P6";
 
     chart.setOption({
       animation: false,
@@ -239,7 +241,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
         const [xi, yi, ri] = params.value;
         const rg = regimes[ri];
         const patch = draftPatchForRegime(pt, rg);
-        if (patch) onApplyParams(patch);
+        if (patch) onApplyRef.current(patch);
         setClickedCell({ x: axX.values[xi], y: axY.values[yi], regime: rg, applied: Boolean(patch) });
       }
     });
@@ -249,7 +251,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, isCustomS
       window.removeEventListener("resize", onResize);
       chart.dispose();
     };
-  }, [analysis, pt, onApplyParams]);
+  }, [analysis, pt]);
 
   // 3. Sobol Sensitivity Bar Chart
   useEffect(() => {

@@ -205,10 +205,10 @@ export const ControlPanel: React.FC<Props> = ({
     return `当前最短间隔 ${Math.min(...gaps).toFixed(1)}m · 最长 ${Math.max(...gaps).toFixed(1)}m（0%=均匀每 ${baseAvg}m）`;
   }, [pt, evalOut.headwayStrip, evalOut.cycleOrHorizon, baselineDraft.departures]);
 
-  // Dynamic turnaround bounds synchronized across P2, P3, P4
+  // Dynamic turnaround bounds synchronized across P2, P3, P4 (P2 strictly enforces scenario min_turnback!)
   const p2LayBounds = useMemo(() => {
     const h = draft.mainHeadway ?? 10;
-    const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
+    const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
 
@@ -247,15 +247,24 @@ export const ControlPanel: React.FC<Props> = ({
     [scenario.infrastructure.stations],
   );
 
+  const p5MaxHold = parseTime(scenario.timetable.aperiodic?.max_station_hold, 4);
   const optVal = optimalOut.primaryMetricValue;
   const curVal = evalOut.primaryMetricValue;
+  const beatsRef =
+    evalOut.feasible &&
+    hasValidReferenceOptimal &&
+    (evalOut.lowerIsBetter ? curVal < optVal - 1e-4 : curVal > optVal + 1e-4);
+  const leadPct =
+    beatsRef && Math.abs(optVal) > 1e-9 ? (Math.abs(curVal - optVal) / Math.abs(optVal)) * 100 : 0;
   const gapPct =
     Math.abs(optVal) > 1e-9
       ? evalOut.lowerIsBetter
         ? Math.max(0, ((curVal - optVal) / Math.abs(optVal)) * 100)
         : Math.max(0, ((optVal - curVal) / Math.abs(optVal)) * 100)
       : 0;
-  const isNearOpt = evalOut.feasible && gapPct <= 2.0;
+  const isNearOpt = evalOut.feasible && (beatsRef || gapPct <= 1.0);
+  const refButtonLabel =
+    pt === "P5" ? "当前天窗参考" : pt === "P3" || pt === "P4" || pt === "P7" ? "当前约束参考" : "预计算参考";
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify({ scenario, draft }, null, 2)], { type: "application/json" });
@@ -301,7 +310,7 @@ export const ControlPanel: React.FC<Props> = ({
   return (
     <section className="flex flex-col gap-3">
       {/* Decision Controls */}
-      <div className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
+      <div id="controls-section" className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
         <div className="mb-2.5 flex items-center justify-between">
           <h2 className="text-sm font-bold text-[#172822]">{t("controls.title")}</h2>
           <div className="flex items-center gap-1">
@@ -391,7 +400,8 @@ export const ControlPanel: React.FC<Props> = ({
                       type="button"
                       onClick={() => {
                         if (draft.mainHeadway === h) return;
-                        const clampedLay = Math.min(2.5 + h, draft.layoverEnd ?? 4);
+                        const minTb = parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4);
+                        const clampedLay = Math.max(minTb, Math.min(minTb + h, draft.layoverEnd ?? minTb));
                         const clampedPhase = Math.min(h - 0.25, draft.mainPhase ?? 0);
                         onUpdateDraft({ mainHeadway: h, layoverEnd: clampedLay, mainPhase: clampedPhase });
                       }}
@@ -442,7 +452,16 @@ export const ControlPanel: React.FC<Props> = ({
                     value={draft.cyclePeriod ?? 12}
                     min={6}
                     max={60}
-                    onCommit={(c) => onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2) })}
+                    onCommit={(c) => {
+                      const nextShortMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
+                      const nextFullMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kFull ?? 1))) * 2) / 2;
+                      onUpdateDraft({
+                        cyclePeriod: c,
+                        offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2),
+                        layoverShortEnd: Math.min(nextShortMax, draft.layoverShortEnd ?? 4),
+                        layoverFullEnd: Math.min(nextFullMax, draft.layoverFullEnd ?? 4),
+                      });
+                    }}
                   />
                 </div>
                 <div className="grid grid-cols-4 gap-1">
@@ -452,7 +471,14 @@ export const ControlPanel: React.FC<Props> = ({
                       type="button"
                       onClick={() => {
                         if (draft.cyclePeriod === c) return;
-                        onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2) });
+                        const nextShortMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kShort ?? 1))) * 2) / 2;
+                        const nextFullMax = Math.round((2.5 + Math.min(16, c / Math.max(1, draft.kFull ?? 1))) * 2) / 2;
+                        onUpdateDraft({
+                          cyclePeriod: c,
+                          offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2),
+                          layoverShortEnd: Math.min(nextShortMax, draft.layoverShortEnd ?? 4),
+                          layoverFullEnd: Math.min(nextFullMax, draft.layoverFullEnd ?? 4),
+                        });
                       }}
                       className={`rounded py-1 font-mono text-[11px] font-semibold ${
                         draft.cyclePeriod === c ? "bg-[#124f40] text-white" : "bg-[#f4f6f4] text-[#172822]"
@@ -671,9 +697,9 @@ export const ControlPanel: React.FC<Props> = ({
                 displayValue={formatClockTime(draft.curfew ?? 36, 1380, true)}
                 onChange={(v) => onUpdateDraft({ curfew: v })}
               />
-              {/* P5 user-adjustable hub extra holds so manual tuning can match solver optimal! */}
+              {/* P5 user-adjustable hub extra holds respecting scenario max_station_hold! */}
               <div className="space-y-2 border-t border-[#e5ece8] pt-2">
-                <div className="text-[11px] font-semibold text-[#4b6158]">枢纽站延长停站 (min，用于中途待客)</div>
+                <div className="text-[11px] font-semibold text-[#4b6158]">枢纽站延长停站 (0–{p5MaxHold} min，用于中途待客)</div>
                 <div className="grid grid-cols-1 gap-2">
                   {(["S2", "S5", "S8"] as const).map((hub) => (
                     <SliderRow
@@ -681,7 +707,7 @@ export const ControlPanel: React.FC<Props> = ({
                       label={`上行 ${hub} 加停`}
                       value={draft.extraHoldsFwd?.[hub] ?? 0}
                       min={0}
-                      max={4}
+                      max={p5MaxHold}
                       step={0.5}
                       displayValue={`+${(draft.extraHoldsFwd?.[hub] ?? 0).toFixed(1)}m`}
                       onChange={(v) => {
@@ -698,7 +724,7 @@ export const ControlPanel: React.FC<Props> = ({
                       label={`下行 ${hub} 加停`}
                       value={draft.extraHoldsBwd?.[hub] ?? 0}
                       min={0}
-                      max={4}
+                      max={p5MaxHold}
                       step={0.5}
                       displayValue={`+${(draft.extraHoldsBwd?.[hub] ?? 0).toFixed(1)}m`}
                       onChange={(v) => {
@@ -1000,14 +1026,14 @@ export const ControlPanel: React.FC<Props> = ({
                 className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                当前间隔最优
+                当前间隔参考
               </button>
               <button
                 type="button"
                 onClick={onApplyOptimal}
                 className="rounded-lg border border-[#124f40] bg-white px-2 py-1.5 text-xs font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
               >
-                全局最优 (10m)
+                全局参考 (10m)
               </button>
             </>
           ) : (
@@ -1015,12 +1041,12 @@ export const ControlPanel: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={!hasValidReferenceOptimal}
-                title={hasValidReferenceOptimal ? undefined : "当前自定义约束或导入场景下无预计算可行最优解"}
+                title={hasValidReferenceOptimal ? "载入满足当前约束条件的预计算参考方案" : "当前自定义约束或导入场景下无预计算可行参考解"}
                 onClick={onApplyOptimal}
                 className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {t("controls.applyOptimal")}
+                {refButtonLabel}
               </button>
               <button
                 type="button"
@@ -1060,7 +1086,7 @@ export const ControlPanel: React.FC<Props> = ({
       </div>
 
       {/* Live Metrics */}
-      <div className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
+      <div id="results-section" className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-bold text-[#172822]">{t("metrics.title")}</h2>
           <span
@@ -1084,21 +1110,25 @@ export const ControlPanel: React.FC<Props> = ({
             hasValidReferenceOptimal ? (
               <>
                 <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                  <span className="text-[#4b6158]">{t("metrics.distanceToOptimal")}</span>
-                  <span className={`font-semibold ${isNearOpt ? "text-[#15803d]" : "text-[#b45309]"}`}>
-                    {isNearOpt ? t("metrics.nearOptimal") : `差距 +${gapPct.toFixed(1)}%（最优 ${optVal.toFixed(2)}）`}
+                  <span className="text-[#4b6158]">{beatsRef ? "对比预计算参考" : t("metrics.distanceToOptimal")}</span>
+                  <span className={`font-semibold ${beatsRef || isNearOpt ? "text-[#15803d]" : "text-[#b45309]"}`}>
+                    {beatsRef
+                      ? `优于参考 +${leadPct.toFixed(1)}%（参考 ${optVal.toFixed(2)}）`
+                      : isNearOpt
+                        ? t("metrics.nearOptimal")
+                        : `差距 +${gapPct.toFixed(1)}%（参考 ${optVal.toFixed(2)}）`}
                   </span>
                 </div>
                 <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#dce6e0]">
                   <div
-                    className={`h-full rounded-full transition-all ${isNearOpt ? "bg-[#15803d]" : "bg-[#b45309]"}`}
-                    style={{ width: `${Math.max(8, Math.min(100, 100 - gapPct * 1.5))}%` }}
+                    className={`h-full rounded-full transition-all ${beatsRef || isNearOpt ? "bg-[#15803d]" : "bg-[#b45309]"}`}
+                    style={{ width: `${beatsRef ? 100 : Math.max(8, Math.min(100, 100 - gapPct * 1.5))}%` }}
                   />
                 </div>
               </>
             ) : (
               <div className="mt-1.5 text-[11px] text-[#4b6158]">
-                {isCustomScenario ? "自定义导入场景：无预计算内置最优对照。" : "当前收紧约束下无预计算参考最优解，已停用一键应用。"}
+                {isCustomScenario ? "自定义导入场景：无预计算参考对照。" : "当前收紧约束下无可用预计算参考，已停用一键套用。"}
               </div>
             )
           ) : (
@@ -1143,10 +1173,23 @@ export const ControlPanel: React.FC<Props> = ({
             </div>
           )}
           {evalOut.reachRate !== undefined && (
-            <div className="rounded border border-[#e5ece8] p-2">
-              <div className="text-[#4b6158]">{t("metrics.reachRate")}</div>
-              <div className="font-bold text-[#172822]">{(evalOut.reachRate * 100).toFixed(1)}%</div>
-            </div>
+            <>
+              <div className="rounded border border-[#e5ece8] p-2">
+                <div className="text-[#4b6158]">末班可达人数</div>
+                <div className="font-bold text-[#172822]">
+                  {Math.round(evalOut.reachedWeight ?? 0)} / {Math.round(evalOut.totalWeight ?? 0)} ({(evalOut.reachRate * 100).toFixed(1)}%)
+                </div>
+              </div>
+              <div className="rounded border border-[#e5ece8] p-2" title="综合得分 = 可达人数 − 始发推迟×1 − 枢纽加停×2">
+                <div className="text-[#4b6158]">推迟与加停扣分</div>
+                <div className="font-bold text-[#172822]">
+                  -{(Number(evalOut.extraMetrics.depShift ?? 0) + 2 * Number(evalOut.extraMetrics.extraHoldSum ?? 0)).toFixed(1)} 分
+                </div>
+                <div className="text-[10px] text-[#4b6158]">
+                  推迟 {Number(evalOut.extraMetrics.depShift ?? 0).toFixed(1)}m · 加停 {Number(evalOut.extraMetrics.extraHoldSum ?? 0).toFixed(1)}m
+                </div>
+              </div>
+            </>
           )}
         </div>
 
