@@ -1,55 +1,67 @@
-# transit-headway-and-phase-optimization
+# 轨道交通行车间隔与换乘相位优化实验台
 
-从一条线 A 出发，研究何时发车、怎样接上换乘，以及调整时刻表后乘客会怎样择路。每道题给出可修改的合成数据、简单基线、可求最优的范围和结果解释，适合 MCM/ICM 式建模练习，也可以用来比较小规模调度方案。
+从单站高峰发车（P0）出发，逐步扩展至全线高峰配车（P1）、双换乘站同步（P2）、单端与中心对称大小交路（P3）、Y 形分叉线交路匹配（P4）、末班车与维修天窗（P5）、晚点等车权衡（P6）以及市郊长线快慢车越行（P7）。项目提供精确 Python 科学计算核心与零门槛离线 Web 交互实验台，适合运筹建模教学、调度机理探索与小规模时刻表方案比选。
 
-下载或在本地浏览器打开 `docs/interactive.html`，即可切换方案、按步骤查看事件，或从拓扑图定位到车站。图下有完整的站序和事件表，可直接阅读。[离线交互页](docs/interactive.html) · [无障碍使用说明](docs/accessibility.md)
+- **离线单文件交互实验台（P0–P7）**：直接双击打开 [`docs/app_dist/index.html`](docs/app_dist/index.html)（无需联网或安装环境）
+- **旧版四题静态交互页**：[`docs/interactive.html`](docs/interactive.html) · [无障碍使用说明](docs/accessibility.md)
+- **规格与问题文档**：[`docs/spec/`](docs/spec/) · [`docs/problems/`](docs/problems/)
 
-## 四个问题
+## P0–P7 场景谱系
 
-| 问题 | 在什么范围内做决定 | 示例结果 |
-| --- | --- | --- |
-| A 的分时发车 | 一个 60 分钟窗口，给定到站需求和最小、最大发车间隔，安排 A 的发车时刻 | 同开 6 班，平均候车从 4.84 降至 3.96 分钟 |
-| S1 的有限等候接续 | 一股 A+ → B+ 客流，选 B 的发车相位和最多等来客多久 | 平均站台等待从 4.38 降至 1.75 分钟，B 平均实际晚发 0.25 分钟 |
-| A 沿线多站接续 | 三个换乘站，选 A 和 B、C、D 的间隔及相位，逐方向计班次 | 在每 60 分钟至多 50 名义班次下，最少等待方案的 A 间隔为 12 分钟。为 S2 的一股客流设最长等待后，改为 8 分钟 |
-| 同一起讫点的两条路径 | A 时刻给定，安排 B 的发车。乘客在 S1 比较留在 A 与换 B 到 S2 | B 同开 3 班，到 S2 的平均剩余时间从 7.47 降至 6.67 分钟，换乘比例从 4/9 变为 7/9 |
+| 编号 | 场景名称 | 核心决策 | 基准算例 |
+| --- | --- | --- | --- |
+| P0 | 早高峰单站排班 | 90 分钟 15 班非周期发车时刻 | `scenarios/benchmarks/p0_peak_ramp.json` |
+| P1 | 全线高峰与配车 | 始发站提前加车与 FIFO 车底上限 | `scenarios/benchmarks/p1_line_ramp.json` |
+| P2 | 双换乘站同步 | 主线间隔、正向相位、终点折返与运行附加时分 | `scenarios/benchmarks/p2_dual_hub_sync.json` |
+| P3 | 大小交路（单端 / 中心对称） | 节拍周期、大小交路配比、折返站与交错相位 | `p3_short_turn.json` / `p3_diametral_short_turn.json` |
+| P4 | Y 形分叉线（模式 I / II） | 干线核心段 S4–S10、主辅支路与分叉站折返穿梭 | `p4_y_branch_mode1.json` / `p4_y_branch_mode2.json` |
+| P5 | 末班车与维修天窗 | 23:00 后双向末班发车时刻、站停与天窗截止 | `scenarios/benchmarks/p5_last_train_curfew.json` |
+| P6 | 晚点等车权衡 | S1 枢纽 B 车计划发车与限时等候上限 | `scenarios/benchmarks/p6_holding_full_cost.json` |
+| P7 | 快慢车越行（单向 / 双向） | S4/S10 双越行站待避、快慢配比与小站最大间隔 | `scenarios/benchmarks/p7_express_local.json` |
 
-线路用 `A`、`B` 等字母，站点用 `S0`、`S1` 等编号。`A+` 是图中箭头指定的站序，`A−` 是同一顺序的反向，JSON 中写 `"+"` 或 `"-"`。相位是发车序列相对参考时钟的偏移。站点编号用于识别，运行方向由站序定义。[题目、拓扑与推导](docs/problems.md)
+线路统一采用 `A/B/C/D`、车站采用 `S0..Sn` 符号命名，`+` 表示正向、`-` 表示返程；时间支持整数、小数或精确分数字符串（如 `"13/2"`）。
 
-**评价口径。** 乘客等待或旅程时间以时间单位报告，开行侧报告指定时段的班次数。有限时窗按实际列出的发车计数，周期方案按时长乘发车频率计算名义班次数。两类指标分别报告，可通过班次限额或最长等待约束比较方案。示例均视可上车的乘客为能乘上班车，运行和步行时间由输入给定，延误只在单站题中按情景分析。
+## 本地开发、测试与构建
 
-## 运行和修改
-
-求解和生成离线交互页仅需 Python 3.8 或更新版本。在项目目录运行以下命令。
-
-```powershell
-python -m transfer_phase dispatch examples/dispatch.json
-python -m transfer_phase connection examples/connection.json
-python -m transfer_phase network examples/corridor.json
-python -m transfer_phase choice examples/choice.json
-python -m transfer_phase viewer docs/interactive.html
-```
-
-复制一个示例 JSON 后修改参数。时间既可写整数或小数，也可写为 `"13/2"` 这样的精确分数。四个求解命令都支持 `--json` 和 `--help`。JSON 结果里的时间和比例以精确分数字符串输出。下面的命令给走廊的第 3 股客流 `S2 的 B− → A−` 临时设置 3 分钟最长等待。
+### 1. Python 科学计算核心（推荐 Python 3.10–3.12）
 
 ```powershell
-python -m transfer_phase network examples/corridor.json --max-wait 3 3
+# 运行全部后端精确求解与规律验证单元测试
+py -3.12 -m unittest discover -s tests -v
+
+# 重新导出前端离线数据包（scenarios/benchmarks/bundles/web_catalog.json）
+py -3.12 -m transfer_phase.analysis.export_web_bundles
 ```
 
-Matplotlib 可生成走廊的间隔、班次与等待对照图，以及附例换乘链的旅程条形图。使用已安装 Matplotlib 的 Python 环境，或先运行 `python -m pip install matplotlib`。图表按输出后缀保存成 PNG、SVG 或 PDF。交互页中的表格提供对应的读数与时序。[走廊静态图](docs/figures/corridor.png) · [换乘链静态图](docs/figures/chain.png)
+### 2. Web 交互实验台（Node.js 20+）
 
 ```powershell
-python -m transfer_phase network examples/corridor.json --plot corridor.png --flow 3
-python -m transfer_phase plot examples/four_lines.json chain.png --trips 4
+cd web
+npm install
+
+# 启动开发服务器
+npm run dev
+
+# 运行 Python–TypeScript 数值一致性与回归测试
+npm test
+
+# 构建常规产物与离线单文件版（docs/app_dist/index.html）
+npm run build
+npm run build:singlefile
 ```
 
-## 附例与检验
+### 3. JSON 导出与导入格式
 
-原来的固定顺序换乘链仍可运行。它的四线示例把平均总等待从 14.73 降至 13.69 分钟。逐班换乘明细可输出为 CSV，`trace` 默认读取基线，使用 `--optimized` 跟踪求得的方案。[换乘链公式与精确求解](docs/model.md) · [原文件归档](LEGACY/)
+点击实验台右侧控制面板的「导出 JSON」会保存包含 `{ "scenario": ..., "draft": ... }` 的完整草稿包；点击「导入 JSON」同时兼容导出草稿包与 `scenarios/benchmarks/*.json` 原始场景文件（内置 2 MB 体积上限与站序/数值合法性校验，非法输入会提示原因而不破坏当前状态）。
+
+## 兼容旧版 CLI 命令
+
+原有四题命令行工具与换乘链追踪依然完整保留：
 
 ```powershell
-python -m transfer_phase demo
-python -m transfer_phase trace examples/four_lines.json --optimized --limit 4
-python -m unittest discover -s tests -v
+py -3.12 -m transfer_phase dispatch examples/dispatch.json
+py -3.12 -m transfer_phase connection examples/connection.json
+py -3.12 -m transfer_phase network examples/corridor.json
+py -3.12 -m transfer_phase choice examples/choice.json
+py -3.12 -m transfer_phase demo
 ```
-
-测试将求解结果与独立的逐班模拟或小规模穷举对照，覆盖分数时刻、恰好赶上、最长等待约束和班次限额。Python API 可从 `transfer_phase` 导入模型与求解函数，用各模型的 `from_dict` 读取与 JSON 相同的结构。

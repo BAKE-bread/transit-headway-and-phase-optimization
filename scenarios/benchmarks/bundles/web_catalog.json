@@ -4924,6 +4924,2167 @@
           }
         ]
       },
+      "optimal_by_curfew": {
+        "30.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 29.5,
+          "curfew": 30.0,
+          "curfew_slack": 0.5,
+          "reached_weight": 0.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.0,
+          "regime_label": "curfew_locked",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": false,
+              "margin": -3.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": false,
+              "margin": -1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -4.0
+            }
+          ]
+        },
+        "30.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 29.5,
+          "curfew": 30.5,
+          "curfew_slack": 1.0,
+          "reached_weight": 0.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.0,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": false,
+              "margin": -3.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": false,
+              "margin": -1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -4.0
+            }
+          ]
+        },
+        "31.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.016666666666667,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S8": 1.4833333333333334
+          },
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 31.0,
+          "curfew": 31.0,
+          "curfew_slack": 0.0,
+          "reached_weight": 95.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.22619048,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": false,
+              "margin": -1.5
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -2.5
+            }
+          ]
+        },
+        "31.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S5": 0.016666666666666666,
+            "S8": 1.4833333333333334
+          },
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 31.0,
+          "curfew": 31.5,
+          "curfew_slack": 0.5,
+          "reached_weight": 95.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.22619048,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": false,
+              "margin": -1.51666667
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -2.5
+            }
+          ]
+        },
+        "32.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 6.5,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 31.0,
+          "curfew": 32.0,
+          "curfew_slack": 1.0,
+          "reached_weight": 95.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.22619048,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": false,
+              "margin": -1.5
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -2.5
+            }
+          ]
+        },
+        "32.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 8.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 32.5,
+          "curfew": 32.5,
+          "curfew_slack": 0.0,
+          "reached_weight": 145.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.3452381,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -1.0
+            }
+          ]
+        },
+        "33.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 8.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {},
+          "terminal_arr_fwd": 29.5,
+          "terminal_arr_bwd": 32.5,
+          "curfew": 33.0,
+          "curfew_slack": 0.5,
+          "reached_weight": 145.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.3452381,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -4.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -8.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": false,
+              "margin": -1.0
+            }
+          ]
+        },
+        "33.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 33.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 33.5,
+          "curfew_slack": 0.0,
+          "reached_weight": 255.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.60714286,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": false,
+              "margin": -0.5
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -4.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "34.0": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 34.0,
+          "curfew_slack": 0.0,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "34.5": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 34.5,
+          "curfew_slack": 0.5,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "35.0": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 35.0,
+          "curfew_slack": 1.0,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "35.5": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 35.5,
+          "curfew_slack": 1.5,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "36.0": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 36.0,
+          "curfew_slack": 2.0,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "36.5": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 36.5,
+          "curfew_slack": 2.5,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "37.0": {
+          "dep_fwd": 9.5,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {},
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 34.0,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 37.0,
+          "curfew_slack": 3.0,
+          "reached_weight": 365.0,
+          "total_weight": 420.0,
+          "reach_rate": 0.86904762,
+          "regime_label": "catch_priority_subset",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.5
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": false,
+              "margin": -3.5
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "37.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 37.5,
+          "curfew_slack": 0.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "38.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 38.0,
+          "curfew_slack": 0.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "38.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 38.5,
+          "curfew_slack": 1.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "39.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 39.0,
+          "curfew_slack": 1.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "39.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 39.5,
+          "curfew_slack": 2.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "40.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 40.0,
+          "curfew_slack": 2.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "40.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 40.5,
+          "curfew_slack": 3.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "41.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 41.0,
+          "curfew_slack": 3.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "41.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 41.5,
+          "curfew_slack": 4.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "42.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 42.0,
+          "curfew_slack": 4.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "42.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 42.5,
+          "curfew_slack": 5.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "43.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 43.0,
+          "curfew_slack": 5.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "43.5": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 43.5,
+          "curfew_slack": 6.0,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        },
+        "44.0": {
+          "dep_fwd": 5.0,
+          "dep_bwd": 5.0,
+          "extra_holds_fwd": {
+            "S2": 4.0,
+            "S5": 0.5,
+            "S8": 3.5
+          },
+          "extra_holds_bwd": {
+            "S2": 1.0,
+            "S8": 3.0
+          },
+          "terminal_arr_fwd": 37.5,
+          "terminal_arr_bwd": 33.5,
+          "curfew": 44.0,
+          "curfew_slack": 6.5,
+          "reached_weight": 420.0,
+          "total_weight": 420.0,
+          "reach_rate": 1.0,
+          "regime_label": "catch_all",
+          "flows": [
+            {
+              "id": "F1",
+              "hub": "S2",
+              "from": "B+",
+              "to": "A+",
+              "weight": 65.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F2",
+              "hub": "S5",
+              "from": "C+",
+              "to": "A+",
+              "weight": 110.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F3",
+              "hub": "S8",
+              "from": "D+",
+              "to": "A+",
+              "weight": 55.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F4",
+              "hub": "S8",
+              "from": "D-",
+              "to": "A-",
+              "weight": 50.0,
+              "connected": true,
+              "margin": 0.0
+            },
+            {
+              "id": "F5",
+              "hub": "S5",
+              "from": "C-",
+              "to": "A-",
+              "weight": 95.0,
+              "connected": true,
+              "margin": 1.5
+            },
+            {
+              "id": "F6",
+              "hub": "S2",
+              "from": "B-",
+              "to": "A-",
+              "weight": 45.0,
+              "connected": true,
+              "margin": 0.0
+            }
+          ]
+        }
+      },
       "frontier": [
         {
           "x": 29.5,
@@ -5013,7 +7174,7 @@
       ],
       "frontier_axes": {
         "x": "维修天窗截止时刻 (min)",
-        "y": "末班可达客流 (人)"
+        "y": "末班可达人数"
       },
       "drivers": {
         "curfew_slack_ratio": 0.8125,
@@ -5581,7 +7742,7 @@
           "fleet": {
             "shared_pool": false,
             "evaluate_frontier": true,
-            "max_trains": 18
+            "max_trains": 22
           },
           "periodic_structure": {
             "cycle_headway": 60,
@@ -5731,6 +7892,12 @@
           52.5
         ],
         "max_local_gap": 7.5,
+        "overtake_counts": {
+          "S10": 0,
+          "S4": 0
+        },
+        "bidirectional": false,
+        "exp_turnback_extra": 0.0,
         "overtaking_occurred": false,
         "regime_label": "all_local",
         "fleet_independent": 14,
@@ -5756,37 +7923,94 @@
           "S14"
         ],
         "cycle_period": 20.0,
-        "k_express": 1,
+        "k_express": 2,
         "k_local": 2,
         "express_offset": 7.5,
         "local_overtake_dwell": {
-          "S4": 5.0
+          "S4": 5.0,
+          "S10": 5.0
         },
         "local_departures": [
           0.0,
           10.0
         ],
         "max_local_gap": 10.0,
+        "overtake_counts": {
+          "S10": 2,
+          "S4": 2
+        },
+        "bidirectional": false,
+        "exp_turnback_extra": 0.0,
         "overtaking_occurred": true,
-        "regime_label": "exp_loc_1_2",
-        "fleet_independent": 16,
-        "fleet_pooled": 16,
-        "fleet_active": 16,
-        "mean_generalized": 42.528375,
+        "regime_label": "exp_loc_1_1",
+        "fleet_independent": 21,
+        "fleet_pooled": 21,
+        "fleet_active": 21,
+        "mean_generalized": 38.14925,
         "groups": [
           {
             "name": "express_served",
             "share": 0.84,
-            "mean_wait": 4.21041667,
-            "mean_ride": 37.79107143,
-            "mean_generalized": 44.10669643
+            "mean_wait": 3.17083333,
+            "mean_ride": 33.26666667,
+            "mean_generalized": 38.02291667
           },
           {
             "name": "local_only",
             "share": 0.16,
-            "mean_wait": 5.390625,
-            "mean_ride": 26.15625,
-            "mean_generalized": 34.2421875
+            "mean_wait": 5.0,
+            "mean_ride": 31.3125,
+            "mean_generalized": 38.8125
+          }
+        ]
+      },
+      "optimal_bidirectional": {
+        "express_stops": [
+          "S0",
+          "S4",
+          "S7",
+          "S10",
+          "S14"
+        ],
+        "cycle_period": 20.0,
+        "k_express": 2,
+        "k_local": 2,
+        "express_offset": 7.5,
+        "local_overtake_dwell": {
+          "S4": 5.0,
+          "S10": 5.0
+        },
+        "local_departures": [
+          0.0,
+          10.0
+        ],
+        "max_local_gap": 10.0,
+        "overtake_counts": {
+          "S10": 2,
+          "S4": 2
+        },
+        "bidirectional": true,
+        "exp_turnback_extra": 5.0,
+        "overtaking_occurred": true,
+        "regime_label": "exp_loc_1_1",
+        "fleet_independent": 21,
+        "fleet_pooled": 21,
+        "fleet_active": 21,
+        "mean_generalized": 38.14925,
+        "groups": [
+          {
+            "name": "express_served",
+            "share": 0.84,
+            "mean_wait": 3.17083333,
+            "mean_ride": 33.26666667,
+            "mean_generalized": 38.02291667
+          },
+          {
+            "name": "local_only",
+            "share": 0.16,
+            "mean_wait": 5.0,
+            "mean_ride": 31.3125,
+            "mean_generalized": 38.8125
           }
         ]
       },
@@ -5802,19 +8026,24 @@
           "label": "14 列 (all_local)"
         },
         {
-          "x": 15,
-          "y": 43.61225,
-          "label": "15 列 (exp_loc_1_2)"
+          "x": 16,
+          "y": 43.28,
+          "label": "16 列 (all_local)"
         },
         {
-          "x": 16,
-          "y": 42.528375,
-          "label": "16 列 (exp_loc_1_2)"
+          "x": 18,
+          "y": 42.78,
+          "label": "18 列 (all_local)"
+        },
+        {
+          "x": 21,
+          "y": 38.14925,
+          "label": "21 列 (exp_loc_1_1)"
         }
       ],
       "frontier_axes": {
         "x": "总车底数 (列)",
-        "y": "平均广义时间 (min)"
+        "y": "人均综合耗时 (min)"
       },
       "drivers": {
         "long_od_share": 0.95,

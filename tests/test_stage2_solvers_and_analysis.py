@@ -107,14 +107,42 @@ class Stage2SolversTests(unittest.TestCase):
         self.assertGreaterEqual(res_free.best.catch_probability, res.best.catch_probability)
 
     def test_p7_express_local_overtaking_and_frontier(self) -> None:
+        from transfer_phase.solvers.p7_express_local import evaluate_p7_plan
+
         scen = OperatingScenario.from_file(BDIR / "p7_express_local.json")
-        res = optimize_p7(scen)
+        res = optimize_p7(scen, bidirectional=False)
         self.assertLess(res.best.mean_generalized, res.baseline.mean_generalized)
         self.assertGreater(res.best.k_express, 0)
         self.assertTrue(res.best.overtaking_occurred)
+        self.assertTrue(res.best.feasible)
+        self.assertLessEqual(res.best.max_local_gap, Fraction(12))
         for a, b in zip(res.fleet_frontier, res.fleet_frontier[1:]):
             self.assertLess(a.fleet.active_fleet, b.fleet.active_fleet)
             self.assertGreater(a.mean_generalized, b.mean_generalized)
+
+        # R01 regression: single-station overtake on even [0, 10] creates 15m > 12m gap at S5 & must be rejected
+        full_stops = scen.service_plan.patterns[0].stops
+        exp_stops = scen.service_plan.patterns[1].stops
+        bad = evaluate_p7_plan(
+            scen,
+            full_stops=full_stops,
+            express_stops=exp_stops,
+            cycle_period=Fraction(20),
+            k_express=1,
+            k_local=2,
+            express_offset=Fraction(15, 2),
+            local_extra_dwell={"S4": Fraction(5)},
+            local_departures=[Fraction(0), Fraction(10)],
+            bidirectional=True,
+        )
+        self.assertFalse(bad.feasible)
+        self.assertGreater(bad.max_local_gap, Fraction(12))
+
+        # Bidirectional mode must also find a strictly feasible dual-overtaking optimum
+        res_bi = optimize_p7(scen, bidirectional=True)
+        self.assertTrue(res_bi.best.feasible)
+        self.assertGreater(res_bi.best.k_express, 0)
+        self.assertTrue(res_bi.best.overtaking_occurred)
 
 
 class Stage2AnalysisEngineTests(unittest.TestCase):

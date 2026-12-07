@@ -64,7 +64,7 @@
       "cycle_candidates": [15, 20, 30, 60],
       "ratios": {"A(S0-S14)_loc": 8}
     },
-    "fleet": {"max_trains": 18, "shared_pool": false, "evaluate_frontier": true}
+    "fleet": {"max_trains": 22, "shared_pool": false, "evaluate_frontier": true}
   },
   "timetable": {
     "mode": "periodic",

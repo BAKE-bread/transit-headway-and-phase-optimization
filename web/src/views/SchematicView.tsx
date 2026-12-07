@@ -85,18 +85,24 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
     return map;
   }, [infra]);
 
-  // Pre-index all station arrival/departure passages for exact conservation queues
-  const stationPassages = useMemo(() => {
+  // Pre-index all station arrival/departure passages (both combined and per-direction for P5 directional platforms!)
+  const { stationPassages, stationPassagesByDir } = useMemo(() => {
     const map = new Map<string, { arr: number; dep: number }[]>();
+    const byDir = new Map<string, { arr: number; dep: number }[]>();
     for (const run of evalOut.trainRuns) {
       for (const p of run.points) {
         const list = map.get(p.station) ?? [];
         list.push({ arr: p.arrival, dep: p.departure });
         map.set(p.station, list);
+        const dk = `${p.station}|${run.direction}`;
+        const dList = byDir.get(dk) ?? [];
+        dList.push({ arr: p.arrival, dep: p.departure });
+        byDir.set(dk, dList);
       }
     }
     for (const list of map.values()) list.sort((a, b) => a.dep - b.dep);
-    return map;
+    for (const list of byDir.values()) list.sort((a, b) => a.dep - b.dep);
+    return { stationPassages: map, stationPassagesByDir: byDir };
   }, [evalOut.trainRuns]);
 
   const peakRateMax = useMemo(() => {
@@ -155,14 +161,28 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
     return out;
   }, [evalOut.trainRuns, simTime, coords]);
 
-  // Physically conserving waiting queue: strictly integrates arrivals since last departure; stops after P5 last train!
-  const stationQueue = (stId: string): { count: number; color: string; closed: boolean } => {
-    if (pt === "P5") {
-      const cutoff = evalOut.lastTrainCutoffByStation?.[stId];
-      if (cutoff !== undefined && simTime > cutoff + 0.1) {
-        return { count: 0, color: "#94a3b8", closed: true };
+  // P5 directional waiting queue: + upbound train ONLY clears + platform; - downbound train ONLY clears - platform!
+  const stationQueueP5Dir = (stId: string, dir: "+" | "-"): { count: number; color: string; closed: boolean } => {
+    const dirCutoff = dir === "+" ? evalOut.p5DirectionalCutoffs?.[stId]?.fwd : evalOut.p5DirectionalCutoffs?.[stId]?.bwd;
+    if (dirCutoff === undefined) return { count: 0, color: "#94a3b8", closed: true };
+    if (simTime > dirCutoff + 0.1) return { count: 0, color: "#94a3b8", closed: true };
+
+    const passages = stationPassagesByDir.get(`${stId}|${dir}`) ?? [];
+    for (const ps of passages) {
+      if (simTime >= ps.arr - 0.12 && simTime <= ps.dep + 0.08) {
+        return { count: 0, color: "#15803d", closed: false };
       }
     }
+    const elapsed = Math.max(0, simTime);
+    const refGap = Math.max(6, Math.min(14, dirCutoff * 0.65));
+    const clamped = Math.min(1.15, elapsed / refGap);
+    const count = clamped < 0.08 ? 0 : Math.max(1, Math.min(4, Math.round(clamped * 3.8)));
+    const color = clamped < 0.36 ? "#15803d" : clamped < 0.72 ? "#d97706" : "#b91c1c";
+    return { count, color, closed: false };
+  };
+
+  // Physically conserving waiting queue: strictly integrates arrivals since last departure; zero dots on zero-demand P1 stations (U02)!
+  const stationQueue = (stId: string): { count: number; color: string; closed: boolean } => {
     const passages = stationPassages.get(stId) ?? [];
     let lastDep = 0;
     let hasPrev = false;
@@ -180,17 +200,15 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
     const tFrom = hasPrev ? lastDep : Math.max(0, simTime - Math.min(simTime, evalOut.cycleOrHorizon));
 
     let pressure = 0;
-    const stBlocks = evalOut.demandBlocksByStation?.[stId];
-    if (stBlocks && stBlocks.length > 0) {
-      // Exact cumulative passenger integral since last train departed (monotonic conservation!)
+    if (evalOut.demandBlocksByStation) {
+      const stBlocks = evalOut.demandBlocksByStation[stId];
+      if (!stBlocks || stBlocks.length === 0) {
+        // Explicit station-demand model (P0/P1): zero boarding demand here -> strictly zero waiting dots (U02)
+        return { count: 0, color: "#15803d", closed: false };
+      }
       const pax = integrateArrivals(stBlocks, tFrom, simTime);
-      // Normalize against a comfortable peak-station 6-min batch
       const refBatch = maxStationRate * 4.8;
       pressure = pax / Math.max(1, refBatch);
-    } else if (evalOut.demandProfile && evalOut.demandProfile.length > 0) {
-      // Fallback for intermediate stations without explicit block (small proportional local flow)
-      const pax = integrateArrivals(evalOut.demandProfile, tFrom, simTime) * 0.18;
-      pressure = pax / Math.max(1, peakRateMax * 5.0);
     } else {
       const elapsed = Math.max(0, simTime - tFrom);
       const stRate = evalOut.stationDemandRates?.[stId] ?? 1.0;
@@ -249,6 +267,11 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
               末班车已收车 · 车站停止进站
             </span>
           )}
+          {pt === "P5" && (
+            <span className="rounded bg-[#eef5fa] px-2 py-0.5 text-[11px] font-medium text-[#1d5e8a]">
+              轨上=上行(+)候车 · 轨下=下行(-)候车
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#4b6158]">
           <span className="inline-flex items-center gap-1">
@@ -276,6 +299,7 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
           step={0.5}
           value={Math.min(maxT, simTime)}
           onPointerDown={onPauseForScrub}
+          onKeyDown={onPauseForScrub}
           onChange={(e) => onSeekTime(Number(e.target.value))}
           className="h-1.5 w-full cursor-pointer accent-[#124f40]"
         />
@@ -283,7 +307,7 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
+        className="h-auto w-full"
         role="img"
         aria-label="线路实时运行示意图"
       >
@@ -356,6 +380,7 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
           const isOv = st.roles.includes("overtaking");
           const isTerm = st.roles.includes("terminal");
           const isSingleCenter = infra.topology_type === "single_station" && st.id === "S1";
+          const hasExplicitDemand = Boolean(evalOut.demandBlocksByStation?.[st.id]?.length);
           const showLabel =
             isSingleCenter ||
             isTerm ||
@@ -363,12 +388,18 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
             isJunc ||
             isTb ||
             isOv ||
+            hasExplicitDemand ||
             (infra.topology_type !== "single_station" && idx % 2 === 0);
-          // Show waiting dots on EVERY labeled non-terminal station (and S0/S1), never on unlabeled ghosts
+          // For P0/P1, show waiting dots ONLY on stations with actual demand (U02); for P5, directional +/- platforms!
           const showDots =
-            isSingleCenter ||
-            (infra.topology_type !== "single_station" && showLabel && !st.roles.includes("exit") && idx < displayStations.length - 1);
-          const q = showDots ? stationQueue(st.id) : null;
+            pt === "P5"
+              ? showLabel
+              : evalOut.demandBlocksByStation
+                ? hasExplicitDemand
+                : isSingleCenter || (infra.topology_type !== "single_station" && showLabel && !st.roles.includes("exit") && idx < displayStations.length - 1);
+          const q = pt !== "P5" && showDots ? stationQueue(st.id) : null;
+          const qFwd = pt === "P5" && showDots ? stationQueueP5Dir(st.id, "+") : null;
+          const qBwd = pt === "P5" && showDots ? stationQueueP5Dir(st.id, "-") : null;
 
           // Y-branch upper arm keeps labels BELOW track so dots ABOVE track never overlap labels
           const labelY = isSingleCenter
@@ -438,6 +469,33 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
                       />
                     );
                   })}
+                </g>
+              )}
+              {/* P5 Directional Platform Queues: + upbound ABOVE track, - downbound BELOW label */}
+              {qFwd && qFwd.count > 0 && (
+                <g>
+                  {Array.from({ length: qFwd.count }).map((_, di) => (
+                    <circle
+                      key={`f-${di}`}
+                      cx={p.x - ((qFwd.count - 1) * 5.4) / 2 + di * 5.4}
+                      cy={p.y - 18}
+                      r={2.4}
+                      fill={qFwd.color}
+                    />
+                  ))}
+                </g>
+              )}
+              {qBwd && qBwd.count > 0 && (
+                <g>
+                  {Array.from({ length: qBwd.count }).map((_, di) => (
+                    <circle
+                      key={`b-${di}`}
+                      cx={(isHub ? p.x + 18 : p.x) - ((qBwd.count - 1) * 5.4) / 2 + di * 5.4}
+                      cy={p.y + (isHub ? 36 : 32)}
+                      r={2.4}
+                      fill={qBwd.color}
+                    />
+                  ))}
                 </g>
               )}
             </g>

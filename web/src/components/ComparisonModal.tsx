@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { X, Sparkles, ArrowRight } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
+import { formatClockTime } from "../evaluator/core";
 
 interface Props {
   scenario: OperatingScenario;
@@ -30,6 +31,11 @@ function buildDiffPoints(
     } else {
       pts.push("当前发车分布已接近最优高峰加密形态。");
     }
+    if (pt === "P0") {
+      pts.push(
+        "为何第 5 班在 07:42 而非对称的 07:41：07:40 起客流到达率从 8 激增至 18 人/分，将纯高峰段 07:42–07:45 压缩至 3m（而非 4m），可比 07:41 方案多省 4.0 人·分（总候车 1951.5 vs 1955.5）。",
+      );
+    }
     if (pt === "P1") {
       pts.push(`占用车底：当前 ${curOut.fleetActive} 列，最优 ${optOut.fleetActive} 列（始发端已按上游行车时间提前加车）。`);
     }
@@ -51,16 +57,23 @@ function buildDiffPoints(
     pts.push(`节拍周期：当前 ${cur.cyclePeriod}m，最优 ${opt.cyclePeriod}m；占用车底当前 ${curOut.fleetActive} 列，最优 ${optOut.fleetActive} 列。`);
     pts.push(`人均综合耗时：当前 ${curOut.primaryMetricValue.toFixed(2)}m，最优 ${optOut.primaryMetricValue.toFixed(2)}m。`);
   } else if (pt === "P5") {
-    pts.push(`上/下行末班发车：当前 ${cur.depFwd?.toFixed(1)}m / ${cur.depBwd?.toFixed(1)}m，最优 ${opt.depFwd?.toFixed(1)}m / ${opt.depBwd?.toFixed(1)}m。`);
-    pts.push(`末班可达人数：当前 ${curOut.primaryMetricValue.toFixed(0)} 人，最优 ${optOut.primaryMetricValue.toFixed(0)} 人。`);
+    const curfew = cur.curfew ?? 36;
+    pts.push(`当前维修天窗截止：${formatClockTime(curfew, 1380, true)}（应用最优方案将保持此天窗不变）。`);
+    pts.push(
+      `上/下行末班始发：当前 ${formatClockTime(cur.depFwd ?? 5, 1380, true)} / ${formatClockTime(cur.depBwd ?? 5, 1380, true)}，当前天窗最优 ${formatClockTime(opt.depFwd ?? 5, 1380, true)} / ${formatClockTime(opt.depBwd ?? 5, 1380, true)}。`,
+    );
+    pts.push(
+      `上/下行终到时刻：当前 ${formatClockTime(Number(curOut.extraMetrics.termArrFwd ?? 0), 1380, true)} / ${formatClockTime(Number(curOut.extraMetrics.termArrBwd ?? 0), 1380, true)}；末班可达人数当前 ${curOut.primaryMetricValue.toFixed(0)} 人，最优 ${optOut.primaryMetricValue.toFixed(0)} 人。`,
+    );
   } else if (pt === "P6") {
-    pts.push(`计划发车与等候上限：当前 (${cur.plannedPhase?.toFixed(2)}m, 等 ${cur.holdCap?.toFixed(2)}m)，最优 (${opt.plannedPhase?.toFixed(2)}m, 等 ${opt.holdCap?.toFixed(2)}m)。`);
+    pts.push(`计划发车与等候上限：当前 (+${cur.plannedPhase?.toFixed(2)}m, 等 ${cur.holdCap?.toFixed(2)}m)，最优 (+${opt.plannedPhase?.toFixed(2)}m, 等 ${opt.holdCap?.toFixed(2)}m)。`);
     pts.push(`换乘接上率：当前 ${((curOut.catchProbability ?? 0) * 100).toFixed(0)}%，最优 ${((optOut.catchProbability ?? 0) * 100).toFixed(0)}%。`);
   } else if (pt === "P7") {
-    const ovStr = Object.entries(opt.overtakeDwell ?? {})
-      .map(([k, v]) => `${k} 加停 ${v}m`)
-      .join("、") || "无越行加停";
-    pts.push(`快慢配比与待避：当前快 ${cur.kExpress} : 慢 ${cur.kLocal}，最优快 ${opt.kExpress} : 慢 ${opt.kLocal}（${ovStr}）。`);
+    const ovStr =
+      Object.entries(optOut.overtakeCounts ?? {})
+        .map(([k, cnt]) => (cnt > 0 ? `${k} 越行 ${cnt} 次` : `${k} 未越行`))
+        .join("、") || "无越行加停";
+    pts.push(`快慢配比与越行：当前快 ${cur.kExpress} : 慢 ${cur.kLocal}，最优快 ${opt.kExpress} : 慢 ${opt.kLocal}（${ovStr}）。`);
     pts.push(`人均综合耗时：当前 ${curOut.primaryMetricValue.toFixed(2)}m，最优 ${optOut.primaryMetricValue.toFixed(2)}m。`);
   }
 
@@ -77,14 +90,68 @@ export const ComparisonModal: React.FC<Props> = ({
   onOpenAnalysis,
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const points = buildDiffPoints(scenario, draft, optimalDraft, evalOut, optimalOut);
+  const unit = scenario.meta.problem_type === "P0" ? "班" : "列";
+  const fleetLabel = scenario.meta.problem_type === "P0" ? "班次" : "车底";
+
+  // Accessible Escape close, initial focus, focus trap, and focus restoration (U10)
+  useEffect(() => {
+    const prevFocus = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus();
+    };
+  }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4" role="dialog" aria-modal="true" aria-label="方案对比">
-      <div className="w-full max-w-lg rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="compare-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} className="w-full max-w-lg rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-base font-bold text-[#172822]">当前方案与最优方案对比</h3>
-          <button type="button" onClick={onClose} aria-label="关闭" className="rounded p-1 text-[#4b6158] hover:bg-[#f4f6f4]">
+          <h3 id="compare-modal-title" className="text-base font-bold text-[#172822]">
+            当前方案与最优方案对比
+          </h3>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            onClick={onClose}
+            aria-label="关闭"
+            className="rounded p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -93,12 +160,16 @@ export const ComparisonModal: React.FC<Props> = ({
           <div>
             <div className="text-[#4b6158]">当前方案（{evalOut.primaryMetricLabel}）</div>
             <div className="mt-0.5 text-lg font-bold text-[#172822]">{evalOut.primaryMetricValue.toFixed(2)}</div>
-            <div className="text-[#4b6158]">车底 {evalOut.fleetActive} 列 · {evalOut.feasible ? "可行" : "有冲突"}</div>
+            <div className="text-[#4b6158]">
+              {fleetLabel} {evalOut.fleetActive} {unit} · {evalOut.feasible ? "可行" : "有冲突"}
+            </div>
           </div>
           <div className="border-l border-[#dce6e0] pl-3">
             <div className="text-[#124f40]">参考最优</div>
             <div className="mt-0.5 text-lg font-bold text-[#124f40]">{optimalOut.primaryMetricValue.toFixed(2)}</div>
-            <div className="text-[#4b6158]">车底 {optimalOut.fleetActive} 列 · 可行</div>
+            <div className="text-[#4b6158]">
+              {fleetLabel} {optimalOut.fleetActive} {unit} · {optimalOut.feasible ? "可行" : "超约束"}
+            </div>
           </div>
         </div>
 

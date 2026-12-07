@@ -186,7 +186,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, onApplyPa
         formatter: (p: any) => {
           const [xi, yi, ri] = p.value;
           const rg = regimes[ri];
-          return `${labelOf(axX.name)} = ${axX.values[xi]}<br/>${labelOf(axY.name)} = ${axY.values[yi]}<br/>最优策略：<b>${REGIME_META[rg]?.label ?? rg}</b><br/>点击载入该区典型参数`;
+          return `${labelOf(axX.name)} = ${axX.values[xi]}<br/>${labelOf(axY.name)} = ${axY.values[yi]}<br/>该工况最优策略：<b>${REGIME_META[rg]?.label ?? rg}</b><br/>点击将此策略的代表控制参数应用到当前场景（场景客流保持不变）`;
         },
       },
       xAxis: {
@@ -306,7 +306,9 @@ export const RegimeAndRulesView: React.FC<Props> = ({ bundle, evalOut, onApplyPa
                   </span>
                 )}
               </div>
-              <p className="mb-2 text-xs text-[#4b6158]">点击任一色块，右侧同步载入该分区典型参数并高亮下方规则。</p>
+              <p className="mb-2 text-xs text-[#4b6158]">
+                点击色块可将对应策略的代表控制参数套用到当前场景（当前场景客流不变），并高亮下方规则。
+              </p>
               <div ref={regimeRef} className="h-72 w-full" />
             </div>
 

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { bridge, WEB_CATALOG } from "../bridge/client";
-import { defaultDraftFromBundle } from "../evaluator/core";
+import { defaultDraftFromBundle, validateImportedPayload } from "../evaluator/core";
 import type { DraftControls, EvalOutput, OperatingScenario, ScenarioBundle } from "../evaluator/types";
 
 const STORAGE_KEY = "transit_opt_personal_bests_v3";
@@ -19,6 +19,14 @@ function savePersonalBests(rec: Record<string, number>): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rec));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  } catch {
+    return false;
   }
 }
 
@@ -49,8 +57,8 @@ function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
   if (pt === "P7" && (base.kExpress ?? 0) === 0) {
     const opt = defaultDraftFromBundle(scen, bundle.optimal);
     if ((opt.kExpress ?? 0) > 0) {
-      const T = opt.cyclePeriod ?? 60;
-      for (const delta of [2, -2, 1.5, -1.5, 1]) {
+      const T = opt.cyclePeriod ?? 20;
+      for (const delta of [1.5, -1.5, 1, -1, 0.5]) {
         const cand: DraftControls = {
           ...opt,
           expressOffset: (((opt.expressOffset ?? 0) + delta) % T + T) % T,
@@ -63,23 +71,75 @@ function buildInitialDraft(bundle: ScenarioBundle): DraftControls {
   return base;
 }
 
-/** Re-evaluate reference optimal under active Overlay B / sharedPool flags so distance-to-optimal stays exact. */
-function evalOptimalUnderToggles(
+function chooseValidTab(
+  pt: string,
+  prevPt: string,
+  curTab: AppState["activeTab"],
+): AppState["activeTab"] {
+  const supportsOverview = pt !== "P6";
+  const supports3D = ["P2", "P4", "P5"].includes(pt);
+  const supportsClock = ["P2", "P3", "P4", "P6", "P7"].includes(pt);
+  let nextTab = curTab;
+  if (pt === "P6" && (curTab === "overview" || curTab === "cube3d")) nextTab = "clockStrip";
+  else if (curTab === "overview" && !supportsOverview) nextTab = "clockStrip";
+  else if (curTab === "cube3d" && !supports3D) nextTab = supportsOverview ? "overview" : "clockStrip";
+  else if (curTab === "clockStrip" && !supportsClock) nextTab = "overview";
+  else if (pt !== "P6" && prevPt === "P6" && curTab === "clockStrip") nextTab = "overview";
+  return nextTab;
+}
+
+/** Resolve reference optimal draft & output matching active toggles, P5 curfew (R02), and P7 uni/bi mode. */
+function resolveReferenceOptimal(
+  scenarioId: string,
+  isCustom: boolean,
   scenario: OperatingScenario,
-  baseOptDraft: DraftControls,
+  fallbackOptDraft: DraftControls,
   curDraft: DraftControls,
-): EvalOutput {
+): { draft: DraftControls; output: EvalOutput } {
+  const pt = scenario.meta.problem_type;
+  let refDraft = fallbackOptDraft;
+
+  if (!isCustom && WEB_CATALOG.scenarios[scenarioId]) {
+    const b = WEB_CATALOG.scenarios[scenarioId];
+    if (pt === "P5" && b.optimal_by_curfew && curDraft.curfew !== undefined) {
+      const ck = (Math.round(curDraft.curfew * 2) / 2).toFixed(1);
+      const matched = b.optimal_by_curfew[ck];
+      if (matched) {
+        refDraft = { ...defaultDraftFromBundle(scenario, matched), curfew: curDraft.curfew };
+      } else {
+        refDraft = { ...defaultDraftFromBundle(scenario, b.optimal), curfew: curDraft.curfew };
+      }
+    } else if (pt === "P7") {
+      const src = curDraft.p7Bidirectional && b.optimal_bidirectional ? b.optimal_bidirectional : b.optimal;
+      refDraft = {
+        ...defaultDraftFromBundle(scenario, src),
+        p7Bidirectional: Boolean(curDraft.p7Bidirectional),
+        fleetMaxOverride: curDraft.fleetMaxOverride,
+        maxTphLimit: curDraft.maxTphLimit,
+      };
+    } else if (pt === "P4") {
+      refDraft = {
+        ...defaultDraftFromBundle(scenario, b.optimal),
+        fleetMaxOverride: curDraft.fleetMaxOverride,
+        maxTphLimit: curDraft.maxTphLimit,
+      };
+    }
+  }
+
   const synced: DraftControls = {
-    ...baseOptDraft,
+    ...refDraft,
     arrivalMode: curDraft.arrivalMode,
     allowBranchTransfer: curDraft.allowBranchTransfer,
     sharedPool: curDraft.sharedPool,
+    ...(pt === "P5" && curDraft.curfew !== undefined ? { curfew: curDraft.curfew } : {}),
   };
-  return bridge.evalSync(scenario, synced);
+  return { draft: synced, output: bridge.evalSync(scenario, synced) };
 }
 
 interface AppState {
   scenarioId: string;
+  isCustomScenario: boolean;
+  importError: string | null;
   scenario: OperatingScenario;
   draft: DraftControls;
   baselineDraft: DraftControls;
@@ -99,6 +159,7 @@ interface AppState {
 
   selectScenario: (id: string) => void;
   updateDraft: (patch: Partial<DraftControls>, recordHistory?: boolean) => void;
+  commitHistorySnapshot: (prevDraft: DraftControls) => void;
   undoDraft: () => void;
   applyOptimal: () => void;
   applyOptimalForCurrentHeadway: () => void;
@@ -106,7 +167,8 @@ interface AppState {
   pinSnapshot: () => void;
   clearSnapshot: () => void;
   clearPersonalBests: () => void;
-  importScenarioJson: (raw: OperatingScenario) => void;
+  importScenarioJson: (raw: unknown) => { ok: boolean; error?: string };
+  clearImportError: () => void;
   setActiveTab: (tab: AppState["activeTab"]) => void;
   setSimTime: (t: number) => void;
   togglePlaying: () => void;
@@ -144,6 +206,8 @@ function updateBestRecord(
 
 export const useAppStore = create<AppState>((set, get) => ({
   scenarioId: initialId,
+  isCustomScenario: false,
+  importError: null,
   scenario: initBundle.scenario,
   draft: initDraft,
   baselineDraft: initBaseDraft,
@@ -156,7 +220,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   personalBests: loadPersonalBests(),
   activeTab: "overview",
   simTime: 0,
-  playing: true,
+  playing: !prefersReducedMotion(),
   speed: 6,
   showCompareModal: false,
   selectedRuleId: null,
@@ -170,19 +234,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const baseOut = bridge.evalSync(b.scenario, dBase);
     const optOut = bridge.evalSync(b.scenario, dOpt);
     const pt = b.scenario.meta.problem_type;
-    const curTab = get().activeTab;
-    const supportsOverview = pt !== "P6";
-    const supports3D = ["P2", "P4", "P5"].includes(pt);
-    const supportsClock = ["P2", "P3", "P4", "P6", "P7"].includes(pt);
-    let nextTab = curTab;
-    if (pt === "P6" && (curTab === "overview" || curTab === "cube3d")) nextTab = "clockStrip";
-    else if (curTab === "overview" && !supportsOverview) nextTab = "clockStrip";
-    else if (curTab === "cube3d" && !supports3D) nextTab = supportsOverview ? "overview" : "clockStrip";
-    else if (curTab === "clockStrip" && !supportsClock) nextTab = "overview";
-    else if (pt !== "P6" && get().scenario.meta.problem_type === "P6" && curTab === "clockStrip") nextTab = "overview";
+    const nextTab = chooseValidTab(pt, get().scenario.meta.problem_type, get().activeTab);
 
     set({
       scenarioId: id,
+      isCustomScenario: false,
+      importError: null,
       scenario: b.scenario,
       draft: dStart,
       baselineDraft: dBase,
@@ -203,21 +260,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     const st = get();
     const nextDraft: DraftControls = { ...st.draft, ...patch };
     const out = bridge.evalSync(st.scenario, nextDraft);
-    const togglesChanged =
+    const refChanged =
       nextDraft.arrivalMode !== st.draft.arrivalMode ||
       nextDraft.allowBranchTransfer !== st.draft.allowBranchTransfer ||
-      nextDraft.sharedPool !== st.draft.sharedPool;
-    const nextOptOut = togglesChanged
-      ? evalOptimalUnderToggles(st.scenario, st.optimalDraft, nextDraft)
-      : st.optimalOutput;
+      nextDraft.sharedPool !== st.draft.sharedPool ||
+      nextDraft.curfew !== st.draft.curfew ||
+      nextDraft.p7Bidirectional !== st.draft.p7Bidirectional ||
+      nextDraft.fleetMaxOverride !== st.draft.fleetMaxOverride ||
+      nextDraft.maxTphLimit !== st.draft.maxTphLimit;
+    const ref = refChanged
+      ? resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, nextDraft)
+      : { draft: st.optimalDraft, output: st.optimalOutput };
     const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
     set({
       draft: nextDraft,
       history: recordHistory ? [...st.history.slice(-24), st.draft] : st.history,
       evalOutput: out,
-      optimalOutput: nextOptOut,
+      optimalDraft: ref.draft,
+      optimalOutput: ref.output,
       personalBests: nextBests,
     });
+  },
+
+  commitHistorySnapshot: (prevDraft) => {
+    const st = get();
+    set({ history: [...st.history.slice(-24), prevDraft] });
   },
 
   undoDraft: () => {
@@ -225,27 +292,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (st.history.length === 0) return;
     const prev = st.history[st.history.length - 1];
     const out = bridge.evalSync(st.scenario, prev);
-    const nextOptOut = evalOptimalUnderToggles(st.scenario, st.optimalDraft, prev);
-    set({ draft: prev, history: st.history.slice(0, -1), evalOutput: out, optimalOutput: nextOptOut });
+    const ref = resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, prev);
+    set({
+      draft: prev,
+      history: st.history.slice(0, -1),
+      evalOutput: out,
+      optimalDraft: ref.draft,
+      optimalOutput: ref.output,
+    });
   },
 
   applyOptimal: () => {
     const st = get();
-    const b = bridge.loadBundle(st.scenarioId);
-    const dOpt: DraftControls = {
-      ...defaultDraftFromBundle(st.scenario, b.optimal),
-      arrivalMode: st.draft.arrivalMode,
-      allowBranchTransfer: st.draft.allowBranchTransfer,
-      sharedPool: st.draft.sharedPool,
-    };
-    const out = bridge.evalSync(st.scenario, dOpt);
-    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out);
-    set({ draft: dOpt, history: [...st.history.slice(-24), st.draft], evalOutput: out, optimalOutput: out, personalBests: nextBests });
+    const ref = resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, st.draft);
+    const nextBests = updateBestRecord(st.personalBests, st.scenarioId, ref.output);
+    set({
+      draft: ref.draft,
+      history: [...st.history.slice(-24), st.draft],
+      evalOutput: ref.output,
+      optimalDraft: ref.draft,
+      optimalOutput: ref.output,
+      personalBests: nextBests,
+    });
   },
 
   applyOptimalForCurrentHeadway: () => {
     const st = get();
-    const b = bridge.loadBundle(st.scenarioId);
+    if (st.isCustomScenario || !WEB_CATALOG.scenarios[st.scenarioId]) {
+      get().applyOptimal();
+      return;
+    }
+    const b = WEB_CATALOG.scenarios[st.scenarioId];
     const hKey = String(st.draft.mainHeadway ?? 10);
     const targetSrc = b.optimal_by_headway?.[hKey] ?? b.optimal;
     const dOpt: DraftControls = {
@@ -261,11 +338,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applyBaseline: () => {
     const st = get();
-    const b = bridge.loadBundle(st.scenarioId);
-    const dInit = buildInitialDraft(b);
+    const dInit =
+      !st.isCustomScenario && WEB_CATALOG.scenarios[st.scenarioId]
+        ? buildInitialDraft(WEB_CATALOG.scenarios[st.scenarioId])
+        : st.baselineDraft;
     const out = bridge.evalSync(st.scenario, dInit);
-    const nextOptOut = evalOptimalUnderToggles(st.scenario, st.optimalDraft, dInit);
-    set({ draft: dInit, history: [...st.history.slice(-24), st.draft], evalOutput: out, optimalOutput: nextOptOut });
+    const ref = resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, dInit);
+    set({
+      draft: dInit,
+      history: [...st.history.slice(-24), st.draft],
+      evalOutput: out,
+      optimalDraft: ref.draft,
+      optimalOutput: ref.output,
+    });
   },
 
   pinSnapshot: () => {
@@ -281,22 +366,45 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   importScenarioJson: (raw) => {
-    const dBase = defaultDraftFromBundle(raw, raw.optimization.baseline ?? {});
-    const out = bridge.evalSync(raw, dBase);
-    set({
-      scenarioId: raw.meta.id,
-      scenario: raw,
-      draft: dBase,
-      baselineDraft: dBase,
-      optimalDraft: dBase,
-      history: [],
-      evalOutput: out,
-      baselineOutput: out,
-      optimalOutput: out,
-      snapshot: null,
-      simTime: 0,
-    });
+    const validated = validateImportedPayload(raw);
+    if (!validated.ok) {
+      set({ importError: validated.error });
+      return { ok: false, error: validated.error };
+    }
+    const scen = validated.scenario;
+    const dBase = defaultDraftFromBundle(scen, scen.optimization.baseline ?? {});
+    const dStart: DraftControls = validated.draft ? { ...dBase, ...validated.draft } : dBase;
+    try {
+      const out = bridge.evalSync(scen, dStart);
+      const baseOut = bridge.evalSync(scen, dBase);
+      const nextTab = chooseValidTab(scen.meta.problem_type, get().scenario.meta.problem_type, get().activeTab);
+      set({
+        scenarioId: scen.meta.id,
+        isCustomScenario: true,
+        importError: null,
+        scenario: scen,
+        draft: dStart,
+        baselineDraft: dBase,
+        optimalDraft: dStart,
+        history: [],
+        evalOutput: out,
+        baselineOutput: baseOut,
+        optimalOutput: out,
+        snapshot: null,
+        simTime: 0,
+        activeTab: nextTab,
+        showCompareModal: false,
+        selectedRuleId: null,
+      });
+      return { ok: true };
+    } catch (e) {
+      const msg = `场景评估失败：${e instanceof Error ? e.message : "数据结构不完整"}`;
+      set({ importError: msg });
+      return { ok: false, error: msg };
+    }
   },
+
+  clearImportError: () => set({ importError: null }),
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSimTime: (t) => set({ simTime: t }),

@@ -3,18 +3,27 @@ import { HelpCircle } from "lucide-react";
 import type { DraftControls, EvalOutput, HeadwayStripSegment, OperatingScenario } from "../evaluator/types";
 import { parseTime, posMod } from "../evaluator/core";
 import { CLASS_STYLE } from "./SchematicView";
+import { P6HubSchematic } from "./P6HubSchematic";
 
 interface Props {
   scenario: OperatingScenario;
   draft: DraftControls;
   evalOut: EvalOutput;
+  simTime: number;
+  playing: boolean;
+  onTogglePlaying: () => void;
+  onSeekTime: (t: number) => void;
+  onPauseForScrub: () => void;
   onDraftChange: (patch: Partial<DraftControls>, record?: boolean) => void;
+  onCommitHistory?: (prevDraft: DraftControls) => void;
 }
 
 interface DialDragState {
   axis: "primary" | "secondary";
   startMin: number;
   baseVal: number;
+  draftBefore: DraftControls;
+  changed: boolean;
 }
 
 function polarToXY(cx: number, cy: number, r: number, minute: number, T: number): { x: number; y: number } {
@@ -64,10 +73,22 @@ const HeadwayStripBar: React.FC<{ title: string; strip: HeadwayStripSegment[]; c
   );
 };
 
-export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, onDraftChange }) => {
+export const ClockAndStripView: React.FC<Props> = ({
+  scenario,
+  draft,
+  evalOut,
+  simTime,
+  playing,
+  onTogglePlaying,
+  onSeekTime,
+  onPauseForScrub,
+  onDraftChange,
+  onCommitHistory,
+}) => {
   const dialRef = useRef<SVGSVGElement | null>(null);
   const [dragState, setDragState] = useState<DialDragState | null>(null);
   const [showCvTip, setShowCvTip] = useState(false);
+  const [p6ActiveIdx, setP6ActiveIdx] = useState(3);
 
   const pt = scenario.meta.problem_type;
   const T = Math.max(1, evalOut.cycleOrHorizon);
@@ -82,6 +103,18 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
     const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
+
+  const p3LayMax = useMemo(() => {
+    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.kShort]);
+
+  const p4LayMax = useMemo(() => {
+    const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
+    const trips = b2Pat ? Math.max(1, draft.p4PatternTrips?.[b2Pat.id] ?? 1) : 1;
+    const hEff = (draft.cyclePeriod ?? 20) / trips;
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.p4PatternTrips, scenario.service_plan.patterns]);
 
   const p6PhaseBounds = useMemo(() => {
     const raw = (scenario.timetable.perturbation?.phases as (number | string)[] | undefined) ?? [1.5, 3];
@@ -118,7 +151,7 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
     e.stopPropagation();
     dialRef.current?.setPointerCapture(e.pointerId);
     const startMin = pointerMinute(e.clientX, e.clientY);
-    setDragState({ axis, startMin, baseVal });
+    setDragState({ axis, startMin, baseVal, draftBefore: draft, changed: false });
   };
 
   const handleDialMove = (e: React.PointerEvent) => {
@@ -150,15 +183,29 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
       if (dragState.axis === "primary") {
         onDraftChange({ offsetShort: snapQ(posMod(dragState.baseVal + delta, T)) }, false);
       } else {
-        const clamped = Math.max(2.5, Math.min(12, snapH(dragState.baseVal + delta)));
+        const clamped = Math.max(2.5, Math.min(p3LayMax, snapH(dragState.baseVal + delta)));
         onDraftChange({ layoverShortEnd: clamped }, false);
       }
     } else if (pt === "P7") {
       onDraftChange({ expressOffset: snapH(posMod(dragState.baseVal + delta, T)) }, false);
     } else if (pt === "P4") {
-      const clamped = Math.max(2.5, Math.min(15, snapH(dragState.baseVal + delta)));
+      const clamped = Math.max(2.5, Math.min(p4LayMax, snapH(dragState.baseVal + delta)));
       onDraftChange({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: clamped } }, false);
     }
+    if (!dragState.changed && Math.abs(delta) > 0.05) {
+      setDragState((prev) => (prev ? { ...prev, changed: true } : null));
+    }
+  };
+
+  const endDialDrag = (cancelled = false) => {
+    if (dragState) {
+      if (cancelled) {
+        onDraftChange(dragState.draftBefore, false);
+      } else if (dragState.changed && onCommitHistory) {
+        onCommitHistory(dragState.draftBefore);
+      }
+    }
+    setDragState(null);
   };
 
   const fleetLoad = evalOut.turnaroundTime && evalOut.cycleOrHorizon > 0 ? evalOut.turnaroundTime / evalOut.cycleOrHorizon : null;
@@ -204,6 +251,7 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
       };
     }
     if (pt === "P3") {
+      if ((draft.kShort ?? 0) <= 0) return { primary: null, secondary: null };
       return {
         primary: {
           min: draft.offsetShort ?? 0,
@@ -212,15 +260,13 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
           color: "#1d5e8a",
           shortLabel: `小交路错位 ${(draft.offsetShort ?? 0).toFixed(1)}m`,
         },
-        secondary: (draft.kShort ?? 0) > 0
-          ? {
-              min: posMod(draft.layoverShortEnd ?? 4, T),
-              baseVal: draft.layoverShortEnd ?? 4,
-              r: RInner,
-              color: "#b45309",
-              shortLabel: `小交路折返 ${(draft.layoverShortEnd ?? 4).toFixed(1)}m`,
-            }
-          : null,
+        secondary: {
+          min: posMod(draft.layoverShortEnd ?? 4, T),
+          baseVal: draft.layoverShortEnd ?? 4,
+          r: RInner,
+          color: "#b45309",
+          shortLabel: `小交路折返 ${(draft.layoverShortEnd ?? 4).toFixed(1)}m`,
+        },
       };
     }
     if (pt === "P7") {
@@ -244,81 +290,29 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
       : pt === "P6"
         ? "拖外圈蓝点调 B 线计划发车，拖中圈橙点调等车窗口（绿点=赶上本班，红点=错过等下班）"
         : pt === "P3"
-          ? "外圈蓝点调小交路错位，内圈橙点调小交路折返停留"
+          ? (draft.kShort ?? 0) > 0
+            ? "外圈蓝点调小交路错位，内圈橙点调小交路折返停留"
+            : "当前未开行小交路（在右侧增加小交路班次后可拖动相位）"
           : pt === "P7"
             ? "拖动橙色手柄调整快车始发时刻"
             : "圆周一圈为一个发车周期，详细相位请在运行图拖动各交路圆点";
 
-  // P6 scenario parameters for visual diagram
-  const p6Onboard = parseTime(scenario.demand.onboard_and_downstream?.onboard_passengers, 180);
-  const p6DownRate = parseTime(scenario.demand.onboard_and_downstream?.downstream_arrival_rate, 12);
-  const p6Rec = parseTime(scenario.demand.onboard_and_downstream?.recovery_budget, 1);
-  const p6TransferPax = parseTime(scenario.demand.transfer_flows?.[0]?.weight, 45);
-  const p6Walk = parseTime(scenario.timetable.perturbation?.walk, 1.5);
-
   return (
     <div className="space-y-4">
-      {/* P6 Physical Transfer-Holding Context Schematic (eliminates newcomer confusion!) */}
+      {/* P6 Visual-First Live T-Junction Hub Replay (consistent with SchematicView.tsx) */}
       {pt === "P6" && (
-        <div className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-[#172822]">换乘站现场情景示意（S1 枢纽）</h3>
-            <span className="text-xs text-[#4b6158]">
-              A 车图定 0.0m 到达（可能晚点 1–7m） · 步行 {p6Walk}m · B 线固定每 {T}m 一班
-            </span>
-          </div>
-          <svg viewBox="0 0 820 118" className="h-auto w-full select-none" role="img" aria-label="晚点等车现场示意图">
-            {/* Feeder Line A arriving from left */}
-            <line x1={26} y1={52} x2={220} y2={52} stroke="#1d5e8a" strokeWidth={4} strokeDasharray="7 4" />
-            <rect x={44} y={36} width={118} height={32} rx={6} fill="#eef5fa" stroke="#1d5e8a" strokeWidth={1.5} />
-            <text x={103} y={50} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="#1d5e8a">
-              换入车 A（{p6TransferPax}人）
-            </text>
-            <text x={103} y={63} textAnchor="middle" fontSize={9.5} fill="#4b6158">
-              图定 0m，可能晚点
-            </text>
-
-            {/* Walk corridor arrow */}
-            <line x1={174} y1={52} x2={288} y2={52} stroke="#4b6158" strokeWidth={2} strokeDasharray="3 3" />
-            <polygon points="288,47 298,52 288,57" fill="#4b6158" />
-            <rect x={202} y={24} width={66} height={18} rx={4} fill="#f4f6f4" />
-            <text x={235} y={36} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#4b6158">
-              步行 {p6Walk}m
-            </text>
-
-            {/* Holding Station S1 & Train B */}
-            <rect x={302} y={22} width={218} height={62} rx={8} fill="#e9f2ec" stroke="#124f40" strokeWidth={2} />
-            <text x={411} y={40} textAnchor="middle" fontSize={11} fontWeight={700} fill="#124f40">
-              S1 站台 · 接驳车 B（车上 {p6Onboard} 人）
-            </text>
-            <text x={411} y={56} textAnchor="middle" fontSize={10} fill="#2f453c">
-              计划 {(draft.plannedPhase ?? 1.5).toFixed(2)}m 发车，最多多等 {(draft.holdCap ?? 0).toFixed(2)}m
-            </text>
-            <text x={411} y={72} textAnchor="middle" fontSize={9.5} fill="#b45309">
-              每多等 1m：车上 {p6Onboard} 人全部晚 1m
-            </text>
-
-            {/* Downstream Line B */}
-            <line x1={520} y1={52} x2={792} y2={52} stroke="#124f40" strokeWidth={4} />
-            {[605, 690, 770].map((sx, idx) => (
-              <g key={sx}>
-                <circle cx={sx} cy={52} r={5} fill="#ffffff" stroke="#124f40" strokeWidth={2} />
-                <text x={sx} y={71} textAnchor="middle" fontSize={9.5} fill="#4b6158">
-                  下游 S{idx + 2}
-                </text>
-              </g>
-            ))}
-            <rect x={548} y={14} width={238} height={24} rx={5} fill="#fef3c7" stroke="#d97706" strokeWidth={1} />
-            <text x={667} y={29.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#92400e">
-              区间可追回 {p6Rec}m；超限时下游每分 {p6DownRate} 人连带多等
-            </text>
-
-            {/* Bottom clarifying line */}
-            <text x={26} y={106} fontSize={10} fill="#4b6158">
-              说明：错过本次 B 车后，换乘客流须等下一班（再等约 3–9 分钟）；权衡目标是让「换乘等待 + 车上延误 + 下游连带」总代价最小。
-            </text>
-          </svg>
-        </div>
+        <P6HubSchematic
+          scenario={scenario}
+          draft={draft}
+          evalOut={evalOut}
+          activeScenarioIdx={p6ActiveIdx}
+          onSelectScenario={setP6ActiveIdx}
+          simTime={simTime}
+          playing={playing}
+          onTogglePlaying={onTogglePlaying}
+          onSeekTime={onSeekTime}
+          onPauseForScrub={onPauseForScrub}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -338,10 +332,10 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
             <svg
               ref={dialRef}
               viewBox="0 0 280 280"
-              className="h-60 w-60 shrink-0 select-none touch-none"
+              className={`h-60 w-60 shrink-0 touch-none ${dragState ? "select-none" : ""}`}
               onPointerMove={handleDialMove}
-              onPointerUp={() => setDragState(null)}
-              onPointerCancel={() => setDragState(null)}
+              onPointerUp={() => endDialDrag(false)}
+              onPointerCancel={() => endDialDrag(true)}
             >
               <circle cx={cx} cy={cy} r={R} fill="#f7faf8" stroke="#124f40" strokeWidth={2} />
               <circle cx={cx} cy={cy} r={pt === "P6" ? RMid : RInner} fill="none" stroke="#c8d9d0" strokeWidth={1.3} strokeDasharray="4 3" />
@@ -377,15 +371,23 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
                 );
               })}
 
-              {/* P6 delay scenario arrival dots */}
+              {/* P6 delay scenario arrival dots (clickable to replay in hub schematic!) */}
               {pt === "P6" &&
                 p6Scenarios.map((sc) => {
                   const pos = polarToXY(cx, cy, 52, sc.ready, T);
                   const col = sc.caught ? "#15803d" : "#b91c1c";
+                  const isSel = sc.idx === p6ActiveIdx;
                   return (
-                    <g key={sc.id}>
-                      <line x1={cx} y1={cy} x2={pos.x} y2={pos.y} stroke={col} strokeWidth={1.1} opacity={0.3} />
-                      <circle cx={pos.x} cy={pos.y} r={4.8} fill={col} stroke="#ffffff" strokeWidth={1.3} />
+                    <g
+                      key={sc.id}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        setP6ActiveIdx(sc.idx);
+                        onSeekTime(0);
+                      }}
+                    >
+                      <line x1={cx} y1={cy} x2={pos.x} y2={pos.y} stroke={col} strokeWidth={isSel ? 2.2 : 1.1} opacity={isSel ? 0.75 : 0.3} />
+                      <circle cx={pos.x} cy={pos.y} r={isSel ? 6.5 : 4.8} fill={col} stroke="#ffffff" strokeWidth={isSel ? 2 : 1.3} />
                       <text x={pos.x} y={pos.y - 8} textAnchor="middle" fontSize={8.5} fontWeight={700} fill={col}>
                         {sc.delay === 0 ? "准点" : `+${sc.delay}m`}
                       </text>
@@ -576,15 +578,29 @@ export const ClockAndStripView: React.FC<Props> = ({ scenario, draft, evalOut, o
                     </tr>
                   </thead>
                   <tbody>
-                    {evalOut.flows.map((f) => {
+                    {evalOut.flows.map((f, fIdx) => {
                       const p2Status =
                         f.meanWait <= 1.5
                           ? { text: "衔接顺畅", cls: "bg-[#e9f2ec] text-[#15803d]" }
                           : f.meanWait <= 4.0
                             ? { text: `需等 ${f.meanWait.toFixed(1)}m`, cls: "bg-amber-50 text-amber-800" }
                             : { text: "等待偏长", cls: "bg-red-50 text-red-700" };
+                      const isP6Sel = pt === "P6" && fIdx === p6ActiveIdx;
                       return (
-                        <tr key={f.id} className="border-b border-[#edf2ee]">
+                        <tr
+                          key={f.id}
+                          onClick={
+                            pt === "P6"
+                              ? () => {
+                                  setP6ActiveIdx(fIdx);
+                                  onSeekTime(0);
+                                }
+                              : undefined
+                          }
+                          className={`border-b border-[#edf2ee] ${pt === "P6" ? "cursor-pointer hover:bg-[#f4f8f6]" : ""} ${
+                            isP6Sel ? "bg-[#e9f2ec]/70" : ""
+                          }`}
+                        >
                           <td className="py-1.5 pr-2 font-medium text-[#172822]">
                             {pt === "P6" ? f.id : `${f.hub} 站 ${f.from} → ${f.to}`}
                           </td>

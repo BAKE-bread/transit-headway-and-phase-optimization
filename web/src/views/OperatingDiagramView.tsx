@@ -10,6 +10,7 @@ interface Props {
   evalOut: EvalOutput;
   simTime: number;
   onDraftChange: (patch: Partial<DraftControls>, record?: boolean) => void;
+  onCommitHistory?: (prevDraft: DraftControls) => void;
 }
 
 interface DragState {
@@ -23,6 +24,8 @@ interface DragState {
   liveVal: number;
   anchorX: number;
   anchorY: number;
+  draftBefore: DraftControls;
+  changed: boolean;
 }
 
 const DRAG_HINT_BY_PT: Record<string, string> = {
@@ -35,10 +38,11 @@ const DRAG_HINT_BY_PT: Record<string, string> = {
   P7: "拖橙点调快车偏移，拖绿点单独微调慢车发车时刻",
 };
 
-export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut, simTime, onDraftChange }) => {
+export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut, simTime, onDraftChange, onCommitHistory }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragInfo, setDragInfo] = useState<DragState | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [dirFilter, setDirFilter] = useState<"both" | "+" | "-">("both");
 
   const pt = scenario.meta.problem_type;
   const isY = scenario.infrastructure.topology_type === "y_branch";
@@ -79,12 +83,24 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
     };
   }, [evalOut.stationOrder, scenario.infrastructure.stations, isY, H]);
 
-  // Dynamic P2 layover bounds synchronized with ControlPanel
+  // Dynamic layover bounds synchronized with ControlPanel & ClockAndStripView
   const p2LayBounds = useMemo(() => {
     const h = draft.mainHeadway ?? 10;
     const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
+
+  const p3LayMax = useMemo(() => {
+    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.kShort]);
+
+  const p4LayMax = useMemo(() => {
+    const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
+    const trips = b2Pat ? Math.max(1, draft.p4PatternTrips?.[b2Pat.id] ?? 1) : 1;
+    const hEff = (draft.cyclePeriod ?? 20) / trips;
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.p4PatternTrips, scenario.service_plan.patterns]);
 
   const getRunDragMeta = (
     run: TrainRunLine,
@@ -180,6 +196,8 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       liveVal: safeBase,
       anchorX: safeX,
       anchorY: safeY,
+      draftBefore: draft,
+      changed: false,
     });
   };
 
@@ -199,72 +217,86 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       const nv = Math.max(lo, Math.min(hi, snapH(dragInfo.baseVal + deltaMin)));
       deps[i] = nv;
       onDraftChange({ departures: deps }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
+      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
     } else if (dragInfo.kind === "p2_phase") {
       const h = draft.mainHeadway ?? 10;
       const nv = snapQ(posMod(dragInfo.baseVal + deltaMin, h));
       onDraftChange({ mainPhase: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p2_layover") {
       const nv = Math.max(p2LayBounds.min, Math.min(p2LayBounds.max, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ layoverEnd: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p2_supp") {
       const nv = Math.max(0, Math.min(1, snapQ(dragInfo.baseVal + deltaMin * 0.5)));
       onDraftChange({ runSupplements: nv > 0 ? { "S3-S4": nv, "S4-S3": nv } : {} }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p3_offset") {
       const T = draft.cyclePeriod ?? 12;
       const nv = snapQ(posMod(dragInfo.baseVal + deltaMin, T));
       onDraftChange({ offsetShort: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p3_layover") {
-      const nv = Math.max(2.5, Math.min(12, snapH(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(2.5, Math.min(p3LayMax, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ layoverShortEnd: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p4_pat_shift" && dragInfo.patternId && dragInfo.baseArr) {
       const T = draft.cyclePeriod ?? 20;
       const shifted = dragInfo.baseArr.map((v) => snapQ(posMod(v + deltaMin, T)));
       const auto = autoStaggerP4Departures(scenario, T, draft.p4PatternTrips ?? {});
       const merged = { ...auto, ...(draft.p4PatternDepartures ?? {}), [dragInfo.patternId]: shifted };
       onDraftChange({ p4PatternDepartures: merged }, false);
-      setDragInfo({ ...dragInfo, liveVal: shifted[0] ?? 0 });
+      setDragInfo({ ...dragInfo, liveVal: shifted[0] ?? 0, changed: true });
     } else if (dragInfo.kind === "p4_b2_layover") {
-      const nv = Math.max(2.5, Math.min(15, snapH(dragInfo.baseVal + deltaMin)));
+      const nv = Math.max(2.5, Math.min(p4LayMax, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: nv } }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p5_fwd") {
       const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depFwd: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
+      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
     } else if (dragInfo.kind === "p5_bwd") {
       const nv = Math.max(0, Math.min(18, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange(draft.p5Symmetric ? { depFwd: nv, depBwd: nv } : { depBwd: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
+      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
     } else if (dragInfo.kind === "p5_curfew") {
       const nv = Math.max(30, Math.min(44, snapH(dragInfo.baseVal + deltaMin)));
       onDraftChange({ curfew: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv) });
+      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
     } else if (dragInfo.kind === "p7_offset") {
       const T = draft.cyclePeriod ?? 60;
       const nv = snapH(posMod(dragInfo.baseVal + deltaMin, T));
       onDraftChange({ expressOffset: nv }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     } else if (dragInfo.kind === "p7_local_dep" && dragInfo.depIndex !== undefined && dragInfo.baseArr) {
       const T = draft.cyclePeriod ?? 60;
       const next = [...dragInfo.baseArr];
       const nv = snapH(posMod(dragInfo.baseVal + deltaMin, T));
       next[dragInfo.depIndex] = nv;
       onDraftChange({ localDepartures: next }, false);
-      setDragInfo({ ...dragInfo, liveVal: nv });
+      setDragInfo({ ...dragInfo, liveVal: nv, changed: true });
     }
   };
 
-  const handlePointerUp = () => setDragInfo(null);
+  const handlePointerUp = () => {
+    if (dragInfo?.changed && onCommitHistory) {
+      onCommitHistory(dragInfo.draftBefore);
+    }
+    setDragInfo(null);
+  };
+
+  const handlePointerCancel = () => {
+    if (dragInfo?.changed) {
+      onDraftChange(dragInfo.draftBefore, false);
+    }
+    setDragInfo(null);
+  };
 
   const ticks = xScale.ticks(10);
   const usedClasses = Array.from(new Set(evalOut.trainRuns.map((r) => r.serviceClass)));
   const hasBwd = evalOut.trainRuns.some((r) => r.direction === "-");
+  const activeDirFilter = hasBwd ? dirFilter : "both";
+  const visibleRuns = activeDirFilter === "both" ? evalOut.trainRuns : evalOut.trainRuns.filter((r) => r.direction === activeDirFilter);
 
   if (evalOut.trainRuns.length === 0) return null;
 
@@ -325,12 +357,27 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
             );
           })}
           {hasBwd && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-[#4b6158]">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#124f40]" />
-              正向
-              <span className="ml-1 inline-block h-2 w-2 rounded-full bg-[#3b8272] opacity-75" />
-              返程
-            </span>
+            <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#ccd8d1] bg-[#f4f6f4] text-[11px]" role="group" aria-label="运行图方向筛选">
+              {(
+                [
+                  ["both", "双向"],
+                  ["+", "仅正向 (+)"],
+                  ["-", "仅返程 (-)"],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={activeDirFilter === val}
+                  onClick={() => setDirFilter(val)}
+                  className={`px-2 py-0.5 font-semibold transition ${
+                    activeDirFilter === val ? "bg-[#124f40] text-white" : "text-[#4b6158] hover:bg-[#e9f2ec]"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           )}
           {evalOut.demandProfile && (
             <span className="inline-flex items-center gap-1 text-[11px]">
@@ -344,10 +391,10 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none touch-none"
+        className={`h-auto w-full touch-none ${dragInfo ? "select-none" : ""}`}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         role="img"
         aria-label="列车运行图"
       >
@@ -492,7 +539,7 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
         <g clipPath="url(#diagram-plot-clip)">
           {(() => {
             let p2SuppRendered = 0;
-            return evalOut.trainRuns.map((run, idx) => {
+            return visibleRuns.map((run, idx) => {
             const st = CLASS_STYLE[run.serviceClass] ?? CLASS_STYLE.full;
             const strokeColor = run.direction === "+" ? st.color : st.colorBwd;
             const dragMeta = getRunDragMeta(run, idx);

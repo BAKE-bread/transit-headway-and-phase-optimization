@@ -260,15 +260,26 @@ def _export_p5(scen: OperatingScenario) -> Dict[str, Any]:
                 for f in s.flow_results
             ],
         }
+    by_curfew: Dict[str, Any] = {}
+    for half_c in range(60, 89):  # 30.0 .. 44.0 step 0.5
+        c_val = Fraction(half_c, 2)
+        d_c = scen.to_dict()
+        d_c["optimization"]["constraints"]["maintenance_curfew"] = float(c_val)
+        try:
+            r_c = optimize_p5(OperatingScenario.from_dict(d_c))
+            by_curfew[f"{float(c_val):.1f}"] = _ser(r_c.best)
+        except Exception:
+            pass
     return {
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
+        "optimal_by_curfew": by_curfew,
         "frontier": [
             {"x": float(t), "y": float(w), "label": rg}
             for t, w, rg in res.curfew_marginal_curve
         ],
-        "frontier_axes": {"x": "维修天窗截止时刻 (min)", "y": "末班可达客流 (人)"},
+        "frontier_axes": {"x": "维修天窗截止时刻 (min)", "y": "末班可达人数"},
         "drivers": res.dimensionless_drivers,
     }
 
@@ -304,7 +315,8 @@ def _export_p6(scen: OperatingScenario) -> Dict[str, Any]:
 
 
 def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
-    res = optimize_p7(scen)
+    res = optimize_p7(scen, bidirectional=False)
+    res_bi = optimize_p7(scen, bidirectional=True)
     def _ser(s: Any) -> Dict[str, Any]:
         return {
             "express_stops": list(s.express_stops),
@@ -315,6 +327,9 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
             "local_overtake_dwell": {k: float(v) for k, v in s.local_overtake_dwell.items()},
             "local_departures": [float(d) for d in s.local_departures],
             "max_local_gap": float(s.max_local_gap),
+            "overtake_counts": dict(s.overtake_counts),
+            "bidirectional": bool(s.bidirectional),
+            "exp_turnback_extra": float(s.exp_turnback_extra),
             "overtaking_occurred": s.overtaking_occurred,
             "regime_label": s.regime_label,
             "fleet_independent": s.fleet.fleet_independent,
@@ -336,11 +351,12 @@ def _export_p7(scen: OperatingScenario) -> Dict[str, Any]:
         "scenario": scen.to_dict(),
         "baseline": _ser(res.baseline),
         "optimal": _ser(res.best),
+        "optimal_bidirectional": _ser(res_bi.best),
         "frontier": [
             {"x": s.fleet.active_fleet, "y": _f(s.mean_generalized), "label": f"{s.fleet.active_fleet} 列 ({s.regime_label})"}
             for s in res.fleet_frontier
         ],
-        "frontier_axes": {"x": "总车底数 (列)", "y": "平均广义时间 (min)"},
+        "frontier_axes": {"x": "总车底数 (列)", "y": "人均综合耗时 (min)"},
         "drivers": res.dimensionless_drivers,
     }
 

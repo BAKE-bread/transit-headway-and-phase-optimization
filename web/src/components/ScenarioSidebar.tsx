@@ -4,6 +4,7 @@ import { t } from "../locales";
 
 interface Props {
   activeId: string;
+  isCustom?: boolean;
   onSelect: (id: string) => void;
 }
 
@@ -68,7 +69,7 @@ export const SCENARIO_META: Record<string, { title: string; cue: string; goal: s
   },
 };
 
-export const ScenarioSidebar: React.FC<Props> = ({ activeId, onSelect }) => {
+export const ScenarioSidebar: React.FC<Props> = ({ activeId, isCustom, onSelect }) => {
   const [modeFilter, setModeFilter] = useState<"all" | "periodic" | "aperiodic" | "perturbation">("all");
   const all = bridge.listBundles();
   const filtered = all.filter((b) => modeFilter === "all" || b.mode === modeFilter);
@@ -127,11 +128,12 @@ export const ScenarioSidebar: React.FC<Props> = ({ activeId, onSelect }) => {
         <div className="space-y-1.5 overflow-auto">
           {filtered.map((item) => {
             const info = SCENARIO_META[item.id] ?? { title: item.id, cue: item.summary, goal: item.summary };
-            const active = item.id === activeId;
+            const active = !isCustom && item.id === activeId;
             return (
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "true" : undefined}
                 onClick={() => onSelect(item.id)}
                 className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
                   active

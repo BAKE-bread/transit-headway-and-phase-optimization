@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { defaultDraftFromBundle, evaluateScenario } from "../core";
+import { defaultDraftFromBundle, evaluateScenario, parseTime, validateImportedPayload } from "../core";
 import type { WebCatalog } from "../types";
 
 const catalogPath = path.resolve(__dirname, "../../../../scenarios/benchmarks/bundles/web_catalog.json");
@@ -83,7 +83,7 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
     expect(optOut.expectedHold).toBeCloseTo(b.optimal.expected_hold, 6);
   });
 
-  it("matches Python exact P7 express-local overtaking generalized time & fleet", () => {
+  it("matches Python exact P7 express-local overtaking generalized time & fleet (uni and bi)", () => {
     const b = catalog.scenarios["p7_express_local"];
     const baseOut = evaluateScenario(b.scenario, defaultDraftFromBundle(b.scenario, b.baseline));
     const optOut = evaluateScenario(b.scenario, defaultDraftFromBundle(b.scenario, b.optimal));
@@ -92,5 +92,66 @@ describe("Python-TypeScript Numerical Parity Contract (04-software-and-ui-spec.m
     expect(optOut.meanGeneralized).toBeCloseTo(b.optimal.mean_generalized, 6);
     expect(optOut.fleetActive).toBe(b.optimal.fleet_active);
     expect(optOut.overtakingOccurred).toBe(b.optimal.overtaking_occurred);
+    expect(optOut.feasible).toBe(true);
+    if (b.optimal_bidirectional) {
+      const biOut = evaluateScenario(b.scenario, defaultDraftFromBundle(b.scenario, b.optimal_bidirectional));
+      expect(biOut.feasible).toBe(true);
+      expect(biOut.meanGeneralized).toBeCloseTo(b.optimal_bidirectional.mean_generalized, 6);
+    }
+  });
+
+  it("enforces R01/R02/R03/S01/U07 regression contracts", () => {
+    // R01: P7 must reject downstream S5 15m > 12m gap and reverse simultaneous departure collisions
+    const b7 = catalog.scenarios["p7_express_local"];
+    const badP7 = evaluateScenario(b7.scenario, {
+      ...defaultDraftFromBundle(b7.scenario, b7.optimal),
+      cyclePeriod: 20,
+      kExpress: 1,
+      kLocal: 2,
+      expressOffset: 7.5,
+      localDepartures: [0, 10],
+      overtakeDwell: { S4: 5 },
+      maxLocalWait: 12,
+      p7Bidirectional: true,
+    });
+    expect(badP7.feasible).toBe(false);
+    expect(Number(badP7.extraMetrics.maxLocalGap)).toBeGreaterThan(12);
+    expect(badP7.infeasibilityReasons.some((r) => r.includes("15.0m") || r.includes("返程"))).toBe(true);
+
+    // R02: P5 curfew-specific optimal stays feasible at 30.0m curfew
+    const b5 = catalog.scenarios["p5_last_train_curfew"];
+    expect(b5.optimal_by_curfew?.["30.0"]).toBeDefined();
+    const p5Tight = evaluateScenario(b5.scenario, {
+      ...defaultDraftFromBundle(b5.scenario, b5.optimal_by_curfew!["30.0"]),
+      curfew: 30,
+    });
+    expect(p5Tight.feasible).toBe(true);
+
+    // R03: P0/P1 marks uncovered tail window infeasible and reports unservedPax
+    const b0 = catalog.scenarios["p0_peak_ramp"];
+    const p0Short = evaluateScenario(b0.scenario, {
+      ...defaultDraftFromBundle(b0.scenario, b0.baseline),
+      departures: [10, 20, 30, 40, 50, 60, 70, 80],
+    });
+    expect(p0Short.feasible).toBe(false);
+    expect((p0Short.unservedPax ?? 0) > 0).toBe(true);
+
+    // S01: parseTime & validateImportedPayload reject division by zero & malformed payloads
+    expect(parseTime("1/0", 5)).toBe(5);
+    expect(parseTime("NaN", 3)).toBe(3);
+    expect(validateImportedPayload({ bad: true }).ok).toBe(false);
+    const validRoundTrip = validateImportedPayload({ scenario: b0.scenario, draft: defaultDraftFromBundle(b0.scenario, b0.optimal) });
+    expect(validRoundTrip.ok).toBe(true);
+
+    // U07: P6 downstream mean delay computed per-scenario E[max(0, hold - rec)] > 0 when holdCap > rec
+    const b6 = catalog.scenarios["p6_holding_full_cost"];
+    const p6Out = evaluateScenario(b6.scenario, {
+      ...defaultDraftFromBundle(b6.scenario, b6.optimal),
+      plannedPhase: 1.5,
+      holdCap: 2.0,
+    });
+    const downGrp = p6Out.groups.find((g) => g.name.includes("下游"));
+    expect(downGrp).toBeDefined();
+    expect((downGrp?.meanWait ?? 0) > 0).toBe(true);
   });
 });

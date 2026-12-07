@@ -147,6 +147,8 @@ export interface DraftControls {
   sharedPool: boolean;
   // P0 / P1
   departures?: number[];
+  p01Blend?: number;
+  p01Shift?: number;
   // P2
   mainHeadway?: number;
   mainPhase?: number;
@@ -159,6 +161,9 @@ export interface DraftControls {
   shortPatternId?: string | null;
   offsetShort?: number;
   layoverShortEnd?: number;
+  // P4 & P7 adjustable constraint limits
+  fleetMaxOverride?: number;
+  maxTphLimit?: number;
   // P4
   p4PatternTrips?: Record<string, number>;
   p4PatternDepartures?: Record<string, number[]>;
@@ -181,6 +186,8 @@ export interface DraftControls {
   overtakeDwell?: Record<string, number>;
   localDepartures?: number[];
   maxLocalWait?: number;
+  p7Bidirectional?: boolean;
+  p7ExpTurnbackExtra?: number;
 }
 
 export interface TrainRunPoint {
@@ -259,6 +266,8 @@ export interface EvalOutput {
   reachedWeight?: number;
   totalWeight?: number;
   overtakingOccurred?: boolean;
+  overtakeCounts?: Record<string, number>;
+  unservedPax?: number;
   cycleOrHorizon: number;
   playbackWindow: number;
   clockBaseMinute?: number;
@@ -266,6 +275,7 @@ export interface EvalOutput {
   demandBlocksByStation?: Record<string, { tStart: number; tEnd: number; rate: number }[]>;
   stationDemandRates?: Record<string, number>;
   lastTrainCutoffByStation?: Record<string, number>;
+  p5DirectionalCutoffs?: Record<string, { fwd?: number; bwd?: number }>;
   groups: GroupBreakdownRow[];
   flows: FlowWaitRow[];
   trainRuns: TrainRunLine[];
@@ -311,6 +321,8 @@ export interface ScenarioBundle {
   baseline: Record<string, any>;
   optimal: Record<string, any>;
   optimal_by_headway?: Record<string, Record<string, any>>;
+  optimal_by_curfew?: Record<string, Record<string, any>>;
+  optimal_bidirectional?: Record<string, any>;
   frontier: { x: number; y: number; label: string }[];
   frontier_axes: { x: string; y: string };
   drivers: Record<string, number>;

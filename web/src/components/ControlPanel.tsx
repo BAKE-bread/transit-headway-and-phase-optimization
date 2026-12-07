@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from "react";
-import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { RotateCcw, Sparkles, Pin, Trash2, Download, Upload, GitCompare, X } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
 import { autoChooseP4Layovers, autoStaggerP4Departures, formatClockTime, parseTime } from "../evaluator/core";
 import type { PinnedSnapshot } from "../store/useAppStore";
@@ -36,6 +36,56 @@ const SliderRow: React.FC<{
   </label>
 );
 
+/** Buffered numeric input so typing multi-digit custom cycles never clamps mid-keystroke (U12). */
+const BufferedNumberInput: React.FC<{
+  ariaLabel: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onCommit: (v: number) => void;
+}> = ({ ariaLabel, value, min, max, step = 1, onCommit }) => {
+  const [text, setText] = useState(String(value));
+  useEffect(() => {
+    setText(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const num = Number(text);
+    if (!Number.isFinite(num)) {
+      setText(String(value));
+      return;
+    }
+    const clamped = Math.max(min, Math.min(max, Math.round(num / step) * step));
+    setText(String(clamped));
+    if (Math.abs(clamped - value) > 1e-9) onCommit(clamped);
+  };
+
+  return (
+    <input
+      type="number"
+      aria-label={ariaLabel}
+      min={min}
+      max={max}
+      step={step}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          setText(String(value));
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className="w-16 rounded border border-[#ccd8d1] px-1.5 py-0.5 text-right font-mono text-xs tabular-nums"
+    />
+  );
+};
+
 interface Props {
   scenario: OperatingScenario;
   draft: DraftControls;
@@ -46,6 +96,9 @@ interface Props {
   snapshot: PinnedSnapshot | null;
   personalBest?: number;
   canUndo: boolean;
+  importError: string | null;
+  isCustomScenario: boolean;
+  onClearImportError: () => void;
   onUpdateDraft: (patch: Partial<DraftControls>) => void;
   onUndo: () => void;
   onApplyOptimal: () => void;
@@ -55,7 +108,7 @@ interface Props {
   onClearSnapshot: () => void;
   onClearPersonalBests: () => void;
   onCompareOptimal: () => void;
-  onImportScenario: (raw: OperatingScenario) => void;
+  onImportScenario: (raw: unknown) => { ok: boolean; error?: string };
 }
 
 const P4_CLASS_LABELS: Record<string, string> = {
@@ -65,6 +118,11 @@ const P4_CLASS_LABELS: Record<string, string> = {
   junction_turnback: "分叉站区间车 (S0-S10)",
   branch_shuttle: "辅支穿梭车 (S10-S20)",
 };
+
+function fmtTph(trips: number, T: number): string {
+  const tph = (60 * trips) / Math.max(1, T);
+  return Number.isInteger(tph) ? `${tph} 列/h` : `${tph.toFixed(1)} 列/h`;
+}
 
 export const ControlPanel: React.FC<Props> = ({
   scenario,
@@ -76,6 +134,9 @@ export const ControlPanel: React.FC<Props> = ({
   snapshot,
   personalBest,
   canUndo,
+  importError,
+  isCustomScenario,
+  onClearImportError,
   onUpdateDraft,
   onUndo,
   onApplyOptimal,
@@ -88,16 +149,17 @@ export const ControlPanel: React.FC<Props> = ({
   onImportScenario,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [localImportErr, setLocalImportErr] = useState<string | null>(null);
   const pt = scenario.meta.problem_type;
-  const [p01Blend, setP01Blend] = useState(0);
-  const [p01Shift, setP01Shift] = useState(0);
 
-  const currentBlendDisplay = useMemo(() => {
+  // Decoupled P0/P1 blend & shift stored cleanly on draft (U01)
+  const inferredBlend = useMemo(() => {
+    if (draft.p01Blend !== undefined) return draft.p01Blend;
     if (pt !== "P0" && pt !== "P1") return 0;
     const b = baselineDraft.departures ?? [];
     const o = optimalDraft.departures ?? [];
     const c = draft.departures ?? [];
-    if (b.length !== o.length || b.length !== c.length || b.length < 2) return p01Blend;
+    if (b.length !== o.length || b.length !== c.length || b.length < 2) return 0;
     let num = 0;
     let den = 0;
     for (let i = 0; i < b.length - 1; i++) {
@@ -105,13 +167,13 @@ export const ControlPanel: React.FC<Props> = ({
       num += (c[i] - b[i]) * diff;
       den += diff * diff;
     }
-    if (den < 1e-6) return p01Blend;
+    if (den < 1e-6) return 0;
     return Math.max(0, Math.min(100, Math.round((num / den) * 100)));
-  }, [pt, baselineDraft.departures, optimalDraft.departures, draft.departures, p01Blend]);
+  }, [pt, draft.p01Blend, baselineDraft.departures, optimalDraft.departures, draft.departures]);
+
+  const curP01Shift = draft.p01Shift ?? 0;
 
   const applyP01Transform = (blendPct: number, shiftMin: number) => {
-    setP01Blend(blendPct);
-    setP01Shift(shiftMin);
     const b = baselineDraft.departures ?? [];
     const o = optimalDraft.departures ?? [];
     const horizon = evalOut.cycleOrHorizon;
@@ -130,23 +192,40 @@ export const ControlPanel: React.FC<Props> = ({
         next.push(Math.max(lo, Math.min(hi, snapped)));
       }
     }
-    onUpdateDraft({ departures: next });
+    onUpdateDraft({ departures: next, p01Blend: blendPct, p01Shift: shiftMin });
   };
 
-  // Compute P0/P1 current min & max headway for intuitive scale anchor
   const p01GapSummary = useMemo(() => {
     if (pt !== "P0" && pt !== "P1") return "";
     const gaps = evalOut.headwayStrip.map((s) => s.gap);
     if (gaps.length === 0) return "";
-    return `当前最短间隔 ${Math.min(...gaps).toFixed(1)}m · 最长 ${Math.max(...gaps).toFixed(1)}m（0%=均匀每 6.0m）`;
-  }, [pt, evalOut.headwayStrip]);
+    const baseAvg = (evalOut.cycleOrHorizon / Math.max(1, (baselineDraft.departures ?? []).length)).toFixed(1);
+    return `当前最短间隔 ${Math.min(...gaps).toFixed(1)}m · 最长 ${Math.max(...gaps).toFixed(1)}m（0%=均匀每 ${baseAvg}m）`;
+  }, [pt, evalOut.headwayStrip, evalOut.cycleOrHorizon, baselineDraft.departures]);
 
-  // Dynamic P2 layover bounds synchronized with OperatingDiagramView & ClockAndStripView
+  // Dynamic turnaround bounds synchronized across P2, P3, P4
   const p2LayBounds = useMemo(() => {
     const h = draft.mainHeadway ?? 10;
     const minTb = Math.min(2.5, parseTime(scenario.infrastructure.stations[scenario.infrastructure.stations.length - 1]?.min_turnback, 4));
     return { min: minTb, max: minTb + h };
   }, [draft.mainHeadway, scenario.infrastructure.stations]);
+
+  const p3LayMax = useMemo(() => {
+    const hEff = (draft.cyclePeriod ?? 12) / Math.max(1, draft.kShort ?? 1);
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.kShort]);
+
+  const p4LayMax = useMemo(() => {
+    const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
+    const trips = b2Pat ? Math.max(1, draft.p4PatternTrips?.[b2Pat.id] ?? 1) : 1;
+    const hEff = (draft.cyclePeriod ?? 20) / trips;
+    return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
+  }, [draft.cyclePeriod, draft.p4PatternTrips, scenario.service_plan.patterns]);
+
+  const p3ShortPats = useMemo(
+    () => scenario.service_plan.patterns.filter((p) => p.service_class === "short_turn"),
+    [scenario.service_plan.patterns],
+  );
 
   const p6PhaseBounds = useMemo(() => {
     const raw = (scenario.timetable.perturbation?.phases as (number | string)[] | undefined) ?? [1.5, 3];
@@ -181,17 +260,34 @@ export const ControlPanel: React.FC<Props> = ({
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    setLocalImportErr(null);
+    onClearImportError();
+    if (file.size > 2 * 1024 * 1024) {
+      setLocalImportErr("导入文件超过 2 MB 安全上限，请精简后重试。");
+      return;
+    }
     file.text().then((txt) => {
       try {
         const parsed = JSON.parse(txt);
-        const scen = parsed.scenario ?? parsed;
-        if (scen && scen.meta && scen.infrastructure) onImportScenario(scen);
+        const res = onImportScenario(parsed);
+        if (!res.ok && res.error) setLocalImportErr(res.error);
       } catch {
-        // Ignore invalid json
+        setLocalImportErr("JSON 语法解析失败，请检查文件格式。");
       }
     });
   };
+
+  const activeErr = localImportErr ?? importError;
+  const p7LocDeps = useMemo(() => {
+    if (pt !== "P7") return [];
+    const T = draft.cyclePeriod ?? 20;
+    const kLoc = Math.max(1, Math.round(draft.kLocal ?? 2));
+    return draft.localDepartures && draft.localDepartures.length === kLoc
+      ? draft.localDepartures
+      : Array.from({ length: kLoc }, (_, i) => Math.round(((i * T) / kLoc) * 2) / 2);
+  }, [pt, draft.cyclePeriod, draft.kLocal, draft.localDepartures]);
 
   return (
     <section className="flex flex-col gap-3">
@@ -205,6 +301,7 @@ export const ControlPanel: React.FC<Props> = ({
               onClick={onUndo}
               disabled={!canUndo}
               title={t("controls.undo")}
+              aria-label={t("controls.undo")}
               className="rounded border border-[#ccd8d1] p-1 text-[#4b6158] hover:bg-[#f4f6f4] disabled:opacity-40"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -213,6 +310,7 @@ export const ControlPanel: React.FC<Props> = ({
               type="button"
               onClick={handleExport}
               title={t("controls.exportJson")}
+              aria-label={t("controls.exportJson")}
               className="rounded border border-[#ccd8d1] p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
             >
               <Download className="h-3.5 w-3.5" />
@@ -221,6 +319,7 @@ export const ControlPanel: React.FC<Props> = ({
               type="button"
               onClick={() => fileRef.current?.click()}
               title={t("controls.importJson")}
+              aria-label={t("controls.importJson")}
               className="rounded border border-[#ccd8d1] p-1 text-[#4b6158] hover:bg-[#f4f6f4]"
             >
               <Upload className="h-3.5 w-3.5" />
@@ -229,27 +328,45 @@ export const ControlPanel: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Inline JSON import validation error banner (S01 / R04) */}
+        {activeErr && (
+          <div role="alert" className="mb-2.5 flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
+            <span>导入失败：{activeErr}</span>
+            <button
+              type="button"
+              aria-label="关闭导入提示"
+              onClick={() => {
+                setLocalImportErr(null);
+                onClearImportError();
+              }}
+              className="shrink-0 rounded p-0.5 hover:bg-red-100"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
         <div className="space-y-3">
           {(pt === "P0" || pt === "P1") && (
             <>
               <SliderRow
                 label="高峰班次贴合度"
-                value={currentBlendDisplay}
+                value={inferredBlend}
                 min={0}
                 max={100}
                 step={5}
-                displayValue={`${currentBlendDisplay}%`}
+                displayValue={`${inferredBlend}%`}
                 subHint={p01GapSummary}
-                onChange={(v) => applyP01Transform(v, p01Shift)}
+                onChange={(v) => applyP01Transform(v, curP01Shift)}
               />
               <SliderRow
                 label="发车整体提前 / 推迟"
-                value={p01Shift}
+                value={curP01Shift}
                 min={-4}
                 max={4}
                 step={0.5}
-                displayValue={`${p01Shift > 0 ? "+" : ""}${p01Shift.toFixed(1)}m`}
-                onChange={(v) => applyP01Transform(currentBlendDisplay, v)}
+                displayValue={`${curP01Shift > 0 ? "+" : ""}${curP01Shift.toFixed(1)}m`}
+                onChange={(v) => applyP01Transform(inferredBlend, v)}
               />
             </>
           )}
@@ -264,6 +381,7 @@ export const ControlPanel: React.FC<Props> = ({
                       key={h}
                       type="button"
                       onClick={() => {
+                        if (draft.mainHeadway === h) return;
                         const clampedLay = Math.min(2.5 + h, draft.layoverEnd ?? 4);
                         const clampedPhase = Math.min(h - 0.25, draft.mainPhase ?? 0);
                         onUpdateDraft({ mainHeadway: h, layoverEnd: clampedLay, mainPhase: clampedPhase });
@@ -291,7 +409,7 @@ export const ControlPanel: React.FC<Props> = ({
                 min={p2LayBounds.min}
                 max={p2LayBounds.max}
                 step={0.5}
-                subHint={`随间隔自适应范围 ${p2LayBounds.min}–${p2LayBounds.max}m`}
+                subHint={`随主线间隔自适应范围 ${p2LayBounds.min}–${p2LayBounds.max}m`}
                 onChange={(v) => onUpdateDraft({ layoverEnd: v })}
               />
               <SliderRow
@@ -310,26 +428,23 @@ export const ControlPanel: React.FC<Props> = ({
               <div className="text-xs">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="font-medium text-[#172822]">{t("controls.cyclePeriod")}</span>
-                  <input
-                    type="number"
-                    aria-label="自定义节拍周期"
+                  <BufferedNumberInput
+                    ariaLabel="自定义节拍周期"
+                    value={draft.cyclePeriod ?? 12}
                     min={6}
                     max={60}
-                    step={1}
-                    value={draft.cyclePeriod ?? 12}
-                    onChange={(e) => {
-                      const c = Math.max(6, Math.min(60, Number(e.target.value) || 12));
-                      onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? 6) });
-                    }}
-                    className="w-16 rounded border border-[#ccd8d1] px-1.5 py-0.5 text-right font-mono text-xs tabular-nums"
+                    onCommit={(c) => onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2) })}
                   />
                 </div>
                 <div className="grid grid-cols-4 gap-1">
-                  {[10, 12, 15, 18, 20, 24, 30].map((c) => (
+                  {[10, 12, 15, 18, 20, 24, 30, 60].map((c) => (
                     <button
                       key={c}
                       type="button"
-                      onClick={() => onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2) })}
+                      onClick={() => {
+                        if (draft.cyclePeriod === c) return;
+                        onUpdateDraft({ cyclePeriod: c, offsetShort: Math.min(c - 0.5, draft.offsetShort ?? c / 2) });
+                      }}
                       className={`rounded py-1 font-mono text-[11px] font-semibold ${
                         draft.cyclePeriod === c ? "bg-[#124f40] text-white" : "bg-[#f4f6f4] text-[#172822]"
                       }`}
@@ -339,8 +454,50 @@ export const ControlPanel: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
-              <SliderRow label="每周期全程大交路班次" value={draft.kFull ?? 2} min={1} max={4} step={1} onChange={(v) => onUpdateDraft({ kFull: v })} />
-              <SliderRow label="每周期小交路班次" value={draft.kShort ?? 0} min={0} max={3} step={1} onChange={(v) => onUpdateDraft({ kShort: v })} />
+              {p3ShortPats.length > 1 && (
+                <div className="text-xs">
+                  <span className="mb-1 block font-medium text-[#172822]">小交路折返区段</span>
+                  <div className="flex gap-1.5">
+                    {p3ShortPats.map((sp) => {
+                      const lbl = `${sp.stops[0]}–${sp.stops[sp.stops.length - 1]}`;
+                      const active = (draft.shortPatternId ?? p3ShortPats[0].id) === sp.id;
+                      return (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          onClick={() => onUpdateDraft({ shortPatternId: sp.id })}
+                          className={`flex-1 rounded py-1 font-mono text-[11px] font-semibold ${
+                            active ? "bg-[#1d5e8a] text-white" : "bg-[#f4f6f4] text-[#172822]"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <SliderRow
+                label="每周期全程大交路班次"
+                value={draft.kFull ?? 2}
+                min={1}
+                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                step={1}
+                displayValue={`${draft.kFull ?? 2} 班 (${fmtTph(draft.kFull ?? 2, draft.cyclePeriod ?? 12)})`}
+                onChange={(v) => onUpdateDraft({ kFull: v })}
+              />
+              <SliderRow
+                label="每周期小交路班次"
+                value={draft.kShort ?? 0}
+                min={0}
+                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                step={1}
+                displayValue={`${draft.kShort ?? 0} 班 (${fmtTph(draft.kShort ?? 0, draft.cyclePeriod ?? 12)})`}
+                onChange={(v) => {
+                  const nextMax = Math.round((2.5 + Math.min(16, (draft.cyclePeriod ?? 12) / Math.max(1, v))) * 2) / 2;
+                  onUpdateDraft({ kShort: v, layoverShortEnd: Math.min(nextMax, draft.layoverShortEnd ?? 4) });
+                }}
+              />
               {(draft.kShort ?? 0) > 0 && (
                 <>
                   <SliderRow
@@ -353,10 +510,11 @@ export const ControlPanel: React.FC<Props> = ({
                   />
                   <SliderRow
                     label={t("controls.shortLayover")}
-                    value={draft.layoverShortEnd ?? 4}
+                    value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
                     min={2.5}
-                    max={12}
+                    max={p3LayMax}
                     step={0.5}
+                    subHint={`随小交路等效间隔自适应范围 2.5–${p3LayMax}m`}
                     onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
                   />
                 </>
@@ -369,20 +527,16 @@ export const ControlPanel: React.FC<Props> = ({
               <div className="text-xs">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="font-medium text-[#172822]">{t("controls.cyclePeriod")}</span>
-                  <input
-                    type="number"
-                    aria-label="自定义节拍周期"
+                  <BufferedNumberInput
+                    ariaLabel="自定义节拍周期"
+                    value={draft.cyclePeriod ?? 20}
                     min={10}
                     max={60}
-                    step={1}
-                    value={draft.cyclePeriod ?? 20}
-                    onChange={(e) => {
-                      const c = Math.max(10, Math.min(60, Number(e.target.value) || 20));
+                    onCommit={(c) => {
                       const deps = autoStaggerP4Departures(scenario, c, draft.p4PatternTrips ?? {});
                       const lays = autoChooseP4Layovers(scenario, c, draft.p4PatternTrips ?? {}, deps, draft.p4BranchLayovers ?? {});
                       onUpdateDraft({ cyclePeriod: c, p4PatternDepartures: deps, p4BranchLayovers: lays });
                     }}
-                    className="w-16 rounded border border-[#ccd8d1] px-1.5 py-0.5 text-right font-mono text-xs tabular-nums"
                   />
                 </div>
                 <div className="grid grid-cols-5 gap-1">
@@ -391,6 +545,7 @@ export const ControlPanel: React.FC<Props> = ({
                       key={c}
                       type="button"
                       onClick={() => {
+                        if (draft.cyclePeriod === c) return;
                         const deps = autoStaggerP4Departures(scenario, c, draft.p4PatternTrips ?? {});
                         const lays = autoChooseP4Layovers(scenario, c, draft.p4PatternTrips ?? {}, deps, draft.p4BranchLayovers ?? {});
                         onUpdateDraft({ cyclePeriod: c, p4PatternDepartures: deps, p4BranchLayovers: lays });
@@ -404,37 +559,63 @@ export const ControlPanel: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
-              {scenario.service_plan.patterns.map((p) => (
-                <SliderRow
-                  key={p.id}
-                  label={
-                    p.service_class === "trunk_core_short"
-                      ? `干线核心小交路 (${p.stops[0]}-${p.stops[p.stops.length - 1]})`
-                      : (P4_CLASS_LABELS[p.service_class] ?? p.id)
-                  }
-                  value={draft.p4PatternTrips?.[p.id] ?? 0}
-                  min={0}
-                  max={4}
-                  step={1}
-                  onChange={(v) => {
-                    const nextTrips = { ...(draft.p4PatternTrips ?? {}), [p.id]: v };
-                    const c = draft.cyclePeriod ?? 20;
-                    const deps = autoStaggerP4Departures(scenario, c, nextTrips);
-                    const lays = autoChooseP4Layovers(scenario, c, nextTrips, deps, draft.p4BranchLayovers ?? {});
-                    onUpdateDraft({ p4PatternTrips: nextTrips, p4PatternDepartures: deps, p4BranchLayovers: lays });
-                  }}
-                />
-              ))}
+              {scenario.service_plan.patterns.map((p) => {
+                const cnt = draft.p4PatternTrips?.[p.id] ?? 0;
+                const T = draft.cyclePeriod ?? 20;
+                return (
+                  <SliderRow
+                    key={p.id}
+                    label={
+                      p.service_class === "trunk_core_short"
+                        ? `干线核心小交路 (${p.stops[0]}-${p.stops[p.stops.length - 1]})`
+                        : (P4_CLASS_LABELS[p.service_class] ?? p.id)
+                    }
+                    value={cnt}
+                    min={0}
+                    max={T >= 60 ? 12 : 6}
+                    step={1}
+                    displayValue={`${cnt} 班 (${fmtTph(cnt, T)})`}
+                    onChange={(v) => {
+                      const nextTrips = { ...(draft.p4PatternTrips ?? {}), [p.id]: v };
+                      const deps = autoStaggerP4Departures(scenario, T, nextTrips);
+                      const lays = autoChooseP4Layovers(scenario, T, nextTrips, deps, draft.p4BranchLayovers ?? {});
+                      onUpdateDraft({ p4PatternTrips: nextTrips, p4PatternDepartures: deps, p4BranchLayovers: lays });
+                    }}
+                  />
+                );
+              })}
               <SliderRow
                 label="辅支终点折返停留 (min)"
-                value={draft.p4BranchLayovers?.branch_secondary ?? 4}
+                value={Math.min(p4LayMax, draft.p4BranchLayovers?.branch_secondary ?? 4)}
                 min={2.5}
-                max={15}
+                max={p4LayMax}
                 step={0.5}
+                subHint={`随辅支等效间隔自适应范围 2.5–${p4LayMax}m`}
                 onChange={(v) =>
                   onUpdateDraft({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: v } })
                 }
               />
+              <div className="space-y-2 border-t border-[#e5ece8] pt-2">
+                <div className="text-[11px] font-semibold text-[#4b6158]">可调系统约束边界</div>
+                <SliderRow
+                  label="最大车底上限"
+                  value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22}
+                  min={12}
+                  max={36}
+                  step={1}
+                  displayValue={`${draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22} 列`}
+                  onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })}
+                />
+                <SliderRow
+                  label="最高开行频率上限"
+                  value={draft.maxTphLimit ?? 30}
+                  min={12}
+                  max={36}
+                  step={2}
+                  displayValue={`${draft.maxTphLimit ?? 30} 列/h`}
+                  onChange={(v) => onUpdateDraft({ maxTphLimit: v })}
+                />
+              </div>
             </>
           )}
 
@@ -509,14 +690,53 @@ export const ControlPanel: React.FC<Props> = ({
 
           {pt === "P7" && (
             <>
+              {/* Unidirectional vs Bidirectional Optimization Mode Toggle */}
               <div className="text-xs">
-                <span className="mb-1 block font-medium text-[#172822]">{t("controls.cyclePeriod")}</span>
+                <span className="mb-1 block font-medium text-[#172822]">越行优化范围</span>
+                <div className="grid grid-cols-2 gap-1" role="group" aria-label="越行优化范围">
+                  {(
+                    [
+                      [false, "单方向优化 (推荐入门)"],
+                      [true, "双向协同优化"],
+                    ] as const
+                  ).map(([isBi, lbl]) => (
+                    <button
+                      key={String(isBi)}
+                      type="button"
+                      aria-pressed={Boolean(draft.p7Bidirectional) === isBi}
+                      onClick={() => onUpdateDraft({ p7Bidirectional: isBi })}
+                      className={`rounded py-1 text-[11px] font-semibold transition ${
+                        Boolean(draft.p7Bidirectional) === isBi ? "bg-[#124f40] text-white" : "bg-[#f4f6f4] text-[#172822]"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="font-medium text-[#172822]">{t("controls.cyclePeriod")}</span>
+                  <BufferedNumberInput
+                    ariaLabel="自定义节拍周期"
+                    value={draft.cyclePeriod ?? 20}
+                    min={10}
+                    max={60}
+                    onCommit={(c) => {
+                      const kE = c >= 60 ? 4 : Math.min(2, draft.kExpress ?? 1);
+                      const kL = c >= 60 ? 8 : Math.min(3, draft.kLocal ?? 2);
+                      onUpdateDraft({ cyclePeriod: c, kExpress: kE, kLocal: kL, localDepartures: undefined });
+                    }}
+                  />
+                </div>
                 <div className="grid grid-cols-4 gap-1">
                   {[15, 20, 30, 60].map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => {
+                        if (draft.cyclePeriod === c) return;
                         const kE = c >= 60 ? 4 : Math.min(2, draft.kExpress ?? 1);
                         const kL = c >= 60 ? 8 : Math.min(3, draft.kLocal ?? 2);
                         onUpdateDraft({ cyclePeriod: c, kExpress: kE, kLocal: kL, localDepartures: undefined });
@@ -534,16 +754,18 @@ export const ControlPanel: React.FC<Props> = ({
                 label="每周期快车班次"
                 value={draft.kExpress ?? 0}
                 min={0}
-                max={(draft.cyclePeriod ?? 60) >= 60 ? 6 : 2}
+                max={(draft.cyclePeriod ?? 20) >= 60 ? 6 : 3}
                 step={1}
+                displayValue={`${draft.kExpress ?? 0} 班 (${fmtTph(draft.kExpress ?? 0, draft.cyclePeriod ?? 20)})`}
                 onChange={(v) => onUpdateDraft({ kExpress: v })}
               />
               <SliderRow
                 label="每周期慢车班次"
-                value={draft.kLocal ?? 8}
+                value={draft.kLocal ?? 2}
                 min={1}
-                max={(draft.cyclePeriod ?? 60) >= 60 ? 10 : 4}
+                max={(draft.cyclePeriod ?? 20) >= 60 ? 10 : 4}
                 step={1}
+                displayValue={`${draft.kLocal ?? 2} 班 (${fmtTph(draft.kLocal ?? 2, draft.cyclePeriod ?? 20)})`}
                 onChange={(v) => onUpdateDraft({ kLocal: v, localDepartures: undefined })}
               />
               <SliderRow
@@ -561,32 +783,100 @@ export const ControlPanel: React.FC<Props> = ({
                     label={t("controls.expressOffset")}
                     value={draft.expressOffset ?? 0}
                     min={0}
-                    max={(draft.cyclePeriod ?? 60) - 0.5}
+                    max={(draft.cyclePeriod ?? 20) - 0.5}
                     step={0.5}
                     onChange={(v) => onUpdateDraft({ expressOffset: v })}
                   />
+                  {draft.p7Bidirectional && (
+                    <SliderRow
+                      label="S14 快车折返对准附加 (min)"
+                      value={draft.p7ExpTurnbackExtra ?? 0}
+                      min={0}
+                      max={8}
+                      step={0.5}
+                      subHint="利用快车车底余量微调返程出发相位，避免返程冲突"
+                      onChange={(v) => onUpdateDraft({ p7ExpTurnbackExtra: v })}
+                    />
+                  )}
                   {ovStations.map((stId) => {
                     const extra = draft.overtakeDwell?.[stId] ?? 0;
+                    const ovCnt = evalOut.overtakeCounts?.[stId] ?? 0;
                     return (
-                      <SliderRow
-                        key={stId}
-                        label={`${stId} 越行待避加停 (总停 ${(0.5 + extra).toFixed(1)}m)`}
-                        value={extra}
-                        min={0}
-                        max={6}
-                        step={0.5}
-                        subHint="安全越行需总停 ≥ 4.5m（前2m+停0.5m+后2m）"
-                        onChange={(v) => {
-                          const next = { ...(draft.overtakeDwell ?? {}) };
-                          if (v > 0) next[stId] = v;
-                          else delete next[stId];
-                          onUpdateDraft({ overtakeDwell: next });
-                        }}
-                      />
+                      <div key={stId} className="space-y-1">
+                        <SliderRow
+                          label={`${stId} 越行待避加停 (总停 ${(0.5 + extra).toFixed(1)}m)`}
+                          value={extra}
+                          min={0}
+                          max={6}
+                          step={0.5}
+                          onChange={(v) => {
+                            const next = { ...(draft.overtakeDwell ?? {}) };
+                            if (v > 0) next[stId] = v;
+                            else delete next[stId];
+                            onUpdateDraft({ overtakeDwell: next });
+                          }}
+                        />
+                        <div className="flex items-center justify-between text-[10.5px]">
+                          <span className="text-[#4b6158]">安全越行需总停 ≥ 4.5m</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                              ovCnt > 0 ? "bg-[#e9f2ec] text-[#15803d]" : "bg-[#f4f6f4] text-[#4b6158]"
+                            }`}
+                          >
+                            {ovCnt > 0 ? `${stId} 已触发 ${ovCnt} 次越行` : `${stId} 未触发越行 · 无需加停`}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })}
+                  {/* Keyboard-accessible local departure fine-tuning (U09) */}
+                  {p7LocDeps.length <= 4 && (
+                    <div className="rounded-lg border border-[#e5ece8] bg-[#f9fbfa] p-2 text-[11px]">
+                      <div className="mb-1 font-semibold text-[#172822]">各慢车始发时刻（可键盘微调）</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {p7LocDeps.map((dep, li) => (
+                          <label key={li} className="flex items-center justify-between gap-1 text-[#4b6158]">
+                            <span>慢车 #{li + 1}</span>
+                            <BufferedNumberInput
+                              ariaLabel={`慢车 ${li + 1} 始发时刻`}
+                              value={dep}
+                              min={0}
+                              max={(draft.cyclePeriod ?? 20) - 0.5}
+                              step={0.5}
+                              onCommit={(nv) => {
+                                const next = [...p7LocDeps];
+                                next[li] = nv;
+                                onUpdateDraft({ localDepartures: next });
+                              }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
+              <div className="space-y-2 border-t border-[#e5ece8] pt-2">
+                <div className="text-[11px] font-semibold text-[#4b6158]">可调系统约束边界</div>
+                <SliderRow
+                  label="最大车底上限"
+                  value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22}
+                  min={14}
+                  max={30}
+                  step={1}
+                  displayValue={`${draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22} 列`}
+                  onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })}
+                />
+                <SliderRow
+                  label="最高开行频率上限"
+                  value={draft.maxTphLimit ?? 24}
+                  min={8}
+                  max={30}
+                  step={2}
+                  displayValue={`${draft.maxTphLimit ?? 24} 列/h`}
+                  onChange={(v) => onUpdateDraft({ maxTphLimit: v })}
+                />
+              </div>
             </>
           )}
 
@@ -636,7 +926,7 @@ export const ControlPanel: React.FC<Props> = ({
 
         {/* Declarative Action Buttons */}
         <div className="mt-3 grid grid-cols-2 gap-1.5">
-          {pt === "P2" ? (
+          {pt === "P2" && !isCustomScenario ? (
             <>
               <button
                 type="button"
@@ -659,9 +949,8 @@ export const ControlPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setP01Blend(100);
-                  setP01Shift(0);
                   onApplyOptimal();
+                  if (pt === "P0" || pt === "P1") onUpdateDraft({ p01Blend: 100, p01Shift: 0 });
                 }}
                 className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#124f40] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d3c30]"
               >
@@ -671,9 +960,8 @@ export const ControlPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setP01Blend(0);
-                  setP01Shift(0);
                   onApplyBaseline();
+                  if (pt === "P0" || pt === "P1") onUpdateDraft({ p01Blend: 0, p01Shift: 0 });
                 }}
                 className="rounded-lg border border-[#ccd8d1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#172822] hover:bg-[#f4f6f4]"
               >
@@ -697,7 +985,7 @@ export const ControlPanel: React.FC<Props> = ({
             <GitCompare className="h-3.5 w-3.5" />
             {t("controls.compareOptimal")}
           </button>
-          {pt === "P2" && (
+          {pt === "P2" && !isCustomScenario && (
             <button
               type="button"
               onClick={onApplyBaseline}
@@ -747,7 +1035,7 @@ export const ControlPanel: React.FC<Props> = ({
             </>
           ) : (
             <div className="mt-1.5 text-[11px] font-semibold text-red-700">
-              当前方案违反约束，请先消除顶部红色提示中的冲突。
+              当前方案违反约束，请查看顶部状态栏中的具体冲突原因。
             </div>
           )}
         </div>
@@ -757,17 +1045,20 @@ export const ControlPanel: React.FC<Props> = ({
           <div className="mt-2 rounded-lg border border-[#1d5e8a]/30 bg-[#eef5fa] p-2 text-xs tabular-nums">
             <div className="flex justify-between font-medium text-[#1d5e8a]">
               <span>{t("metrics.snapshot")}</span>
-              <span>{snapshot.output.primaryMetricValue.toFixed(2)}（{snapshot.output.fleetActive} 列）</span>
+              <span>
+                {snapshot.output.primaryMetricValue.toFixed(2)}（{snapshot.output.fleetActive} {pt === "P0" ? "班" : "列"}）
+              </span>
             </div>
           </div>
         )}
 
-        {/* Secondary KPI grid */}
+        {/* Secondary KPI grid (U01: P0 displays 开行班次 instead of 占用车底!) */}
         <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs tabular-nums">
           <div className="rounded border border-[#e5ece8] p-2">
-            <div className="text-[#4b6158]">{t("metrics.fleet")}</div>
+            <div className="text-[#4b6158]">{pt === "P0" ? "开行班次" : t("metrics.fleet")}</div>
             <div className="font-bold text-[#172822]">
-              {evalOut.fleetActive} 列{evalOut.fleetMax ? ` / ${evalOut.fleetMax}` : ""}
+              {evalOut.fleetActive} {pt === "P0" ? "班" : "列"}
+              {evalOut.fleetMax ? ` / ${evalOut.fleetMax}` : ""}
             </div>
             {evalOut.fleetPooled !== evalOut.fleetIndependent && (
               <div className="text-[10px] text-[#124f40]">共池 {evalOut.fleetPooled} · 独立 {evalOut.fleetIndependent}</div>
@@ -791,33 +1082,24 @@ export const ControlPanel: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Group breakdown (shows ALL groups with consistent share & per-capita / cost metrics!) */}
+        {/* Group breakdown */}
         {evalOut.groups.length > 0 && (
           <div className="mt-2.5 border-t border-[#e5ece8] pt-2">
             <div className="mb-1 text-xs font-semibold text-[#172822]">{t("metrics.groupBreakdown")}</div>
             <div className="space-y-1 text-[11px] tabular-nums">
               {evalOut.groups.map((g, i) => (
                 <div key={i} className="flex items-center justify-between gap-2 text-[#2f453c]">
-                  <span className="truncate">
-                    {g.name}
-                    {pt !== "P0" && pt !== "P1" && pt !== "P5" && (
-                      <span className="ml-1 text-[10px] text-[#6a7f76]">({(g.share * 100).toFixed(0)}%)</span>
-                    )}
-                  </span>
-                  <span className="shrink-0 font-mono">
-                    {pt === "P6"
-                      ? `代价 ${g.meanGeneralized.toFixed(1)}`
+                  <span className="truncate">{g.name}</span>
+                  <span className="shrink-0 font-mono text-[#172822]">
+                    {pt === "P5"
+                      ? g.meanWait < 90
+                        ? `余量 +${g.meanWait.toFixed(1)}m`
+                        : "未接上"
                       : pt === "P2"
-                        ? g.meanWait > 0
-                          ? `等 ${g.meanWait.toFixed(1)}m · 计 ${g.meanGeneralized.toFixed(0)}`
-                          : `计 ${g.meanGeneralized.toFixed(0)}`
-                        : pt === "P5"
-                          ? g.meanWait < 90
-                            ? g.meanWait < 0.05
-                              ? "刚好赶上"
-                              : `充裕 ${g.meanWait.toFixed(1)}m`
-                            : "未接上"
-                          : `等 ${g.meanWait.toFixed(1)}m · 均 ${g.meanGeneralized.toFixed(1)}m`}
+                        ? `等 ${g.meanWait.toFixed(1)}m · 占 ${(g.share * 100).toFixed(0)}%`
+                        : pt === "P6"
+                          ? `均 ${g.meanWait.toFixed(2)}m · 代价 ${g.meanGeneralized.toFixed(1)}`
+                          : `人均等 ${g.meanWait.toFixed(1)}m · 综合 ${g.meanGeneralized.toFixed(1)}m`}
                   </span>
                 </div>
               ))}
@@ -826,14 +1108,21 @@ export const ControlPanel: React.FC<Props> = ({
         )}
 
         {/* Personal best footer */}
-        <div className="mt-2.5 flex items-center justify-between border-t border-[#e5ece8] pt-2 text-[11px] text-[#4b6158]">
-          <span className="tabular-nums">
-            {t("metrics.personalBest")}：<b>{personalBest !== undefined ? personalBest.toFixed(2) : "—"}</b>
-          </span>
-          <button type="button" onClick={onClearPersonalBests} title={t("metrics.clearRecords")} className="text-[#4b6158] hover:text-[#b91c1c]">
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        {personalBest !== undefined && (
+          <div className="mt-2.5 flex items-center justify-between border-t border-[#e5ece8] pt-2 text-[11px] text-[#4b6158]">
+            <span>
+              {t("metrics.personalBest")}：<b className="font-mono text-[#124f40]">{personalBest.toFixed(2)}</b>
+            </span>
+            <button
+              type="button"
+              onClick={onClearPersonalBests}
+              className="inline-flex items-center gap-0.5 text-[#4b6158] hover:text-red-700"
+              title="清除最佳记录"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
