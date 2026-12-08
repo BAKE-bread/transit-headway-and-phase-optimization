@@ -10,6 +10,7 @@ import { OperatingDiagramView } from "./views/OperatingDiagramView";
 import { ClockAndStripView } from "./views/ClockAndStripView";
 import { RegimeAndRulesView } from "./views/RegimeAndRulesView";
 import { DataTableView } from "./views/DataTableView";
+import { ProWorkbenchShell } from "./workbench/ProWorkbenchShell";
 import { t } from "./locales";
 import { formatClockTime, getP6PlaybackWindow } from "./evaluator/core";
 
@@ -243,6 +244,16 @@ export const App: React.FC = () => {
 
   const conflictSummary = st.evalOutput.infeasibilityReasons.join("；");
   const conflictCount = st.evalOutput.infeasibilityReasons.length;
+
+  // Stage 4.5 Desktop Professional Workbench routing (never rendered in Web sandbox)
+  if (st.capabilities.features.workbench_layout) {
+    return (
+      <>
+        <ProWorkbenchShell />
+        {st.showLawsModal && <GlobalLawsModal onClose={() => st.setShowLawsModal(false)} />}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f4f6f4] text-[#172822]">

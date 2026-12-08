@@ -11,7 +11,7 @@
 | [02-subproblems-spec.md](02-subproblems-spec.md) | P0–P7 与行为叠加层 B 的完整数学定义、物理耦合、求解策略、现实参数区间、基准核验与问题陈述模板 | 已定稿 |
 | [03-rule-extraction-spec.md](03-rule-extraction-spec.md) | 无量纲参数实验设计、结构类别标签、全局敏感度分析、规则卡格式与覆盖率/遗憾值检验、F1–F6 检验计划 | 已定稿 |
 | [04-software-and-ui-spec.md](04-software-and-ui-spec.md) | Web-first 双端基础架构、技术栈细化、统一通信桥、核心视图矩阵、网页沙盒交互与 i18n | 已更新（v1.8） |
-| [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) | Stage 4.5 桌面专业工作台规格：Web/桌面定位分界、P0–P7 三级精细编辑、统一多交路周期编排器、三态变量锁、非破坏性多解池、参数实验台、多停靠 UI 线框与 `.topt/` 工程协议 | 已定稿（v1.8 / CR-011） |
+| [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) | Stage 4.5 桌面专业工作台规格：Web/桌面定位分界、P0–P7 三级精细编辑、统一多交路周期编排器、三态变量锁、非破坏性多解池、参数实验台、多停靠 UI 线框与 `.topt/` 工程协议 | 已实现（CR-011） |
 | [CHANGELOG.md](CHANGELOG.md) | 规格变更日志（记录实施中全部边界修订与连锁评估，当前至 v1.8 / CR-011） | 持续维护 |
 
 ## 2. 决策日志摘要

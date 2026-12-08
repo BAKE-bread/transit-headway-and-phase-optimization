@@ -74,7 +74,7 @@
 
 | 场景 | A. 基建 / 运时 / 停时 / 折返 | B. 客流 / OD / 权重 | C. 交路 / 时刻 / 约束 |
 | --- | --- | --- | --- |
-| **P0 单站分时发车** | 时窗 `[0, horizon]`、步长 `step`（`0.25/0.5/1`m）、最小追踪 `min_headway` [L2] | 分段到达率表（增删时段与 $\lambda(t)$，柱图可拖）[L2]；离散组 `cohorts`（含择路场景）[L2]；$q_{\text{aware}}, \mu_{\text{lead}}$ [L3] | **逐班发车时刻 $t_1,\dots,t_K$ 画布拖动与表格直编** [L1/L2]；单班锁点 [L1]；分时段 $[h_{\min}(t), h_{\max}(t)]$ [L2]；班次预算 $K$ 与前沿区间 `[K_min, K_max]`、末班覆盖 `horizon` 开关 [L1/L3] |
+| **P0 单站分时发车** | 时窗 `[0, horizon]`、步长 `step`（`0.25/0.5/1`m）、最小追踪 `min_headway` [L2] | 分段到达率表（增删时段与 $\lambda(t)$，柱图可拖）[L2]；离散组 `cohorts`（含择路场景）[L2]；$q_{\text{aware}}, \mu_{\text{lead}}$ [L3] | **逐班发车时刻 $t_1,\dots,t_K$ 画布拖动与表格直编** [L1/L2]；单班锁点 [L1]；分时段 $[h_{\min}(t), h_{\max}(t)]$ [L2]；班次预算 $K$ 与前沿区间 `[K_min, K_max]`、末班覆盖 `horizon` 硬约束（CR-007 保持默认强制；若桌面启用“提前收车敏感度分析”则显式统计并单列 `(t_last, horizon]` 未服务客流与滞留人数）[L1/L3] |
 | **P1 全线分时发车与车底** | 站点表（增删站、`hub`、**逐站 `min_dwell`**）、区间正返 `min_run_fwd/bwd`、`min_headway`、两端 `min_turnback` 与计划折返（决定 $C$）、可选区间附加 [L2/L1] | 分站分时 OD 表（各站错峰波峰编辑 + 断面热力预览）[L2]；权重与 Overlay B [L3] | 逐班始发时刻编辑与单班锁点 [L1/L2]；车底上限 $N_{\max}$ 与 FIFO 循环核查（标出接续回库车底号）[L1/L3]；总班次 $K$、分时段 $[h_{\min}(t), h_{\max}(t)]$、前沿范围 `[N_min, N_max]` [L1/L3] |
 | **P2 运行时分与多枢纽接续** | 2–4 座 `hub` 启闭、逐站 `min_dwell`、两端 `min_turnback`、逐区间正返运时与独立 `max_supplement_ratio`（`0–15%`）、**外线 `B/C/D` 表**（增删、间隔候选、正返枢纽到发偏移）、`walk_time / walk_spread` [L2] | 有向换乘流 `F1..Fk` 表（权重、`target_wait`、单股 `max_wait`）[L2]；各区间正返贯通客流 `through_loads` 与进站 `entry_weights` [L2] | 主线间隔（任意时钟面/分数候选）[L1]；主线相位 $\phi_A$、两端折返 $l_1, l_2$ [L1]；**逐区间逐方向运行附加时分 $s_e^+, s_e^-$**（支持双向对称联动或独立微调）[L1/L2]；**逐外线锁定/协同调相开关** [L1/L3]；车底上限与单股硬约束 [L3] |
 | **P3 多交路大小交路与直径线** | 自由启闭中间 `turnback` 折返站、逐站 `min_turnback` 与 `turnback_max_tph`、逐站 `min_dwell`、区间正返运时、`min_headway`、**区段服务标准表 `corridor_rules`**、折返站中途换乘步行 [L2] | OD 矩阵表 + 核心/左外/右外/跨区一键缩放倍率 [L2]；换乘惩罚与 Overlay B 连续值 [L3] | 交路定义表（≤4 条：单端小交路、直径中心嵌套 `S4-S14`、错峰三交路 `S0-S18/S0-S14/S4-S18`）[L2]；**接入统一周期编排器**（§3）[L1/L2]；各交路两端折返独立编辑与双向耦合模式 [L1/L2]；车底/频次/共池规则 [L1/L3] |
@@ -94,26 +94,36 @@
 ```json
 {
   "cycle_period": "25/2",
+  "common_check_cycle": "25/2",
   "granularity": "1/4",
   "paradigm": "compromise_balanced",
+  "quantize_to_granularity": false,
   "direction_return_mode": "coupled_per_pattern",
   "corridor_groups": [
     {
       "id": "core_trunk",
       "role": "shared_corridor",
+      "group_cycle": "25/2",
       "anchor_station": "S4",
-      "slots": [
+      "slots_fwd": [
         {
           "slot_id": "T1",
           "pattern_id": "A(S0-S18)",
           "nominal_time": 0,
           "delta_offset": 0,
-          "locked_pattern": false,
-          "locked_time": false,
           "layover_end": 4,
           "station_extra_dwell": {}
         }
-      ]
+      ],
+      "slots_bwd": null
+    },
+    {
+      "id": "branch_shuttle",
+      "role": "feeder_shuttle",
+      "group_cycle": 10,
+      "anchor_station": "S10",
+      "slots_fwd": [],
+      "slots_bwd": null
     }
   ],
   "corridor_rules": [
@@ -130,9 +140,16 @@
 }
 ```
 
-**参考控制断面反算**：对组内参考断面 `anchor_station` $S_{\text{ref}}$，第 $i$ 个槽位在该断面的实际发车时刻为 $t_i^{\text{ref}} = (\tau_i^{\text{nom}} + \delta_i) \bmod T$。记交路 $p_i$ 从自身起点运行至 $S_{\text{ref}}$ 发车的累计时长为 $\Delta\tau_{p_i}(S_{\text{ref}})$，则其自身起点的始发时刻唯一反算为：
+**落盘与计算契约（按 review-5.md 锁定）**：
+1. **组周期、方向槽位与公共校核周期**：每个 `corridor_group` 显式持有 `group_cycle`（默认继承全局 `cycle_period`；如 P4 独立辅支穿梭车可设独立周期 $T_{\text{sh}}$）；跨组接续校核周期取全部启用组周期的最小公倍数 `common_check_cycle = lcm(group_cycles)`。`direction_return_mode` 为 `coupled_per_pattern` / `coupled_per_slot` 时仅持久化 `slots_fwd`（`slots_bwd = null`，由物理耦合推导返程）；切为 `independent_return_matched` 时持久化 `slots_bwd` 独立返程槽位。
+2. **锁态单一真源**：槽位 JSON 本身不单独持久化 `locked_pattern / locked_time` 副本，全部锁态以请求/变体中的 `VariableLockSpec`（§4.1）为唯一真源，编排台令牌上的锁徽从中派生。
+3. **参考断面合法性与反算公式**：`anchor_station` $S_{\text{ref}}$ 必须属于该组内全部启用交路的公共停靠站（如 P4 干线核心段内所有交路均经过 `S4`）。第 $i$ 个槽位在 $S_{\text{ref}}$ 的实际发车时刻为 $t_i^{\text{ref}} = (\tau_i^{\text{nom}} + \delta_i) \bmod T_g$，其自身起点始发时刻唯一反算为：
 
-$$t_i^{\text{orig}} = \big(t_i^{\text{ref}} - \Delta\tau_{p_i}(S_{\text{ref}})\big) \bmod T$$
+$$t_i^{\text{orig}} = \big(t_i^{\text{ref}} - \Delta\tau_{p_i}(S_{\text{ref}})\big) \bmod T_g$$
+
+4. **M1 步长无法整除计划粒度时的规则**：当 $T_g / M$ 无法落到 `granularity` 网格（例如 $T_g = 12.5\text{m}, M = 4 \Rightarrow 3.125\text{m}$ 无法落于 `0.25m` 网格）时：
+   - 默认（`quantize_to_granularity: false`）：内部以精确有理数 `Fraction` 保持严格等距（`CV⁺ = 0.00`），界面在步长旁标注精确分数并提示非网格对齐；
+   - 开启网格对齐（`quantize_to_granularity: true`）：各槽名义时刻向最近 `granularity` 整数倍取整（如 `0.00 / 3.25 / 6.25 / 9.50`），实时重算并如实展示实际 `CV⁺`（不再宣称 `0.00`）。
 
 **三类子问题的统一表达**：
 - **P3（单端 / 中心对称嵌套 / 错峰三交路 `1:1:1`）**：单组 `core_trunk`，`anchor_station` 取公共核心入口或中心站（单端取 `S0`，直径嵌套/错峰三交路取 `S4`），支持 2–4 条交路与任意槽数 $M$。
@@ -184,14 +201,17 @@ $$t_i^{\text{orig}} = \big(t_i^{\text{ref}} - \Delta\tau_{p_i}(S_{\text{ref}})\b
 - **L4 相位、折返与时刻层**（单班时刻 $t_k$、相位 $\phi_p$、槽位偏移 $\delta_i$、折返停留 $l$、运行附加时分 $s_e$、枢纽站停加时、等候上限 $c$）；
 - **L5 约束边界与行为层**（车底上限、最高/最低频率、追踪间隔、小站最大候车、维修天窗、Overlay B；默认始终生效）。
 
-| 快捷作用域预设 | L1 | L2 | L3 | L4 | L5 | 适用情形 |
+| 快捷作用域预设 | 结构 | 频次 | 插序 | 时刻 | 边界 | 适用情形 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `polish_timing`（仅精调时刻） | 🔒 | 🔒 | 🔒 | ○ | 🔒 | 锁定当前交路、周期与序列，仅求最优相位、折返、附加时分与待避 |
+| `polish_timing`（仅精调时刻） | 🔒 | 🔒 | 🔒 | ○ | 🔒 | 锁定当前交路、周期与序列，仅求最优相位、折返、附加时分与待避（仍保留用户显式锁定的单班时刻） |
 | `optimize_sequence`（定频优插序） | 🔒 | 🔒 | ○ | ○ | 🔒 | 锁定交路与各交路班次，优化发车插序与时刻 |
 | `custom_locks`（自定义锁） | 按项 | 按项 | 按项 | 按项 | 🔒 | 严格按用户逐变量设置的三态锁矩阵执行 |
-| `global_explore`（全局探索） | ○ | ○ | ○ | ○ | 🔒 | 临时挂起 L1–L3 锁探索跨结构方案，**结果强制标注 `crosses_locks` 且绝不覆盖工作区** |
+| `global_explore`（全局探索） | 挂起 | 挂起 | 挂起 | 保留单班🔒，其余○ | 🔒 | 临时挂起 L1–L3 锁探索跨结构方案，**保留 L4 中用户锁定的单班时刻**，并在结果中逐项列出 `suspended_locks[]` 与 `crosses_locks[]`；绝不覆盖工作区 |
 
-**不可行冲突核与单锁松弛（1-Lock Relaxation）**：当前锁组合无可行解时，求解器严禁静默破锁，必须返回结构化 `infeasibility_report`，列明违约细项，并对锁定维度逐一试探最小单锁松弛值（例如“将 `fleet_max` 放宽至 ≥19 列”或“将 `cycle_period` 放宽至 12–20m”），供用户单点确认后重算。
+**唯一求解真源与不可行冲突核（1-Lock Relaxation）**：
+1. 全部求解与校验一律以 `VariableLockSpec` 字典为唯一真源（画布、槽位令牌与右栏徽章均从中派生）；
+2. 求解状态严格区分 **`infeasible_proven`（已证实不可行）** 与 **`no_feasible_within_budget`（预算内未找到可行解）**；
+3. 当前锁组合无可行解时严禁静默破锁，必须返回 `infeasibility_report` 与单锁松弛建议；**单锁松弛仅允许对可调整的计划边界与锁项（如 `fleet_max`、`cycle_period`、`max_local_wait`、`curfew`、某 L1–L3 锁）给出建议，物理安全下限（`min_headway`、`min_turnback`、`junction_min_headway`、`overtaking_clear_time`）始终作为不可逾越的硬校核底线**。
 
 ### 4.2 四种求解模式与两级结构多样性去重
 
@@ -208,12 +228,16 @@ $$t_i^{\text{orig}} = \big(t_i^{\text{ref}} - \Delta\tau_{p_i}(S_{\text{ref}})\b
    - P5 按 `(connected_flow_ids, active_hold_hubs)` 分桶；P6 按 `(regime_label, caught_scenario_indices, round(phase/0.5))` 分桶；P7 按 `(T, express_stops, k_exp, k_loc, overtake_counts, fleet, bidirectional)` 分桶；P2 按 `(h_A, fleet, regime, supp_edges_mask, layover_band)` 分桶；P0/P1 按 `(fleet, trips_K, regime, lead/gap_band)` 及时刻向量 $L_1$ 最小间距分桶。
 2. **二级·高锁定退化策略（`timing_tradeoff`）**：当 L1–L3 全部锁死导致所有可行解共享同一 `struct_sig` 时，自动转为 L4 环面距离 $\ge \Delta_{\min}$ 且在 `(主目标, 最差群体等待, CV, 车底余量)` 上非支配的 3–5 个权衡解。
 
-### 4.3 非破坏性求解与提交闭环（Staging Pool）
+### 4.3 非破坏性求解、修订号校验与提交闭环（Staging Pool）
 
-1. 后台 `task.completed` **严禁直接改写 `workingDraft`**，结果统一进入候选解池（Staging Pool）；
-2. 鼠标悬停候选卡片 → 运行图与节拍轨叠加半透明虚线**叠影层（Ghost Layer）**，移出即消失；
-3. 点击候选卡片 → 钉住叠影并展开两段式 Diff：**变动变量清单**（已锁变量标注 `🔒 0变动`）+ **分群损益表**（明确标红所有受损群体及增幅）；
-4. 仅当用户显式点击 **`采纳全部`**（压入 Undo 栈）、**`仅采纳时刻`**（仅写入 L4）或 **`另存为变体`**（写入 `.topt/variants/`）时，才变更工作区数据。
+1. **绑定来源修订号**：每次 `solve.start` 携带 `source_variant_id` 与递增 `source_revision`，`task.completed` 严禁直接改写 `workingDraft`，结果携带来源标识落入 Staging Pool；
+2. **键盘与悬停双通道预览**：鼠标悬停或键盘聚焦/按下 `预览叠影` 切换键 → 运行图与节拍轨叠加半透明虚线**叠影层（Ghost Layer）**；
+3. **点击展开 Diff**：钉住叠影并展开两段式 Diff——`变动变量`（已锁变量标注 `🔒 0变动`）+ `分群损益表`（标出 `▲ 受损` 群体及增幅）；
+4. **受控显式提交与滞后重校**：
+   - 若后台求解期间用户已修改草稿或切换变体（`source_revision != current_revision` 或 `source_variant_id != active_variant_id`），点击采纳前必须基于当前目标草稿实时重评并提示差异；
+   - **`仅采纳时刻`**：先校验槽位数量与交路归属一一对应，再对合并后的时刻表执行全站物理约束与当前变量锁复核（不兼容则禁用并明示原因）；
+   - **跨锁候选（`crosses_locks.length > 0`）**：默认主操作按钮为 **`另存为变体`**，避免误破当前变体已定锁定承诺；
+   - 仅当用户显式点击 **`采纳全部`**（压入 Undo 栈）、**`仅采纳时刻`** 或 **`另存为变体`** 时，才变更工作区数据。
 
 ---
 
@@ -279,9 +303,9 @@ $$J_{\text{eff}}(s) = J_{\text{base}}(s; \alpha_w, \alpha_{\text{ride}}, \alpha_
 ```
 
 **响应式与分屏规则**：
-- `1280×768`：左工程抽屉默认收起（点击活动栏图标滑出覆盖），主舞台占宽 $\ge 72\%$；
-- `1440×900`：左 `216px`（`Ctrl+B`）+ 右 `340px`（`Ctrl+I`）+ 底 `232px`（P3/P4/P7 默认展开，其余默认收起至 `28px`，`Ctrl+J` 显隐、`Shift+Ctrl+J` 临时放大至 70% 高）；
-- `≥1680px`：主舞台右上角开放 `[分屏]`，支持「运行图」常驻左侧、`50/50` 并排对照「数据表 / 变体比选 / 周转链 / 实验台」。
+- `1280×768`：左工程抽屉默认收起（点击活动栏图标滑出覆盖），右检视栏收窄至 `310px`（按需可折叠至 `0px`），确保主舞台宽度为 `926px`（占比 **72.3%**）；
+- `1440×900`：左 `216px`（`Ctrl+B`）+ 右 `340px`（`Ctrl+I`）+ 底 `232px`（P3/P4/P7 默认展开，其余默认收起至 `28px`，`Ctrl+J` 显隐、`Shift+Ctrl+J` 临时放大至 70% 高），主舞台宽 `840px`（收起左栏 `1056px`）；
+- **按主舞台可用宽度启用分屏**：当主舞台实际可用宽度 `>= 1120px`（保障双侧各 `>= 560px` 可读宽度，例如 `1920px` 全宽或 `1680px` 收起左/右栏时）激活 `[分屏]`，支持「运行图」常驻左侧、`50/50` 并排对照「数据表 / 变体比选 / 周转链 / 实验台」。
 
 ### 6.2 底部宽幅「节拍轨道编排台」（取代旧版窄侧栏卡片）
 
@@ -289,15 +313,15 @@ $$J_{\text{eff}}(s) = J_{\text{base}}(s; \alpha_w, \alpha_{\text{ride}}, \alpha_
 
 ```text
 ┌─ [周期编排] [时钟与间隔] [审计台 0错·1警] [分群] [任务] ──────────────────────────────────── [模板▾] [⤢] [▾] ┐
-│ 范式 [M1 核心严格等距 ▾] │ 基准断面 [S10 ▾] │ T [ 20 ]m ⇄ h0 [ 5.00 ]m ⇄ [ 12.0 ]列/h │ 返程 [统一|逐班|独立] │ [M5枚举] │
+│ 范式 [M1 核心严格等距 ▾] │ 基准断面 [S4 ▾]  │ T [ 20 ]m ⇄ h0 [ 5.00 ]m ⇄ [ 12.0 ]列/h │ 返程 [统一|逐班|独立] │ [M5枚举] │
 ├──────────────────────────┼─────────────────────────────────────────────────────────┼──────────────────────────┤
 │ 交路配比 (4/4)           │ 节拍时间轨 [00:00 ────────────────────────── 20:00)      │ 区段服务标准 (3)         │
-│ ━ [B1] S0-S15 [- 2 +] 6/h│  ├───────────┼───────────┼───────────┼───────────┤ + 正向│ S00-S10  5.0/5.0/5.0  ●  │
+│ ━ [B1] S0-S15 [- 2 +] 6/h│  ├───────────┼───────────┼───────────┼───────────┤ + 正向│ S04-S10  5.0/5.0/5.0  ●  │
 │ ╌ [B2] S0-S20 [- 1 +] 3/h│  [#1 B1 🔒] ─5.0─ [#2 B2 ○] ─5.0─ [#3 B1 ○] ─5.0─ [#4 C ○] ─5.0─┐│ S10-S15 10.0/10.0/10.0●  │
-│ ┈ [C ] S0-S08 [- 1 +] 3/h│      00:00         05:00         10:00         15:00 (回绕)┘│ S10-S20 10.0/10.0/10.0●  │
+│ ┈ [C ] S4-S10 [- 1 +] 3/h│      00:00         05:00         10:00         15:00 (回绕)┘│ S10-S20 10.0/10.0/10.0●  │
 │ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │  ├───────────┼───────────┼───────────┼───────────┤ - 返程│  (含 Sh 接续校核)       │
 │ 独立组 · 辅支穿梭 (S10)   │  ▼1B1(01.5) ─4.5─ ▼2B2(06.0) ─5.5─ ▼3B1(11.5) ─5.0─ ▼4C(16.5) │                          │
-│ ┄ [Sh] S10-S20 [- 2 +]6/h│  CV⁺ 0.00 │ CV⁻ 0.08  [对齐返程 ↗] (悬停预览增量)         │                          │
+│ ┄ [Sh] S10-S20 [- 2 +]6/h│  CV⁺ 0.00 │ CV⁻ 0.08  [预览对齐] [对齐返程]             │                          │
 │   独立周期 T_sh [10]m  ○  │  ├─ 辅支穿梭独立轨 (对齐 S10 来车 ▼) ──────────────────┤│                          │
 │                          │  ▼B1到    [Sh#1 02.5 ○] ───10.0─── ▼B1到 [Sh#2 12.5 ○] ││                          │
 └──────────────────────────┴─────────────────────────────────────────────────────────┴──────────────────────────┘
@@ -308,12 +332,12 @@ $$J_{\text{eff}}(s) = J_{\text{base}}(s; \alpha_w, \alpha_{\text{ride}}, \alpha_
   - **P4（Y 形线）**：干线耦合交路 `B1/B2/C/J` 共享主轨；辅支穿梭车 `Sh` 自动落于下方独立子轨并投影干线在 `S10` 的到站刻度 `▼`，直接目视对齐同台换乘。
   - **P7（快慢车）**：主轨直接用配对弧连接待避慢车（`∥S06+4.0m`）与越行快车（`⚡S06`），点击标记切换越行站或锁定越行关系。
 - **单令牌点击浮层与无障碍键盘**：左键点击任意令牌打开 `200px` 浮层（切交路、切三态锁、输精确时刻/偏移 $\delta_i$、设越行站、删槽位）；支持 `←/→` 选槽、`Alt+←/→` 按粒度步进微调、`L` 切锁、`Delete` 删除。
-- **返程对齐先预览后提交**：悬停 `[对齐返程]` 即在返程轨与运行图投射所需折返增量及目标 `CV⁻`，点击才写入草稿。
+- **返程对齐先预览后提交（支持键盘与鼠标）**：鼠标悬停、键盘聚焦或点击 `[预览对齐]` 即在返程轨与运行图投射所需折返增量及目标 `CV⁻`，点击 `[对齐返程]` 才写入草稿。
 
 ### 6.3 右栏「约束锁」与「求解 / 候选解池」展示
 
-- 右栏顶部常驻 5 枚微型层锁徽章 `L1🔒 L2🔒 L3⇿ L4○ L5🔒`（图形 + 色相 + 线框三重编码：`🔒` 实底实框 / `⇿` 浅蓝实框 / `○` 白底虚框），与运行图及节拍轨句柄锁态双向同步。
-- **候选解池（Staging）**：支持按目标值、车底、最差等待、CV 排序；帕累托模式在列表上方附 `140px` ECharts 小前沿图联动选点；每张展开卡片固定展示两段——`变动变量` + `分群损益（标出 ▲ 受损群体）` + 底部三按钮 `[采纳全部]` `[仅采纳时刻]` `[另存为变体]`。
+- 右栏顶部常驻 5 枚微型层锁徽章 **`结构🔒 频次🔒 插序⇿ 时刻○ 边界🔒`**（使用清晰中文语义短标签，避免与参数编辑分级 `L1–L3` 重名；采用图形 + 色相 + 线框三重编码：`🔒` 实底实框 / `⇿` 浅蓝实框 / `○` 白底虚框），均支持键盘 `Tab`/`Enter` 切换并与运行图及节拍轨句柄锁态双向同步。
+- **候选解池（Staging）**：支持按目标值、车底、最差等待、CV 排序；帕累托模式在列表上方附 `140px` ECharts 小前沿图联动选点；每张候选卡片提供键盘可操作的 `[叠影]` 切换键，展开后展示 `变动变量` + `分群损益（标出 ▲ 受损群体）` + 底部提交按钮 `[采纳全部]` `[仅采纳时刻]` `[另存为变体]`（跨锁候选默认高亮 `[另存为变体]`）。
 - **1-Lock Relaxation 修复条**：无可行解时于候选池顶部展示冲突核与 1–3 条单锁松弛项，每项附预计目标与 `[松弛重算]` 按钮。
 
 ### 6.4 专业主舞台视图与视觉编码规范
@@ -373,12 +397,14 @@ $$J_{\text{eff}}(s) = J_{\text{base}}(s; \alpha_w, \alpha_{\text{ride}}, \alpha_
 ```text
 line_study.topt/
 ├── workspace.json            # schema_version="2.0", active_variant_id, objective_profiles[], default_locks, ui_layout
-├── base_scenario.json        # OperatingScenario（支持 Schema 1.0 / 1.1）
+├── base_scenario.json        # 初始基准场景（Schema 1.0 / 1.1）
+├── scenarios/
+│   └── scen_<rev>.json       # 内容寻址的场景修订副本（当变体修改了基建/客流/外线时持久化，确保复开精确复现比选）
 ├── variants/
-│   ├── var_baseline.json     # VariantRecord: {id, name, tags, notes, draft, locks, objective_profile_id, eval_snapshot, parent_id, created_at}
+│   ├── var_baseline.json     # VariantRecord: {id, name, revision, scenario_ref, tags, notes, draft, locks, objective_profile_id, eval_snapshot, parent_id, created_at}
 │   └── var_<id>.json
 ├── solve_runs/
-│   └── run_<id>.json         # SolveRequestV2 + SolveResultV2（候选池与 Diff 快照）
+│   └── run_<id>.json         # SolveRequestV2 + SolveResultV2（含 source_variant_id & source_revision、候选池与 Diff 快照）
 ├── experiments/
 │   ├── exp_<id>.meta.json    # 轴定义、种子、求解器版本、质量门禁（exact / approximate）
 │   ├── exp_<id>.result.json  # What-If / 1D / 2D / Sobol / 重拟合规则卡
@@ -409,10 +435,10 @@ line_study.topt/
   2. 新增 `transfer_phase/solvers/constrained.py` 实现五层三态 `VariableLockSpec`、`ObjectiveProfile`、4 种求解模式（含 HiGHS No-Good Cut 与 $\varepsilon$-约束前沿）、循环同构去重 `canonical_necklace`、变量/分群 Diff 与 `1-Lock Relaxation`（同时修复当前 `worker.py` 调用 `optimize_p7` 的参数签名不匹配）；
   3. 接入 `transfer_phase/analysis/lab.py`（动态参数注册表、4 类实验、内容哈希缓存与 JSONL 断点续算）及 `.topt/` 工程读写与 CSV/MD 导出，全面解耦 `worker.py` 与 `export_web_bundles.py`。
 - **Stage 4.5B（前端 Pro Workbench Shell 与统一「节拍轨道编排台」）**：
-  1. 在 `App.tsx` 按 `capabilities.workbench_layout` 路由双态壳层（保持 Web 三栏沙盒零回退），实现桌面 `100vw × 100vh` 顶栏/活动栏/变体树/主画布/右检视/底部 Dock/状态栏；
-  2. 彻底移除右侧窄栏旧 P3 卡片，在底部宽幅 Dock 落地覆盖 P3/P4/P7 的「节拍轨道编排台」（含 M1–M6、分数周期三向联动、P4 独立穿梭轨、P7 越行配对弧、区段合规灯与返程悬停预览）；
+  1. 在 `App.tsx` 按 `capabilities.features.workbench_layout` 路由双态壳层（保持 Web 三栏沙盒零回退；旧版后端缺失该字段时默认回退 `false`），实现桌面 `100vw × 100vh` 顶栏/活动栏/变体树/主画布/右检视/底部 Dock/状态栏；
+  2. 彻底移除右侧窄栏旧 P3 卡片，在底部宽幅 Dock 落地覆盖 P3/P4/P7 的「节拍轨道编排台」（含 M1–M6、分数周期三向联动、P4 独立穿梭轨、P7 越行配对弧、区段合规灯与返程键盘/悬停预览）；
   3. 扩展 `useAppStore.ts` 为 `lockSlice`、`objectiveSlice`、`stagingPoolSlice`、`workspaceVariantsSlice`、`parametricLabSlice`，移除 `task.completed` 破坏性覆盖逻辑。
 - **Stage 4.5C（求解室 Diff/叠影、L2 电子表格、周转链与参数实验台）**：
-  1. 实现右侧三页签（`属性` / `约束锁` / `求解`）、运行图悬停 Ghost 叠影、变量/受损群体 Diff、1-Lock Relaxation 修复条与底部 `审计台` 坐标跳转定位；
+  1. 实现右侧三页签（`属性` / `约束锁` / `求解`）、运行图键盘/悬停 Ghost 叠影、变量/受损群体 Diff、1-Lock Relaxation 修复条与底部 `审计台` 坐标跳转定位；
   2. 实现 L2 精细数据表格编辑器（含 CSV 粘贴与逐格校验）、多变体横向比选、车底周转链甘特图、自定义轴 Parametric Lab 渐进式 ECharts 画布与工程交付物导出；
-  3. 同步更新 `web/src/locales/zh-CN.json`、跨语言黄金一致性测试、PySide6 桌面实机 E2E 与 `README.md`。
+  3. 同步更新 `web/src/locales/zh-CN.json`、跨语言黄金一致性测试、PySide6 桌面实机端到端验收（**黄金验收路径：打开 P3 算例 → 编排并锁住一个槽位 → 求解时继续编辑 → 审阅候选差异 → 另存为变体并重开工程**）与 `README.md`。

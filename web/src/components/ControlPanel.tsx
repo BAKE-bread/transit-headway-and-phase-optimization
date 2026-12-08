@@ -4,7 +4,6 @@ import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/
 import {
   autoChooseP4Layovers,
   autoStaggerP4Departures,
-  buildP3CoreUniformPlan,
   formatClockTime,
   getP2LayoverBounds,
   getP5DepartureBounds,
@@ -130,14 +129,6 @@ interface Props {
   onImportScenario: (raw: unknown) => { ok: boolean; error?: string };
 }
 
-const P3_INTERLEAVING_PRESETS: { label: string; seq: ("full" | "short")[] }[] = [
-  { label: "(大、小)", seq: ["full", "short"] },
-  { label: "(大、大、小)", seq: ["full", "full", "short"] },
-  { label: "(大、小、小)", seq: ["full", "short", "short"] },
-  { label: "(大、大、小、大、小)", seq: ["full", "full", "short", "full", "short"] },
-  { label: "(大、小、大、小、小)", seq: ["full", "short", "full", "short", "short"] },
-];
-
 const P4_CLASS_LABELS: Record<string, string> = {
   branch_primary: "主支全程 (S0-S15)",
   branch_secondary: "辅支全程 (S0-S20)",
@@ -244,33 +235,9 @@ export const ControlPanel: React.FC<Props> = ({
 
   const p3LayMax = useMemo(() => {
     const T = draft.cyclePeriod ?? 12;
-    if (draft.p3InterleavingMode === "core_uniform") {
-      return Math.round((2.5 + Math.min(24, T)) * 2) / 2;
-    }
     const hEff = T / Math.max(1, draft.kShort ?? 1);
     return Math.round((2.5 + Math.min(16, hEff)) * 2) / 2;
-  }, [draft.cyclePeriod, draft.kShort, draft.p3InterleavingMode]);
-
-  const applyP3InterleavingSeq = (seq: ("full" | "short")[], alignLayover = true) => {
-    const T = draft.cyclePeriod ?? 12;
-    const plan = buildP3CoreUniformPlan(
-      scenario,
-      T,
-      seq,
-      draft.shortPatternId ?? p3ShortPats[0]?.id ?? null,
-      0,
-      draft.layoverFullEnd,
-    );
-    const snappedLay = Math.round(plan.idealShortLayover * 100) / 100;
-    onUpdateDraft({
-      p3InterleavingMode: "core_uniform",
-      p3InterleavingSeq: seq,
-      p3CoreShift: 0,
-      kFull: plan.kFull,
-      kShort: plan.kShort,
-      ...(alignLayover && plan.kShort > 0 ? { layoverShortEnd: snappedLay } : {}),
-    });
-  };
+  }, [draft.cyclePeriod, draft.kShort]);
 
   const p4LayMax = useMemo(() => {
     const b2Pat = scenario.service_plan.patterns.find((p) => p.service_class === "branch_secondary");
@@ -578,205 +545,46 @@ export const ControlPanel: React.FC<Props> = ({
                   </div>
                 </div>
               )}
-              {capabilities.features.advanced_interleaving && p3ShortPats.length > 0 && (
-                <div className="space-y-2 rounded-lg border border-[#ccd8d1] bg-[#f7faf8] p-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#124f40]">发车编排模式（桌面高级）</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateDraft({ p3InterleavingMode: "independent", p3CoreShift: 0 })}
-                      className={`rounded py-1 text-[11px] font-semibold ${
-                        (draft.p3InterleavingMode ?? "independent") === "independent"
-                          ? "bg-[#124f40] text-white"
-                          : "border border-[#ccd8d1] bg-white text-[#172822]"
-                      }`}
-                    >
-                      各交路独立等间隔
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const existing =
-                          draft.p3InterleavingSeq && draft.p3InterleavingSeq.length >= 2
-                            ? draft.p3InterleavingSeq
-                            : (["full", "full", "short", "full", "short"] as ("full" | "short")[]);
-                        applyP3InterleavingSeq(existing, true);
-                      }}
-                      className={`rounded py-1 text-[11px] font-semibold ${
-                        draft.p3InterleavingMode === "core_uniform"
-                          ? "bg-[#124f40] text-white"
-                          : "border border-[#ccd8d1] bg-white text-[#172822]"
-                      }`}
-                    >
-                      核心段等间隔交错
-                    </button>
-                  </div>
-
-                  {draft.p3InterleavingMode === "core_uniform" && (
-                    <div className="space-y-2 pt-1">
-                      <div className="text-[11px] text-[#4b6158]">
-                        周期内全部列车在核心段按等间隔发车（正向不均系数 = 0），点击下方预设或槽位可自由编排比例：
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {P3_INTERLEAVING_PRESETS.map((preset) => {
-                          const curSeq = draft.p3InterleavingSeq ?? [];
-                          const active =
-                            curSeq.length === preset.seq.length &&
-                            curSeq.every((v, idx) => v === preset.seq[idx]);
-                          return (
-                            <button
-                              key={preset.label}
-                              type="button"
-                              onClick={() => applyP3InterleavingSeq(preset.seq, true)}
-                              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                                active
-                                  ? "bg-[#1d5e8a] text-white"
-                                  : "border border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#e9f2ec]"
-                              }`}
-                            >
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span className="min-w-0 font-medium text-[#172822]">
-                            周期序列（{(draft.p3InterleavingSeq ?? []).length} 槽，点击切换）
-                          </span>
-                          <div className="flex shrink-0 gap-1">
-                            <button
-                              type="button"
-                              disabled={(draft.p3InterleavingSeq?.length ?? 0) >= 10}
-                              onClick={() => {
-                                const cur = [...(draft.p3InterleavingSeq ?? ["full", "short"]), "short" as const];
-                                applyP3InterleavingSeq(cur, false);
-                              }}
-                              className="whitespace-nowrap rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#124f40] disabled:opacity-40"
-                            >
-                              +槽位
-                            </button>
-                            <button
-                              type="button"
-                              disabled={(draft.p3InterleavingSeq?.length ?? 0) <= 2}
-                              onClick={() => {
-                                const cur = [...(draft.p3InterleavingSeq ?? ["full", "short"])];
-                                cur.pop();
-                                if (!cur.includes("full")) cur[0] = "full";
-                                applyP3InterleavingSeq(cur, false);
-                              }}
-                              className="whitespace-nowrap rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#4b6158] disabled:opacity-40"
-                            >
-                              -槽位
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(draft.p3InterleavingSeq ?? []).map((slot, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => {
-                                const cur = [...(draft.p3InterleavingSeq ?? [])];
-                                const nextVal = slot === "full" ? "short" : "full";
-                                if (nextVal === "short" && cur.filter((x) => x === "full").length <= 1) return;
-                                cur[idx] = nextVal;
-                                applyP3InterleavingSeq(cur, false);
-                              }}
-                              className={`rounded px-2 py-1 font-mono text-[11px] font-bold transition ${
-                                slot === "full"
-                                  ? "bg-[#124f40] text-white"
-                                  : "bg-[#1d5e8a] text-white"
-                              }`}
-                            >
-                              {idx + 1}:{slot === "full" ? "大" : "小"}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => applyP3InterleavingSeq(draft.p3InterleavingSeq ?? ["full", "short"], true)}
-                        className="w-full rounded border border-[#124f40]/40 bg-white py-1 text-[11px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
-                      >
-                        对齐双向等间隔折返停留
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {draft.p3InterleavingMode === "core_uniform" && capabilities.features.advanced_interleaving ? (
+              <SliderRow
+                label="每周期全程大交路班次"
+                value={draft.kFull ?? 2}
+                min={1}
+                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                step={1}
+                displayValue={`${draft.kFull ?? 2} 班 (${fmtTph(draft.kFull ?? 2, draft.cyclePeriod ?? 12)})`}
+                onChange={(v) => onUpdateDraft({ kFull: v })}
+              />
+              <SliderRow
+                label="每周期小交路班次"
+                value={draft.kShort ?? 0}
+                min={0}
+                max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
+                step={1}
+                displayValue={`${draft.kShort ?? 0} 班 (${fmtTph(draft.kShort ?? 0, draft.cyclePeriod ?? 12)})`}
+                onChange={(v) => {
+                  const nextMax = Math.round((2.5 + Math.min(16, (draft.cyclePeriod ?? 12) / Math.max(1, v))) * 2) / 2;
+                  onUpdateDraft({ kShort: v, layoverShortEnd: Math.min(nextMax, draft.layoverShortEnd ?? 4) });
+                }}
+              />
+              {(draft.kShort ?? 0) > 0 && (
                 <>
                   <SliderRow
-                    label="小交路核心微调 (min)"
-                    value={draft.p3CoreShift ?? 0}
-                    min={-Math.max(0.5, Math.round(((draft.cyclePeriod ?? 12) / (2 * Math.max(1, draft.p3InterleavingSeq?.length ?? 2))) * 4) / 4)}
-                    max={Math.max(0.5, Math.round(((draft.cyclePeriod ?? 12) / (2 * Math.max(1, draft.p3InterleavingSeq?.length ?? 2))) * 4) / 4)}
-                    step={0.25}
-                    subHint="0.00m 时核心段正向发车严格等间隔"
-                    onChange={(v) => onUpdateDraft({ p3CoreShift: v })}
-                  />
-                  {(draft.kShort ?? 0) > 0 && (
-                    <SliderRow
-                      label={t("controls.shortLayover")}
-                      value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
-                      min={2.5}
-                      max={p3LayMax}
-                      step={0.25}
-                      subHint={`自适应范围 2.5–${p3LayMax}m`}
-                      onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  <SliderRow
-                    label="每周期全程大交路班次"
-                    value={draft.kFull ?? 2}
-                    min={1}
-                    max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
-                    step={1}
-                    displayValue={`${draft.kFull ?? 2} 班 (${fmtTph(draft.kFull ?? 2, draft.cyclePeriod ?? 12)})`}
-                    onChange={(v) => onUpdateDraft({ kFull: v })}
-                  />
-                  <SliderRow
-                    label="每周期小交路班次"
-                    value={draft.kShort ?? 0}
+                    label={t("controls.offsetShort")}
+                    value={draft.offsetShort ?? 6}
                     min={0}
-                    max={(draft.cyclePeriod ?? 12) >= 60 ? 12 : 6}
-                    step={1}
-                    displayValue={`${draft.kShort ?? 0} 班 (${fmtTph(draft.kShort ?? 0, draft.cyclePeriod ?? 12)})`}
-                    onChange={(v) => {
-                      const nextMax = Math.round((2.5 + Math.min(16, (draft.cyclePeriod ?? 12) / Math.max(1, v))) * 2) / 2;
-                      onUpdateDraft({ kShort: v, layoverShortEnd: Math.min(nextMax, draft.layoverShortEnd ?? 4) });
-                    }}
+                    max={(draft.cyclePeriod ?? 12) - 0.5}
+                    step={0.5}
+                    onChange={(v) => onUpdateDraft({ offsetShort: v })}
                   />
-                  {(draft.kShort ?? 0) > 0 && (
-                    <>
-                      <SliderRow
-                        label={t("controls.offsetShort")}
-                        value={draft.offsetShort ?? 6}
-                        min={0}
-                        max={(draft.cyclePeriod ?? 12) - 0.5}
-                        step={0.5}
-                        onChange={(v) => onUpdateDraft({ offsetShort: v })}
-                      />
-                      <SliderRow
-                        label={t("controls.shortLayover")}
-                        value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
-                        min={2.5}
-                        max={p3LayMax}
-                        step={0.5}
-                        subHint={`自适应范围 2.5–${p3LayMax}m`}
-                        onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
-                      />
-                    </>
-                  )}
+                  <SliderRow
+                    label={t("controls.shortLayover")}
+                    value={Math.min(p3LayMax, draft.layoverShortEnd ?? 4)}
+                    min={2.5}
+                    max={p3LayMax}
+                    step={0.5}
+                    subHint={`自适应范围 2.5–${p3LayMax}m`}
+                    onChange={(v) => onUpdateDraft({ layoverShortEnd: v })}
+                  />
                 </>
               )}
             </>

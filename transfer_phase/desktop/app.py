@@ -161,15 +161,27 @@ def launch_desktop(
             mb = self.menuBar()
             m_file = mb.addMenu("文件(&F)")
 
-            act_open = QAction("打开方案 JSON…", self)
+            act_open = QAction("打开方案 JSON / .topt…", self)
             act_open.setShortcut("Ctrl+O")
             act_open.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-open'))"))
             m_file.addAction(act_open)
 
-            act_save = QAction("保存当前方案 JSON…", self)
+            act_open_dir = QAction("打开工程目录 (.topt)…", self)
+            act_open_dir.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-open-dir'))"))
+            m_file.addAction(act_open_dir)
+
+            act_save = QAction("保存当前方案 / 工程…", self)
             act_save.setShortcut("Ctrl+S")
             act_save.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-save'))"))
             m_file.addAction(act_save)
+
+            act_save_dir = QAction("另存为工程目录 (.topt)…", self)
+            act_save_dir.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-save-dir'))"))
+            m_file.addAction(act_save_dir)
+
+            act_export = QAction("导出工程交付物 (CSV/报告)…", self)
+            act_export.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-export'))"))
+            m_file.addAction(act_export)
 
             m_file.addSeparator()
             act_quit = QAction("退出(&Q)", self)
@@ -232,18 +244,21 @@ def launch_desktop(
 
             js_probe = r"""
             (function() {
-              var hasHeading = document.body.innerText.indexOf('早高峰单站排班') >= 0 || document.body.innerText.indexOf('本地计算版') >= 0;
+              var txt = document.body.innerText || '';
+              var hasProWorkbench = Boolean(document.querySelector('[data-pro-workbench="true"]'));
+              var hasHeading = hasProWorkbench || txt.indexOf('早高峰单站排班') >= 0 || txt.indexOf('本地计算版') >= 0;
               var runtime = document.documentElement.dataset.workbenchRuntime || 'unknown';
               return JSON.stringify({
                 runtime: runtime,
+                hasProWorkbench: hasProWorkbench,
                 hasHeading: hasHeading,
-                hasDesktopBadge: document.body.innerText.indexOf('本地计算版') >= 0,
-                hasLiveSolveBtn: document.body.innerText.indexOf('本地 Python 精确求解') >= 0,
+                hasRunSolveBtn: txt.indexOf('运行求解') >= 0 || txt.indexOf('求解') >= 0,
+                hasVariantsPanel: txt.indexOf('方案变体') >= 0,
                 title: document.title,
                 bridgePresent: Boolean(window.__PY_BRIDGE__),
                 qtPresent: Boolean(window.qt && window.qt.webChannelTransport),
                 qwcPresent: typeof QWebChannel !== 'undefined',
-                textLen: document.body.innerText.length
+                textLen: txt.length
               });
             })();
             """

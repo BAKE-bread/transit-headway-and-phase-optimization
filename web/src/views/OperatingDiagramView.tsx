@@ -11,6 +11,12 @@ interface Props {
   simTime: number;
   onDraftChange: (patch: Partial<DraftControls>, record?: boolean) => void;
   onCommitHistory?: (prevDraft: DraftControls) => void;
+  // Stage 4.5 Pro Workbench optional overlays (omitted in Web sandbox)
+  ghostRuns?: TrainRunLine[];
+  diffRefRuns?: TrainRunLine[];
+  focusedCoord?: { station: string; timeMin: number; label: string } | null;
+  workbenchMode?: boolean;
+  onCursorMove?: (coord: { station: string; timeMin: number } | null) => void;
 }
 
 interface DragState {
@@ -38,7 +44,19 @@ const DRAG_HINT_BY_PT: Record<string, string> = {
   P7: "拖橙点调快车偏移，拖绿点微调慢车；双向模式下可拖返程点调 S14 折返",
 };
 
-export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut, simTime, onDraftChange, onCommitHistory }) => {
+export const OperatingDiagramView: React.FC<Props> = ({
+  scenario,
+  draft,
+  evalOut,
+  simTime,
+  onDraftChange,
+  onCommitHistory,
+  ghostRuns,
+  diffRefRuns,
+  focusedCoord,
+  workbenchMode,
+  onCursorMove,
+}) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragInfo, setDragInfo] = useState<DragState | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -46,8 +64,8 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
 
   const pt = scenario.meta.problem_type;
   const isY = scenario.infrastructure.topology_type === "y_branch";
-  const W = 820;
-  const H = isY ? 396 : pt === "P0" ? 270 : 326;
+  const W = workbenchMode ? 960 : 820;
+  const H = workbenchMode ? (isY ? 460 : pt === "P0" ? 320 : 410) : isY ? 396 : pt === "P0" ? 270 : 326;
   const pad = { top: 22, right: 24, bottom: 34, left: 54 };
   const maxTime = Math.max(10, evalOut.playbackWindow);
 
@@ -234,6 +252,32 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (svgRef.current && onCursorMove) {
+      const rect = svgRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const svgX = ((e.clientX - rect.left) / rect.width) * W;
+        const svgY = ((e.clientY - rect.top) / rect.height) * H;
+        const timeMin = xScale.invert(svgX);
+        if (timeMin >= 0 && timeMin <= maxTime) {
+          const allPts = [
+            ...upperStations.map((st) => ({ st, y: yUpper(st) ?? 0 })),
+            ...(yLower ? lowerStations.map((st) => ({ st, y: yLower(st) ?? 0 })) : []),
+          ];
+          let nearest = allPts[0]?.st ?? "";
+          let bestDist = Infinity;
+          for (const item of allPts) {
+            const d = Math.abs(item.y - svgY);
+            if (d < bestDist) {
+              bestDist = d;
+              nearest = item.st;
+            }
+          }
+          onCursorMove({ station: nearest, timeMin: Math.round(timeMin * 4) / 4 });
+        } else {
+          onCursorMove(null);
+        }
+      }
+    }
     if (!dragInfo || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
     const pxPerMin = ((W - pad.left - pad.right) / maxTime) * (rect.width / W);
@@ -444,6 +488,7 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
         viewBox={`0 0 ${W} ${H}`}
         className={`h-auto w-full touch-none ${dragInfo ? "select-none" : ""}`}
         onPointerMove={handlePointerMove}
+        onPointerLeave={() => onCursorMove?.(null)}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         role="img"
@@ -689,6 +734,56 @@ export const OperatingDiagramView: React.FC<Props> = ({ scenario, draft, evalOut
               </g>
             );
           });
+          })()}
+
+          {/* Stage 4.5 Diff Reference Variant Layer (slate dashed, non-interactive) */}
+          {diffRefRuns &&
+            diffRefRuns
+              .filter((r) => activeDirFilter === "both" || r.direction === activeDirFilter)
+              .map((run) => {
+                const up = buildPanelPath(run, yUpper);
+                const lo = yLower ? buildPanelPath(run, yLower) : { d: "" };
+                return (
+                  <g key={`diff_${run.id}`} className="pointer-events-none">
+                    {up.d && <path d={up.d} fill="none" stroke="#64748b" strokeWidth={1.6} strokeDasharray="6 3" opacity={0.5} />}
+                    {lo.d && <path d={lo.d} fill="none" stroke="#64748b" strokeWidth={1.6} strokeDasharray="6 3" opacity={0.5} />}
+                  </g>
+                );
+              })}
+
+          {/* Stage 4.5 Candidate / Alignment Ghost Overlay Layer (steel-blue dotted + hollow markers) */}
+          {ghostRuns &&
+            ghostRuns
+              .filter((r) => activeDirFilter === "both" || r.direction === activeDirFilter)
+              .map((run) => {
+                const up = buildPanelPath(run, yUpper);
+                const lo = yLower ? buildPanelPath(run, yLower) : { d: "", handlePt: null };
+                const hp = up.handlePt ?? lo.handlePt;
+                return (
+                  <g key={`ghost_${run.id}`} className="pointer-events-none">
+                    {up.d && <path d={up.d} fill="none" stroke="#1d5e8a" strokeWidth={2.0} strokeDasharray="3 3" opacity={0.52} />}
+                    {lo.d && <path d={lo.d} fill="none" stroke="#1d5e8a" strokeWidth={2.0} strokeDasharray="3 3" opacity={0.52} />}
+                    {hp && <circle cx={hp.x} cy={hp.y} r={4.2} fill="#ffffff" stroke="#1d5e8a" strokeWidth={1.8} opacity={0.85} />}
+                  </g>
+                );
+              })}
+
+          {/* Stage 4.5 Audit Diagnostics Jump Crosshair (static, prefers-reduced-motion compliant) */}
+          {focusedCoord && (() => {
+            const fy = yUpper(focusedCoord.station) ?? yLower?.(focusedCoord.station);
+            const fx = xScale(Math.max(0, Math.min(maxTime, focusedCoord.timeMin)));
+            if (fy === undefined) return null;
+            return (
+              <g className="pointer-events-none">
+                <rect x={pad.left} y={fy - 8} width={W - pad.left - pad.right} height={16} fill="#fef2f2" opacity={0.72} />
+                <line x1={fx} y1={pad.top} x2={fx} y2={H - pad.bottom} stroke="#b91c1c" strokeWidth={1.4} strokeDasharray="4 3" />
+                <circle cx={fx} cy={fy} r={6.5} fill="none" stroke="#b91c1c" strokeWidth={2} />
+                <rect x={Math.min(W - 140, fx + 8)} y={Math.max(pad.top, fy - 18)} width={132} height={18} rx={3} fill="#b91c1c" />
+                <text x={Math.min(W - 134, fx + 14)} y={Math.max(pad.top + 12, fy - 6)} fontSize={9.5} fontWeight={600} fill="#ffffff">
+                  {focusedCoord.station} · {focusedCoord.label.slice(0, 14)}
+                </text>
+              </g>
+            );
           })()}
         </g>
 

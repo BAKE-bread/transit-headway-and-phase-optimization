@@ -1,4 +1,4 @@
-"""JSON-RPC 2.0 dispatcher and PySide6 QWebChannel bridge for Stage 4 desktop edition."""
+"""JSON-RPC 2.0 v2 dispatcher and PySide6 QWebChannel bridge for Stage 4.5 Pro Workbench (CR-011)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from ..analysis.lab import list_lab_parameters
+from ..eval.cyclic_template import CyclicDispatchTemplate, expand_cyclic_template, inspect_rotations
 from ..schema import OperatingScenario
+from .exporter import export_deliverables
 from .protocol import (
     DESKTOP_CAPABILITIES,
     ERR_INTERNAL,
@@ -21,12 +24,13 @@ from .protocol import (
     make_response,
 )
 from .worker import TaskManager, run_eval_sync
+from .workspace import open_workspace, save_workspace
 
-MAX_PROJECT_FILE_BYTES = 2 * 1024 * 1024
+MAX_PROJECT_FILE_BYTES = 8 * 1024 * 1024
 
 
 class DesktopRpcCore:
-    """Qt-independent JSON-RPC 2.0 router so all bridge logic is directly unit-testable."""
+    """Qt-independent JSON-RPC 2.0 v2 router (unit-testable headlessly)."""
 
     def __init__(
         self,
@@ -35,6 +39,7 @@ class DesktopRpcCore:
         catalog_path: Optional[Path] = None,
         open_file_dialog: Optional[Callable[[], Optional[str]]] = None,
         save_file_dialog: Optional[Callable[[str], Optional[str]]] = None,
+        pick_dir_dialog: Optional[Callable[[str], Optional[str]]] = None,
         emit_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self.tasks = task_manager or TaskManager()
@@ -46,6 +51,7 @@ class DesktopRpcCore:
         self._catalog_cache: Optional[Dict[str, Any]] = None
         self._open_file_dialog = open_file_dialog
         self._save_file_dialog = save_file_dialog
+        self._pick_dir_dialog = pick_dir_dialog
         self._emit_event = emit_event
 
     def _load_catalog(self) -> Dict[str, Any]:
@@ -100,14 +106,64 @@ class DesktopRpcCore:
                 draft = params.get("draft") or {}
                 if not isinstance(raw, dict):
                     return make_error(req_id, ERR_INVALID_PARAMS, "eval.run 需要 scenario 对象")
-                return make_response(req_id, run_eval_sync(raw, draft))
+                return make_response(
+                    req_id,
+                    run_eval_sync(
+                        raw,
+                        draft,
+                        locks=params.get("locks"),
+                        objective_profile=params.get("objective_profile"),
+                    ),
+                )
+
+            if method == "plan.expand_template":
+                raw = params.get("scenario")
+                tpl_raw = params.get("template")
+                if not isinstance(raw, dict) or not isinstance(tpl_raw, dict):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "plan.expand_template 需要 scenario 与 template")
+                scen = OperatingScenario.from_dict(raw)
+                tpl = CyclicDispatchTemplate.from_dict(tpl_raw)
+                return make_response(req_id, expand_cyclic_template(scen, tpl))
+
+            if method == "plan.enumerate_corridor":
+                if not isinstance(params.get("scenario"), dict):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "plan.enumerate_corridor 需要 scenario")
+                task_id = self.tasks.submit_enumerate_corridor(params)
+                return make_response(req_id, {"task_id": task_id, "status": "running"})
+
+            if method == "rotation.inspect":
+                raw = params.get("scenario")
+                draft = params.get("draft") or {}
+                if not isinstance(raw, dict):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "rotation.inspect 需要 scenario")
+                scen = OperatingScenario.from_dict(raw)
+                pool_mode = str(params.get("pool_mode") or ("endpoint_pool" if draft.get("sharedPool") else "independent"))
+                return make_response(req_id, inspect_rotations(scen, draft, pool_mode=pool_mode))
 
             if method == "solve.start":
-                raw = params.get("scenario")
-                options = params.get("options") or {}
-                if not isinstance(raw, dict):
+                if not isinstance(params.get("scenario"), dict):
                     return make_error(req_id, ERR_INVALID_PARAMS, "solve.start 需要 scenario 对象")
-                task_id = self.tasks.submit_solve(raw, options)
+                task_id = self.tasks.submit_solve(params)
+                return make_response(req_id, {"task_id": task_id, "status": "running"})
+
+            if method == "lab.listParameters":
+                raw = params.get("scenario")
+                if not isinstance(raw, dict):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "lab.listParameters 需要 scenario 对象")
+                return make_response(req_id, list_lab_parameters(raw))
+
+            if method == "lab.start":
+                if not isinstance(params.get("scenario"), dict):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "lab.start 需要 scenario 对象")
+                task_id = self.tasks.submit_lab(params)
+                return make_response(req_id, {"task_id": task_id, "status": "running"})
+
+            if method == "lab.resume":
+                if not isinstance(params.get("scenario"), dict) or not params.get("checkpoint_path"):
+                    return make_error(req_id, ERR_INVALID_PARAMS, "lab.resume 需要 scenario 与 checkpoint_path")
+                resume_params = dict(params)
+                resume_params.setdefault("execution", {})["checkpoint_path"] = params["checkpoint_path"]
+                task_id = self.tasks.submit_lab(resume_params)
                 return make_response(req_id, {"task_id": task_id, "status": "running"})
 
             if method == "sweep.start":
@@ -120,13 +176,13 @@ class DesktopRpcCore:
                 task_id = str(params.get("task_id") or "")
                 if not task_id:
                     return make_error(req_id, ERR_INVALID_PARAMS, "缺少 task_id")
-                cancelled = self.tasks.cancel(task_id)
+                cancelled, partial = self.tasks.cancel(task_id)
                 if not cancelled:
                     return make_error(req_id, ERR_TASK_NOT_FOUND, f"未找到运行中的任务 {task_id}")
-                ev = make_event("task.cancelled", {"task_id": task_id})
+                ev_payload = partial if isinstance(partial, dict) else {"task_id": task_id}
                 if self._emit_event is not None:
-                    self._emit_event(ev)
-                return make_response(req_id, {"task_id": task_id, "cancelled": True})
+                    self._emit_event(make_event("task.cancelled", ev_payload))
+                return make_response(req_id, {"task_id": task_id, "cancelled": True, "partial": partial})
 
             if method == "bundle.list":
                 cat = self._load_catalog()
@@ -152,36 +208,48 @@ class DesktopRpcCore:
 
             if method == "project.open":
                 chosen = params.get("path")
+                mode = str(params.get("mode") or "file")
                 if not chosen:
-                    if self._open_file_dialog is None:
-                        return make_response(req_id, {"canceled": True})
-                    chosen = self._open_file_dialog()
+                    if mode == "dir" and self._pick_dir_dialog is not None:
+                        chosen = self._pick_dir_dialog("打开 .topt 工程目录")
+                    elif self._open_file_dialog is not None:
+                        chosen = self._open_file_dialog()
                 if not chosen:
                     return make_response(req_id, {"canceled": True})
-                p = Path(str(chosen))
-                if not p.is_file():
-                    return make_error(req_id, ERR_INVALID_PARAMS, f"文件不存在: {p}")
-                if p.stat().st_size > MAX_PROJECT_FILE_BYTES:
-                    return make_error(req_id, ERR_VALIDATION, "工程文件超过 2 MB 安全上限")
-                payload = json.loads(p.read_text(encoding="utf-8"))
-                return make_response(req_id, {"canceled": False, "path": str(p), "payload": payload})
+                opened = open_workspace(Path(str(chosen)))
+                if opened["format"] == "legacy_json":
+                    return make_response(req_id, {"canceled": False, "format": "legacy_json", "path": opened["path"], "payload": opened["payload"]})
+                return make_response(req_id, {"canceled": False, "format": opened["format"], "path": opened["path"], "workspace": opened["workspace"]})
 
             if method == "project.save":
                 payload = params.get("payload")
                 if payload is None:
                     return make_error(req_id, ERR_INVALID_PARAMS, "缺少待保存的 payload")
-                suggested = str(params.get("suggested_name") or "transit_plan.json")
+                suggested = str(params.get("suggested_name") or "transit_plan.topt.json")
                 chosen = params.get("path")
+                mode = str(params.get("mode") or "file")
                 if not chosen:
-                    if self._save_file_dialog is None:
-                        return make_response(req_id, {"canceled": True})
-                    chosen = self._save_file_dialog(suggested)
+                    if mode == "dir" and self._pick_dir_dialog is not None:
+                        chosen = self._pick_dir_dialog("选择 .topt 工程保存目录")
+                    elif self._save_file_dialog is not None:
+                        chosen = self._save_file_dialog(suggested)
                 if not chosen:
                     return make_response(req_id, {"canceled": True})
-                p = Path(str(chosen))
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                return make_response(req_id, {"canceled": False, "path": str(p)})
+                saved = save_workspace(Path(str(chosen)), payload)
+                return make_response(req_id, {"canceled": False, **saved})
+
+            if method == "export.deliverables":
+                variants = params.get("variants") or []
+                formats = params.get("formats") or ["timetable_csv", "rotations_csv", "comparison_md"]
+                out_dir = params.get("output_dir")
+                if not out_dir:
+                    if self._pick_dir_dialog is None:
+                        return make_response(req_id, {"canceled": True})
+                    out_dir = self._pick_dir_dialog("选择工程交付物导出目录")
+                if not out_dir:
+                    return make_response(req_id, {"canceled": True})
+                res = export_deliverables(output_dir=Path(str(out_dir)), variants=variants, formats=formats)
+                return make_response(req_id, {"canceled": False, **res})
 
             return make_error(req_id, ERR_METHOD_NOT_FOUND, f"未知 RPC 方法: {method}")
         except Exception as exc:
@@ -205,6 +273,7 @@ def create_qt_bridge(parent_widget=None):
             self._core = DesktopRpcCore(
                 open_file_dialog=self._pick_open_file,
                 save_file_dialog=self._pick_save_file,
+                pick_dir_dialog=self._pick_dir,
                 emit_event=self._emit_dict,
             )
             self._poll_timer = QTimer(self)
@@ -218,19 +287,23 @@ def create_qt_bridge(parent_widget=None):
         def _pick_open_file(self) -> Optional[str]:
             path, _ = QFileDialog.getOpenFileName(
                 self._parent_widget,
-                "打开线路方案 JSON",
+                "打开工程或方案 JSON",
                 str(Path.cwd()),
-                "JSON 方案文件 (*.json);;所有文件 (*.*)",
+                "工程与方案 (*.topt.json *.json);;所有文件 (*.*)",
             )
             return path or None
 
         def _pick_save_file(self, suggested: str) -> Optional[str]:
             path, _ = QFileDialog.getSaveFileName(
                 self._parent_widget,
-                "保存当前方案 JSON",
+                "保存工程或方案 JSON",
                 str(Path.cwd() / suggested),
-                "JSON 方案文件 (*.json);;所有文件 (*.*)",
+                "工程与方案 (*.topt.json *.json);;所有文件 (*.*)",
             )
+            return path or None
+
+        def _pick_dir(self, title: str) -> Optional[str]:
+            path = QFileDialog.getExistingDirectory(self._parent_widget, title, str(Path.cwd()))
             return path or None
 
         def _pump_worker_events(self) -> None:

@@ -313,14 +313,14 @@ export const RegimeAndRulesView: React.FC<Props> = ({
   useEffect(() => {
     if (!liveSweepRef.current || !liveSweepResult || liveSweepResult.points.length === 0) return;
     const chart = echarts.init(liveSweepRef.current);
-    const xs = Array.from(new Set(liveSweepResult.points.map((p) => p.x))).sort((a, b) => a - b);
-    const ys = Array.from(new Set(liveSweepResult.points.map((p) => p.y))).sort((a, b) => a - b);
-    const regimes = Array.from(new Set(liveSweepResult.points.map((p) => p.regime)));
+    const xs = Array.from(new Set(liveSweepResult.points.map((p) => Number(p.x ?? 0)))).sort((a, b) => a - b);
+    const ys = Array.from(new Set(liveSweepResult.points.map((p) => Number(p.y ?? 0)))).sort((a, b) => a - b);
+    const regimes = Array.from(new Set(liveSweepResult.points.map((p) => p.regime ?? "")));
     const palette = ["#124f40", "#1d5e8a", "#b45309", "#7c3aed", "#0e7490", "#047857", "#9333ea", "#4b6158"];
     const data = liveSweepResult.points.map((p) => [
-      xs.indexOf(p.x),
-      ys.indexOf(p.y),
-      regimes.indexOf(p.regime),
+      xs.indexOf(Number(p.x ?? 0)),
+      ys.indexOf(Number(p.y ?? 0)),
+      regimes.indexOf(p.regime ?? ""),
       p.objective,
     ]);
     chart.setOption({

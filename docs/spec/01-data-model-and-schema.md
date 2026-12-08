@@ -136,6 +136,13 @@
 | `constraints` | `object` | `{}` | `max_fleet`、`max_tph_per_dir`、`maintenance_curfew`、`max_expected_hold` 等 |
 | `baseline` | `object` | 可选 | 基准方案参数，用于计算改进幅度与可视化对比 |
 
+### 3.8 Schema v1.1 桌面专业扩展（向后兼容 v1.0，CR-011）
+
+桌面专业工作台在不破坏 Schema v1.0 全部基准算例与迁移算例的前提下，于 `service_plan` 与 `optimization` 中增设可选扩展字段（完整定义见 [05-desktop-workbench-spec.md](05-desktop-workbench-spec.md) §3 与 §7）：
+- `service_plan.cyclic_template`：统一周期多交路编排对象 `CyclicDispatchTemplate`（含 `corridor_groups[]`、`group_cycle`、`slots_fwd / slots_bwd`、`paradigm`、`direction_return_mode` 与 `corridor_rules[]`）；
+- `service_plan.fleet.pool_mode` 与 `pool_groups`：扩展至 `independent` / `endpoint_pool` / `pool_groups` 三档共池；
+- **跨端兼容规则**：桌面端可直接无损打开全部 Schema v1.0 文件并按需升级为 v1.1；Web 端导入含桌面专属多交路独立返程或复杂 `corridor_rules` 的 v1.1 文件时，须在导入条给出非阻断提示（说明已降级为网页可表达参数视图，或建议在桌面专业工作台打开）。
+
 ---
 
 ## 4. 两级校验规则
