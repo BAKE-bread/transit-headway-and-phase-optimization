@@ -11,7 +11,9 @@ interface Props {
   simTime: number;
   onDraftChange: (patch: Partial<DraftControls>, record?: boolean) => void;
   onCommitHistory?: (prevDraft: DraftControls) => void;
-  // Stage 4.5 Pro Workbench optional overlays (omitted in Web sandbox)
+  onSeekTime?: (t: number) => void;
+  onPauseForScrub?: () => void;
+  // Optional workbench overlays (omitted in Web sandbox)
   ghostRuns?: TrainRunLine[];
   diffRefRuns?: TrainRunLine[];
   focusedCoord?: { station: string; timeMin: number; label: string } | null;
@@ -51,6 +53,8 @@ export const OperatingDiagramView: React.FC<Props> = ({
   simTime,
   onDraftChange,
   onCommitHistory,
+  onSeekTime,
+  onPauseForScrub,
   ghostRuns,
   diffRefRuns,
   focusedCoord,
@@ -285,6 +289,13 @@ export const OperatingDiagramView: React.FC<Props> = ({
     const snapQ = (v: number) => Math.round(v * 4) / 4;
     const snapH = (v: number) => Math.round(v * 2) / 2;
 
+    if (dragInfo.kind === "sim_time") {
+      const nv = Math.max(0, Math.min(maxTime, Math.round((dragInfo.baseVal + deltaMin) * 4) / 4));
+      onSeekTime?.(nv);
+      setDragInfo({ ...dragInfo, liveVal: nv, anchorX: xScale(nv), changed: true });
+      return;
+    }
+
     if (dragInfo.kind === "p01_dep" && dragInfo.depIndex !== undefined) {
       const deps = [...(draft.departures ?? [])];
       const i = dragInfo.depIndex;
@@ -374,18 +385,108 @@ export const OperatingDiagramView: React.FC<Props> = ({
   };
 
   const handlePointerUp = () => {
-    if (dragInfo?.changed && onCommitHistory) {
+    if (dragInfo?.changed && dragInfo.kind !== "sim_time" && onCommitHistory) {
       onCommitHistory(dragInfo.draftBefore);
     }
     setDragInfo(null);
   };
 
   const handlePointerCancel = () => {
-    if (dragInfo?.changed) {
+    if (dragInfo?.changed && dragInfo.kind !== "sim_time") {
       onDraftChange(dragInfo.draftBefore, false);
     }
     setDragInfo(null);
   };
+
+  const startTimeScrub = (e: React.PointerEvent, targetTime?: number) => {
+    if (!onSeekTime) return;
+    onPauseForScrub?.();
+    const tInit =
+      targetTime !== undefined
+        ? Math.max(0, Math.min(maxTime, Math.round(targetTime * 4) / 4))
+        : Math.max(0, Math.min(maxTime, simTime));
+    if (targetTime !== undefined) onSeekTime(tInit);
+    startDrag(e, "sim_time", tInit, "时刻", xScale(tInit), pad.top + 8);
+  };
+
+  // Pre-index departures by station for fast live playback telemetry (active trains + waiting queue)
+  const stationDepIndex = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const run of evalOut.trainRuns) {
+      for (const p of run.points) {
+        const list = map.get(p.station) ?? [];
+        list.push(p.departure);
+        map.set(p.station, list);
+      }
+    }
+    for (const list of map.values()) list.sort((a, b) => a - b);
+    return map;
+  }, [evalOut.trainRuns]);
+
+  const liveTelemetry = useMemo(() => {
+    const tCur = Math.max(0, Math.min(maxTime, simTime));
+    let activeFwd = 0;
+    let activeBwd = 0;
+    for (const run of evalOut.trainRuns) {
+      if (run.points.length === 0) continue;
+      const t0 = run.points[0].arrival;
+      const t1 = run.points[run.points.length - 1].departure;
+      if (tCur >= t0 - 1e-6 && tCur <= t1 + 1e-6) {
+        if (run.direction === "+") activeFwd += 1;
+        else activeBwd += 1;
+      }
+    }
+    let totalWaiting = 0;
+    let busiestSt = "";
+    let busiestCnt = 0;
+    const stations =
+      pt === "P0"
+        ? ["S1"]
+        : evalOut.stationOrder.length > 0
+          ? evalOut.stationOrder
+          : scenario.infrastructure.stations.map((s) => s.id);
+    for (const stId of stations) {
+      const deps = stationDepIndex.get(stId) ?? [];
+      let prevDep = 0;
+      for (const d of deps) {
+        if (d <= tCur + 1e-6) prevDep = d;
+        else break;
+      }
+      let q = 0;
+      const blocks = evalOut.demandBlocksByStation?.[stId];
+      if (blocks && blocks.length > 0) {
+        for (const b of blocks) {
+          const lo = Math.max(prevDep, b.tStart);
+          const hi = Math.min(tCur, b.tEnd);
+          if (hi > lo) q += (hi - lo) * b.rate;
+        }
+      } else {
+        const rate = evalOut.stationDemandRates?.[stId] ?? 0;
+        const cutoff = evalOut.lastTrainCutoffByStation?.[stId];
+        const effT = cutoff !== undefined ? Math.min(tCur, cutoff) : tCur;
+        const dt = Math.max(0, effT - prevDep);
+        q = dt * rate;
+      }
+      totalWaiting += q;
+      if (q > busiestCnt) {
+        busiestCnt = q;
+        busiestSt = stId;
+      }
+    }
+    const timeText =
+      evalOut.clockBaseMinute !== undefined
+        ? formatClockTime(tCur, evalOut.clockBaseMinute, true)
+        : `${tCur.toFixed(1)}m`;
+    return {
+      timeText,
+      activeTotal: activeFwd + activeBwd,
+      activeFwd,
+      activeBwd,
+      totalWaiting: Math.round(totalWaiting),
+      busiestSt,
+      busiestCnt: Math.round(busiestCnt),
+    };
+  }, [simTime, maxTime, evalOut, pt, scenario.infrastructure.stations, stationDepIndex]);
 
   const ticks = xScale.ticks(10);
   const usedClasses = Array.from(new Set(evalOut.trainRuns.map((r) => r.serviceClass)));
@@ -436,8 +537,25 @@ export const OperatingDiagramView: React.FC<Props> = ({
     <div className="rounded-xl border border-[#ccd8d1] bg-white p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-[#172822]">列车运行图</h3>
-          <span className="text-xs text-[#4b6158]">{DRAG_HINT_BY_PT[pt] ?? ""}</span>
+          <h3 className="text-sm font-semibold leading-normal text-[#172822]">列车运行图</h3>
+          <span className="text-xs leading-normal text-[#4b6158]">{DRAG_HINT_BY_PT[pt] ?? ""}</span>
+        </div>
+        {/* Live real-time telemetry synced with simTime (drag needle or press Play) */}
+        <div
+          className="inline-flex flex-wrap items-center gap-2 rounded-md border border-[#cfe0d7] bg-[#f4f9f6] px-2 py-0.5 font-mono text-[11px] leading-normal text-[#124f40] tabular-nums"
+          title="拖动运行图中的绿色时刻线可查看任意时刻的在途列车与站台候车情况"
+        >
+          <span className="font-bold">时刻 {liveTelemetry.timeText}</span>
+          <span className="text-[#9cb5a8]">|</span>
+          <span>
+            在途 <b>{liveTelemetry.activeTotal}</b> {pt === "P0" ? "班" : "列"}
+            {hasBwd && ` (+${liveTelemetry.activeFwd}/-${liveTelemetry.activeBwd})`}
+          </span>
+          <span className="text-[#9cb5a8]">|</span>
+          <span>
+            站台候车 <b>{liveTelemetry.totalWaiting}</b> 人
+            {liveTelemetry.busiestSt && liveTelemetry.busiestCnt > 0 && ` · 峰值 ${liveTelemetry.busiestSt}(${liveTelemetry.busiestCnt})`}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-[#4b6158]">
           {usedClasses.map((cls) => {
@@ -620,16 +738,62 @@ export const OperatingDiagramView: React.FC<Props> = ({
           </g>
         )}
 
-        {/* Current simulation time vertical needle */}
-        <line
-          x1={xScale(Math.min(maxTime, simTime))}
-          y1={pad.top}
-          x2={xScale(Math.min(maxTime, simTime))}
-          y2={H - pad.bottom}
-          stroke="#15803d"
-          strokeWidth={1.6}
-          opacity={0.55}
-        />
+        {/* Clickable bottom time ruler to scrub simulation time */}
+        {onSeekTime && (
+          <rect
+            x={pad.left}
+            y={H - pad.bottom}
+            width={W - pad.left - pad.right}
+            height={pad.bottom}
+            fill="transparent"
+            className="cursor-ew-resize"
+            onPointerDown={(e) => {
+              if (!svgRef.current) return;
+              const rect = svgRef.current.getBoundingClientRect();
+              const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
+              startTimeScrub(e, xScale.invert(svgX));
+            }}
+          >
+            <title>点击或左右拖动时间轴查看任意时刻的运行状态</title>
+          </rect>
+        )}
+
+        {/* Current simulation time vertical needle + interactive drag handle */}
+        {(() => {
+          const curX = xScale(Math.max(0, Math.min(maxTime, simTime)));
+          return (
+            <g className={onSeekTime ? "cursor-ew-resize" : "pointer-events-none"}>
+              <line
+                x1={curX}
+                y1={pad.top}
+                x2={curX}
+                y2={H - pad.bottom}
+                stroke="#15803d"
+                strokeWidth={dragInfo?.kind === "sim_time" ? 2.4 : 1.8}
+                opacity={0.78}
+              />
+              {onSeekTime && (
+                <>
+                  <rect
+                    x={curX - 7}
+                    y={pad.top}
+                    width={14}
+                    height={H - pad.top - pad.bottom}
+                    fill="transparent"
+                    onPointerDown={(e) => startTimeScrub(e)}
+                  />
+                  <g
+                    transform={`translate(${curX}, ${pad.top - 2})`}
+                    onPointerDown={(e) => startTimeScrub(e)}
+                  >
+                    <polygon points="-6,-9 6,-9 6,-2 0,3 -6,-2" fill="#15803d" stroke="#ffffff" strokeWidth={1.2} />
+                    <title>左右拖动绿色时间轴标尺定位任意时刻</title>
+                  </g>
+                </>
+              )}
+            </g>
+          );
+        })()}
 
         {/* Train trajectories & explicit grab handles */}
         <g clipPath="url(#diagram-plot-clip)">

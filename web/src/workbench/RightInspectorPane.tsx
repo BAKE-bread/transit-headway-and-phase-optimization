@@ -111,32 +111,32 @@ function fmtDiffVal(val: any): string {
   return String(val).slice(0, 14);
 }
 
-const LOCK_ITEMS_BY_PT: Record<string, { key: string; label: string; layer: "结构" | "频次" | "插序" | "时刻" | "边界"; draftKey?: keyof DraftControls }[]> = {
-  P0: [{ key: "trip_count", label: "发车班次数 K", layer: "频次" }],
-  P1: [{ key: "trip_count", label: "发车班次数 K", layer: "频次" }],
+const LOCK_ITEMS_BY_PT: Record<string, { key: string; label: string; layer: "结构" | "频次" | "次序" | "时刻" | "边界"; draftKey?: keyof DraftControls }[]> = {
+  P0: [{ key: "trip_count", label: "发车班次数", layer: "频次" }],
+  P1: [{ key: "trip_count", label: "发车班次数", layer: "频次" }],
   P2: [
-    { key: "main_headway", label: "主线发车间隔 h_A", layer: "频次", draftKey: "mainHeadway" },
-    { key: "main_phase", label: "正向相位 φ_A", layer: "时刻", draftKey: "mainPhase" },
+    { key: "main_headway", label: "主线发车间隔", layer: "频次", draftKey: "mainHeadway" },
+    { key: "main_phase", label: "正向始发相位", layer: "时刻", draftKey: "mainPhase" },
     { key: "layover_end", label: "终点折返停留", layer: "时刻", draftKey: "layoverEnd" },
   ],
   P3: [
     { key: "short_pattern_id", label: "小交路折返区段", layer: "结构", draftKey: "shortPatternId" },
-    { key: "cycle_period", label: "节拍周期 T", layer: "频次", draftKey: "cyclePeriod" },
+    { key: "cycle_period", label: "节拍周期", layer: "频次", draftKey: "cyclePeriod" },
     { key: "k_full", label: "大交路班次", layer: "频次", draftKey: "kFull" },
     { key: "k_short", label: "小交路班次", layer: "频次", draftKey: "kShort" },
-    { key: "interleaving_mode", label: "编排模式", layer: "插序", draftKey: "p3InterleavingMode" },
-    { key: "interleaving_sequence", label: "周期槽位序列", layer: "插序", draftKey: "p3InterleavingSeq" },
+    { key: "interleaving_mode", label: "排班方式", layer: "次序", draftKey: "p3InterleavingMode" },
+    { key: "interleaving_sequence", label: "周期发车次序", layer: "次序", draftKey: "p3InterleavingSeq" },
     { key: "layover_short_end", label: "小交路折返停留", layer: "时刻", draftKey: "layoverShortEnd" },
     { key: "p3_core_shift", label: "小交路核心微调", layer: "时刻", draftKey: "p3CoreShift" },
   ],
   P4: [
-    { key: "cycle_period", label: "节拍周期 T", layer: "频次", draftKey: "cyclePeriod" },
+    { key: "cycle_period", label: "节拍周期", layer: "频次", draftKey: "cyclePeriod" },
     { key: "pattern_trips", label: "各交路节拍班次", layer: "频次", draftKey: "p4PatternTrips" },
   ],
   P5: [{ key: "symmetric_departure", label: "双向对称同时发末班", layer: "频次", draftKey: "p5Symmetric" }],
   P6: [
     { key: "planned_phase", label: "B 车计划发车相位", layer: "时刻", draftKey: "plannedPhase" },
-    { key: "hold_cap", label: "最大等候上限 c", layer: "时刻", draftKey: "holdCap" },
+    { key: "hold_cap", label: "最大等候上限", layer: "时刻", draftKey: "holdCap" },
   ],
   P7: [
     { key: "express_stops", label: "快车停站集合", layer: "结构", draftKey: "expressStops" },
@@ -213,18 +213,18 @@ export const RightInspectorPane: React.FC<Props> = ({
 
   const lockItems = LOCK_ITEMS_BY_PT[pt] ?? [];
 
-  // Derive 5 semantic layer lock badges (review-5.md: 结构/频次/插序/时刻/边界 — no L1-L3 naming clash!)
+  // Derive 5 semantic layer lock badges (结构 / 频次 / 次序 / 时刻 / 边界)
   const layerStatus = useMemo(() => {
-    const layers = ["结构", "频次", "插序", "时刻", "边界"] as const;
+    const layers = ["结构", "频次", "次序", "时刻", "边界"] as const;
     return layers.map((ly) => {
       if (ly === "边界") return { layer: ly, state: "pinned" as const };
       const keys = lockItems.filter((it) => it.layer === ly).map((it) => it.key);
-      // Include slot_* pins under 插序
+      // Include slot_* pins under 次序
       const extraSlotPins =
-        ly === "插序" ? Object.keys(locks).filter((k) => k.startsWith("slot_") && locks[k].mode === "pinned") : [];
+        ly === "次序" ? Object.keys(locks).filter((k) => k.startsWith("slot_") && locks[k].mode === "pinned") : [];
       const allKeys = [...keys, ...extraSlotPins];
       const states = allKeys.map((k) => locks[k]?.mode ?? "free");
-      if (solveScope === "polish_timing" && (ly === "结构" || ly === "频次" || ly === "插序")) {
+      if (solveScope === "polish_timing" && (ly === "结构" || ly === "频次" || ly === "次序")) {
         return { layer: ly, state: "pinned" as const };
       }
       if (solveScope === "optimize_sequence" && (ly === "结构" || ly === "频次")) {
@@ -244,43 +244,81 @@ export const RightInspectorPane: React.FC<Props> = ({
     return list;
   }, [solveResult, sortBy]);
 
-  // Mini Pareto scatter in Solver tab
+  const paretoChartInstRef = useRef<echarts.ECharts | null>(null);
+  const onPinRef = useRef(onPinCandidate);
+  onPinRef.current = onPinCandidate;
+
+  // Mini Pareto scatter in Solver tab (reuse ECharts instance + rAF ResizeObserver to prevent flicker!)
   useEffect(() => {
-    if (activeTab !== "solver" || !paretoChartRef.current || !solveResult || solveResult.candidates.length < 2) return;
-    const chart = echarts.init(paretoChartRef.current);
+    const el = paretoChartRef.current;
+    if (activeTab !== "solver" || !el || !solveResult || solveResult.candidates.length < 2) {
+      if (paretoChartInstRef.current) {
+        paretoChartInstRef.current.dispose();
+        paretoChartInstRef.current = null;
+      }
+      return;
+    }
+    let chart = paretoChartInstRef.current;
+    if (!chart || chart.getDom() !== el) {
+      chart?.dispose();
+      chart = echarts.init(el);
+      chart.on("click", (p: any) => {
+        if (p?.data?.cid) onPinRef.current(p.data.cid);
+      });
+      paretoChartInstRef.current = chart;
+    }
     const pts = solveResult.candidates.map((c) => ({
       value: [c.metrics.fleet_active, c.metrics.primary_value],
       cid: c.candidate_id,
       name: c.label,
       isPareto: c.tags.includes("pareto_optimal"),
     }));
-    chart.setOption({
-      animation: false,
-      grid: { left: 42, right: 28, top: 14, bottom: 26 },
-      tooltip: {
-        trigger: "item",
-        formatter: (p: any) => `${p.data.name}<br/>车底 ${p.data.value[0]} · 指标 ${Number(p.data.value[1]).toFixed(2)}`,
-      },
-      xAxis: { type: "value", name: "车底(列)", nameLocation: "middle", nameGap: 16, scale: true, minInterval: 1, axisLabel: { fontSize: 9.5 }, nameTextStyle: { fontSize: 9.5 } },
-      yAxis: { type: "value", scale: true, axisLabel: { fontSize: 9.5 } },
-      series: [
-        {
-          type: "scatter",
-          symbolSize: (val: any, params: any) => (params.data.isPareto ? 9 : 6),
-          data: pts.map((p) => ({
-            ...p,
-            itemStyle: {
-              color: p.cid === pinnedCandidateId ? "#b45309" : p.isPareto ? "#124f40" : "#94a3b8",
-            },
-          })),
+    chart.setOption(
+      {
+        animation: false,
+        grid: { left: 42, right: 28, top: 14, bottom: 26 },
+        tooltip: {
+          trigger: "item",
+          formatter: (p: any) => `${p.data.name}<br/>车底 ${p.data.value[0]} · 指标 ${Number(p.data.value[1]).toFixed(2)}`,
         },
-      ],
+        xAxis: { type: "value", name: "车底(列)", nameLocation: "middle", nameGap: 16, scale: true, minInterval: 1, axisLabel: { fontSize: 9.5 }, nameTextStyle: { fontSize: 9.5 } },
+        yAxis: { type: "value", scale: true, axisLabel: { fontSize: 9.5 } },
+        series: [
+          {
+            type: "scatter",
+            symbolSize: (_val: any, params: any) => (params.data.isPareto ? 9 : 6),
+            data: pts.map((p) => ({
+              ...p,
+              itemStyle: {
+                color: p.cid === pinnedCandidateId ? "#b45309" : p.isPareto ? "#124f40" : "#94a3b8",
+              },
+            })),
+          },
+        ],
+      },
+      { notMerge: false },
+    );
+    let rafResize = 0;
+    const ro = new ResizeObserver(() => {
+      if (rafResize) return;
+      rafResize = requestAnimationFrame(() => {
+        rafResize = 0;
+        paretoChartInstRef.current?.resize();
+      });
     });
-    chart.on("click", (p: any) => {
-      if (p?.data?.cid) onPinCandidate(p.data.cid);
-    });
-    return () => chart.dispose();
-  }, [activeTab, solveResult, pinnedCandidateId, onPinCandidate]);
+    ro.observe(el);
+    return () => {
+      if (rafResize) cancelAnimationFrame(rafResize);
+      ro.disconnect();
+    };
+  }, [activeTab, solveResult, pinnedCandidateId]);
+
+  useEffect(() => {
+    return () => {
+      paretoChartInstRef.current?.dispose();
+      paretoChartInstRef.current = null;
+    };
+  }, []);
 
   const isStaleResult =
     solveResult &&
@@ -612,7 +650,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                 {(
                   [
                     ["polish_timing", "仅精调时刻"],
-                    ["optimize_sequence", "定频优插序"],
+                    ["optimize_sequence", "固定频率优次序"],
                     ["custom_locks", "自定义锁"],
                     ["global_explore", "全局探索"],
                   ] as const
@@ -690,7 +728,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                 .map(([k, v]) => (
                   <div key={k} className="flex items-center justify-between rounded border border-[#172822]/40 bg-[#f2f6f4] px-2 py-1 text-[11px]">
                     <span className="font-mono font-semibold">
-                      插序槽位 {k} = {String(v.value)}
+                      班次锁定 {k.replace("slot_", "#")} = {String(v.value)}
                     </span>
                     <button
                       type="button"
@@ -901,12 +939,12 @@ export const RightInspectorPane: React.FC<Props> = ({
                           type="button"
                           aria-pressed={isPinned}
                           onClick={() => onPinCandidate(isPinned ? null : cand.candidate_id)}
-                          title="键盘或点击切换运行图叠影与 Diff"
+                          title="键盘或点击切换运行图对比线与变动明细"
                           className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                             isPinned ? "border-[#1d5e8a] bg-[#1d5e8a] text-white" : "border-[#ccd8d1] bg-white text-[#4b6158]"
                           }`}
                         >
-                          <Eye className="inline h-3 w-3" /> 叠影
+                          <Eye className="inline h-3 w-3" /> 对比线
                         </button>
                       </div>
 

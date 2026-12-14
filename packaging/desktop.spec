@@ -69,15 +69,13 @@ excludes = [
 ]
 
 a = Analysis(
-    [str(ROOT / "transfer_phase" / "desktop" / "__main__.py")],
+    [str(ROOT / "packaging" / "desktop_entry.py")],
     pathex=[str(ROOT)],
     binaries=[],
     datas=datas,
     hiddenimports=[
         "transfer_phase.analysis.lab",
         "transfer_phase.solvers.constrained",
-        "scipy.optimize._highs._highs_wrapper",
-        "scipy.optimize._highs._highs_constants",
     ],
     hookspath=[],
     hooksconfig={},
@@ -85,6 +83,14 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+# Exclude third-party icu*.dll from PATH: Qt6Core on Windows 10/11 requires
+# the OS-provided unversioned System32\icuuc.dll (bundling a versioned PATH
+# icuuc.dll causes ImportError on QtCore and bloats the bundle by ~36 MB).
+a.binaries = [
+    entry for entry in a.binaries
+    if not Path(entry[0]).name.lower().startswith("icu")
+]
 
 pyz = PYZ(a.pure)
 

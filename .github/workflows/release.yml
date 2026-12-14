@@ -69,12 +69,14 @@ jobs:
           npm ci
           npm run build
           npm run build:singlefile
-      - name: Build portable Windows Desktop archive (--onedir zip)
-        run: python scripts/build_release.py --skip-web-build --with-desktop
+      - name: Build Windows Desktop portable zip and standalone exe
+        run: python scripts/build_release.py --skip-web-build --with-desktop --with-onefile
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-win64-dist
-          path: release-dist/*-win64-*.zip
+          path: |
+            release-dist/*-win64-*.zip
+            release-dist/*-win64-*.exe
 
   publish-release:
     needs: [verify-and-build-web, build-desktop-windows]

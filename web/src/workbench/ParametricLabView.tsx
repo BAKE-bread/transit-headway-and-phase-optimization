@@ -448,7 +448,7 @@ export const ParametricLabView: React.FC<Props> = ({
                     onClick={() => onPreviewDraft(selectedPoint.best_draft!)}
                     className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 font-semibold text-[#1d5e8a]"
                   >
-                    <Eye className="h-3 w-3" /> 叠影预览
+                    <Eye className="h-3 w-3" /> 图上预演
                   </button>
                   <button
                     type="button"

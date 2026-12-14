@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Optional, Sequence
 
-from .app import launch_desktop
+from transfer_phase.desktop.app import launch_desktop
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

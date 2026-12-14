@@ -361,16 +361,25 @@ export const ProWorkbenchShell: React.FC = () => {
   const rightPaneWidth = viewportW < 1180 ? 278 : viewportW < 1360 ? 310 : 340;
   const conflictCount = st.evalOutput.infeasibilityReasons.length;
 
-  // Bottom dock vertical resize drag handler
+  // Bottom dock vertical resize drag handler (rAF-throttled to prevent resize flicker)
   const startBottomResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const startY = e.clientY;
     const startH = bottomHeight;
+    let rafId = 0;
+    let pendingH = startH;
     const onMove = (ev: PointerEvent) => {
-      const next = Math.max(150, Math.min(520, startH + (startY - ev.clientY)));
-      setBottomHeight(next);
+      pendingH = Math.max(150, Math.min(520, startH + (startY - ev.clientY)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          setBottomHeight(pendingH);
+        });
+      }
     };
     const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      setBottomHeight(pendingH);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
@@ -418,10 +427,10 @@ export const ProWorkbenchShell: React.FC = () => {
             </button>
             {ghostInfo && (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#1d5e8a]/40 bg-[#eef5fa] px-2 py-0.5 font-mono text-[#1d5e8a] tabular-nums">
-                叠影：{ghostInfo.label} ({ghostInfo.metric.toFixed(2)})
+                方案对比线：{ghostInfo.label} ({ghostInfo.metric.toFixed(2)})
                 <button
                   type="button"
-                  aria-label="清除叠影"
+                  aria-label="清除对比线"
                   onClick={() => {
                     st.setPreviewGhostDraft(null);
                     st.setPreviewCandidate(null);
@@ -462,6 +471,8 @@ export const ProWorkbenchShell: React.FC = () => {
           simTime={st.simTime}
           onDraftChange={st.updateDraft}
           onCommitHistory={st.commitHistorySnapshot}
+          onSeekTime={st.setSimTime}
+          onPauseForScrub={() => st.setPlaying(false)}
           ghostRuns={ghostInfo?.runs}
           diffRefRuns={diffRefRuns}
           focusedCoord={st.focusedAudit}
@@ -567,7 +578,7 @@ export const ProWorkbenchShell: React.FC = () => {
     { id: "diagram", label: pt === "P6" ? "枢纽推演" : "运行图", icon: Activity, visible: true },
     { id: "table", label: "数据表", icon: Table2, visible: true },
     { id: "compare", label: "变体比选", icon: GitCompare, visible: true },
-    { id: "rotation", label: "周转链", icon: Repeat, visible: true },
+    { id: "rotation", label: "车底周转", icon: Repeat, visible: true },
     { id: "lab", label: "实验台", icon: FlaskConical, visible: true },
     { id: "cube3d", label: "3D", icon: Box, visible: supports3D },
   ];
@@ -577,8 +588,8 @@ export const ProWorkbenchShell: React.FC = () => {
       data-pro-workbench="true"
       className="flex h-screen w-screen flex-col overflow-hidden bg-[#f4f6f4] text-[#172822]"
     >
-      {/* 1. Top Command & Telemetry Bar (36px, zero wrapping even at 1051px!) */}
-      <header className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-[#0d2a22] bg-[#12372e] px-2 text-xs text-white">
+      {/* 1. Top Command & Telemetry Bar (40px min-height for crisp CJK rendering, zero wrapping!) */}
+      <header className="flex min-h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[#0d2a22] bg-[#12372e] px-2 py-1 text-xs leading-normal text-white">
         {/* Left: Visible Scenario Switcher + Workspace / Variant + File & Undo Actions */}
         <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
           <button
@@ -727,9 +738,14 @@ export const ProWorkbenchShell: React.FC = () => {
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={st.togglePlaying}
-              title="播放 / 暂停 (Space)"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-medium hover:bg-white/20"
+              onClick={() => {
+                if (!st.playing && pt !== "P6" && mainMode === "diagram") {
+                  setShowSchematic(true);
+                }
+                st.togglePlaying();
+              }}
+              title="播放 / 暂停实时运行模拟 (Space)"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-medium leading-normal hover:bg-white/20"
             >
               {st.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
               <span>{st.speed}×</span>
@@ -1208,7 +1224,7 @@ export const ProWorkbenchShell: React.FC = () => {
                 className="h-1 cursor-row-resize bg-transparent transition hover:bg-[#124f40]/35"
               />
             )}
-            <div className="flex h-7 shrink-0 items-center justify-between border-b border-[#e5ece8] bg-[#f7faf8] px-2 text-[11px]">
+            <div className="flex min-h-8 shrink-0 items-center justify-between border-b border-[#e5ece8] bg-[#f7faf8] px-2 py-1 text-[11px] leading-normal">
               <div className="flex items-center gap-1">
                 {supportsTakt && (
                   <button
@@ -1217,14 +1233,14 @@ export const ProWorkbenchShell: React.FC = () => {
                       setBottomTab("takt");
                       setBottomOpen(true);
                     }}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-semibold leading-normal ${
                       bottomOpen && bottomTab === "takt"
                         ? "bg-[#124f40] text-white"
                         : "text-[#4b6158] hover:bg-[#e9f2ec]"
                     }`}
                   >
                     <Clock className="h-3 w-3 shrink-0" />
-                    周期编排
+                    周期排班
                   </button>
                 )}
                 {supportsClock && (
@@ -1234,7 +1250,7 @@ export const ProWorkbenchShell: React.FC = () => {
                       setBottomTab("clock");
                       setBottomOpen(true);
                     }}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-semibold leading-normal ${
                       bottomOpen && bottomTab === "clock"
                         ? "bg-[#124f40] text-white"
                         : "text-[#4b6158] hover:bg-[#e9f2ec]"
@@ -1250,14 +1266,14 @@ export const ProWorkbenchShell: React.FC = () => {
                     setBottomTab("audit");
                     setBottomOpen(true);
                   }}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-semibold leading-normal ${
                     bottomOpen && bottomTab === "audit"
                       ? "bg-[#124f40] text-white"
                       : "text-[#4b6158] hover:bg-[#e9f2ec]"
                   }`}
                 >
                   <ShieldCheck className="h-3 w-3 shrink-0" />
-                  审计台
+                  约束检查
                   {auditRows.length > 0 && (
                     <span
                       className={`rounded px-1 font-mono text-[10px] ${
@@ -1594,8 +1610,8 @@ export const ProWorkbenchShell: React.FC = () => {
         )}
       </div>
 
-      {/* 3. Bottom Status Bar (22px) */}
-      <footer className="flex h-[22px] shrink-0 items-center justify-between border-t border-[#ccd8d1] bg-[#ebf0ed] px-2.5 text-[10.5px] text-[#2f453c] tabular-nums">
+      {/* 3. Bottom Status Bar (24px) */}
+      <footer className="flex min-h-6 shrink-0 items-center justify-between border-t border-[#ccd8d1] bg-[#ebf0ed] px-2.5 py-0.5 text-[10.5px] leading-normal text-[#2f453c] tabular-nums">
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1 font-medium">
             <span

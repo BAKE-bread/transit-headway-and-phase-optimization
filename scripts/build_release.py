@@ -1,8 +1,8 @@
-"""Build GitHub Release artifacts (offline HTML, Python wheel/sdist, optional desktop portable zip).
+"""Build GitHub Release artifacts (offline HTML, standalone .exe, portable .zip, wheel/sdist).
 
 Usage:
-    python scripts/build_release.py --web-only
-    python scripts/build_release.py --with-desktop
+    python scripts/build_release.py --with-wheel
+    python scripts/build_release.py --with-desktop --with-onefile --with-wheel --clean
 """
 
 from __future__ import annotations
@@ -41,13 +41,23 @@ def _sha256(path: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build release distribution artifacts.")
-    parser.add_argument("--with-desktop", action="store_true", help="Build PyInstaller --onedir desktop archive.")
+    parser.add_argument("--with-desktop", action="store_true", help="Build PyInstaller --onedir portable archive.")
+    parser.add_argument("--with-onefile", action="store_true", help="Build PyInstaller --onefile standalone executable.")
     parser.add_argument("--with-wheel", action="store_true", help="Build Python wheel & sdist (requires `build`).")
     parser.add_argument("--skip-web-build", action="store_true", help="Reuse existing web/dist and docs/app_dist.")
+    parser.add_argument("--clean", action="store_true", help="Clean release-dist/ before writing new artifacts.")
     args = parser.parse_args()
 
     version = _read_version()
+    if args.clean and OUT_DIR.exists():
+        shutil.rmtree(OUT_DIR)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    os_tag = {
+        "Windows": "win64",
+        "Darwin": "macos",
+        "Linux": "linux64",
+    }.get(platform.system(), platform.system().lower())
 
     # 1. Build Web bundles (standard dist + single-file HTML)
     if not args.skip_web_build:
@@ -81,17 +91,32 @@ def main() -> int:
                 str(ROOT / "packaging" / "desktop.spec"),
             ]
         )
-        os_tag = {
-            "Windows": "win64",
-            "Darwin": "macos",
-            "Linux": "linux64",
-        }.get(platform.system(), platform.system().lower())
         bundle_dir = ROOT / "dist" / "transit-workbench"
         archive_base = OUT_DIR / f"transit-workbench-desktop-{os_tag}-v{version}"
         archive_path = Path(shutil.make_archive(str(archive_base), "zip", root_dir=bundle_dir.parent, base_dir=bundle_dir.name))
         artifacts.append(archive_path)
 
-    # 4. Write SHA256SUMS.txt
+    # 4. Optional trimmed PyInstaller --onefile standalone executable
+    if args.with_onefile:
+        _run(
+            [
+                sys.executable,
+                "-m",
+                "PyInstaller",
+                "--noconfirm",
+                "--clean",
+                str(ROOT / "packaging" / "desktop_onefile.spec"),
+            ]
+        )
+        ext = ".exe" if platform.system() == "Windows" else ""
+        src_bin = ROOT / "dist" / f"transit-workbench-onefile{ext}"
+        if not src_bin.is_file():
+            raise FileNotFoundError(f"Onefile build missing: {src_bin}")
+        dst_bin = OUT_DIR / f"transit-workbench-{os_tag}-v{version}{ext}"
+        shutil.copy2(src_bin, dst_bin)
+        artifacts.append(dst_bin)
+
+    # 5. Write SHA256SUMS.txt
     unique_artifacts = sorted({p.resolve() for p in artifacts if p.is_file()})
     checksum_lines = [f"{_sha256(p)}  {p.name}" for p in unique_artifacts]
     sums_path = OUT_DIR / "SHA256SUMS.txt"

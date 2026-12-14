@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.venv-*/
 build/
 dist/
 release-dist/
@@ -16,7 +17,6 @@ web/.vite/
 artifacts/
 .cache/
 .history/
-LEGACY/
 prompt/
 docs/audits/
 docs/spec/

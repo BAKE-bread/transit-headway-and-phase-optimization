@@ -330,11 +330,11 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Fixed-height status row (0px vertical layout shift!) with focusable conflict detail popover */}
+            {/* Status row with generous CJK line-height so characters never clip at 125% DPI */}
             <div
               role={st.evalOutput.feasible ? "status" : "alert"}
               title={st.evalOutput.feasible ? "当前参数满足全部安全间隔、车底与频率约束" : conflictSummary}
-              className={`mt-2 flex h-7 items-center justify-between gap-2 overflow-hidden rounded-lg border px-2.5 text-xs transition-colors ${
+              className={`mt-2 flex min-h-8 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs leading-normal transition-colors ${
                 st.evalOutput.feasible
                   ? "border-[#dce6e0] bg-[#f4f8f6] text-[#124f40]"
                   : "border-red-300 bg-red-50 text-red-900"
@@ -486,6 +486,8 @@ export const App: React.FC = () => {
                 simTime={st.simTime}
                 onDraftChange={st.updateDraft}
                 onCommitHistory={st.commitHistorySnapshot}
+                onSeekTime={st.setSimTime}
+                onPauseForScrub={() => st.setPlaying(false)}
               />
             </div>
           )}

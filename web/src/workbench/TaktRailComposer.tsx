@@ -29,12 +29,12 @@ type ParadigmId =
   | "free_slots";
 
 const PARADIGMS: { id: ParadigmId; label: string }[] = [
-  { id: "core_uniform", label: "核心严格等距" },
-  { id: "pattern_uniform", label: "各交路独立等距" },
-  { id: "compromise_balanced", label: "核心–外围折中" },
-  { id: "anchor_and_fill", label: "主干锚定填缝" },
-  { id: "corridor_spec_enum", label: "区段标准枚举" },
-  { id: "free_slots", label: "全自由单槽" },
+  { id: "core_uniform", label: "核心段均匀发车" },
+  { id: "pattern_uniform", label: "各交路独立等间隔" },
+  { id: "compromise_balanced", label: "核心与外围均衡" },
+  { id: "anchor_and_fill", label: "主干定基、支线插空" },
+  { id: "corridor_spec_enum", label: "按区段频率筛选" },
+  { id: "free_slots", label: "逐班自由微调" },
 ];
 
 const P3_TEMPLATES: { label: string; seq: ("full" | "short")[] }[] = [
@@ -507,16 +507,16 @@ export const TaktRailComposer: React.FC<Props> = ({
 
   return (
     <div className="flex h-full flex-col bg-white text-xs text-[#172822]">
-      {/* Single-line 32px parameter strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dce6e0] bg-[#f8faf9] px-3 py-1">
+      {/* Parameter strip with generous CJK line-height so characters never clip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dce6e0] bg-[#f8faf9] px-3 py-1.5 leading-normal">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1">
-            <span className="text-[11px] text-[#4b6158]">范式</span>
+          <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <span className="shrink-0 text-[11px] leading-normal text-[#4b6158]">排班方式</span>
             <select
-              aria-label="排布范式"
+              aria-label="排班方式"
               value={paradigm}
               onChange={(e) => handleParadigmSwitch(e.target.value as ParadigmId)}
-              className="rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#124f40]"
+              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 text-[11px] font-semibold leading-normal text-[#124f40]"
             >
               {PARADIGMS.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -526,13 +526,13 @@ export const TaktRailComposer: React.FC<Props> = ({
             </select>
           </label>
 
-          <label className="flex items-center gap-1">
-            <span className="text-[11px] text-[#4b6158]">查看断面</span>
+          <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <span className="shrink-0 text-[11px] leading-normal text-[#4b6158]">观测站</span>
             <select
-              aria-label="基准断面"
+              aria-label="观测站"
               value={effAnchor}
               onChange={(e) => setAnchor(e.target.value)}
-              className="rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold"
+              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 font-mono text-[11px] font-semibold leading-normal"
             >
               {commonAnchors.map((st) => (
                 <option key={st} value={st}>
@@ -592,9 +592,10 @@ export const TaktRailComposer: React.FC<Props> = ({
                   const lays = autoChooseP4Layovers(scenario, T, draft.p4PatternTrips ?? {}, deps, draft.p4BranchLayovers ?? {});
                   onUpdateDraft({ p4PatternDepartures: deps, p4BranchLayovers: lays });
                 }}
-                className="rounded border border-[#124f40]/40 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
+                title="自动错开各交路正向发车，并微调折返停留以对齐返程间隔"
+                className="whitespace-nowrap rounded border border-[#124f40]/40 bg-white px-2 py-1 text-[11px] font-semibold leading-normal text-[#124f40] hover:bg-[#e9f2ec]"
               >
-                自动错位与对齐折返
+                自动错峰对齐
               </button>
             </div>
           )}
@@ -647,11 +648,11 @@ export const TaktRailComposer: React.FC<Props> = ({
             type="button"
             disabled={busy}
             onClick={handleRunM5}
-            title="按核心段与支线频率上下限穷举可行周期序列"
-            className="inline-flex items-center gap-1 rounded border border-[#1d5e8a] bg-[#eef5fa] px-2 py-0.5 text-[11px] font-semibold text-[#1d5e8a] hover:bg-[#dfedf7] disabled:opacity-45"
+            title="按核心段与支线频率上下限筛选可行周期排班方案"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[#1d5e8a] bg-[#eef5fa] px-2 py-1 text-[11px] font-semibold leading-normal text-[#1d5e8a] hover:bg-[#dfedf7] disabled:opacity-45"
           >
             <Sparkles className="h-3 w-3" />
-            区段标准枚举
+            筛选可行排班
           </button>
         </div>
       </div>
@@ -684,12 +685,12 @@ export const TaktRailComposer: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Responsive 3-Column Wide Horizontal Body (stacks cleanly on narrow <1080px windows!) */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5ece8] overflow-y-auto lg:grid-cols-[204px_minmax(0,1fr)_196px] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+      {/* Responsive 3-Column Wide Horizontal Body (generous widths so CJK labels never clip!) */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5ece8] overflow-y-auto lg:grid-cols-[226px_minmax(0,1fr)_212px] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
         {/* Col 1: Active Patterns & Ratios */}
         <div className="overflow-y-auto p-2 space-y-1.5">
-          <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#4b6158]">
-            <span>交路配比（共 {slots.length} 班/周期）</span>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-semibold leading-normal text-[#4b6158]">
+            <span className="whitespace-nowrap">交路配比（{slots.length}班/周期）</span>
             {pt === "P3" && draft.p3InterleavingMode === "core_uniform" && (
               <button
                 type="button"
@@ -697,9 +698,9 @@ export const TaktRailComposer: React.FC<Props> = ({
                   const cur = [...(draft.p3InterleavingSeq ?? ["full", "short"]), "short" as const];
                   if (cur.length <= 10) applyP3Sequence(cur, false);
                 }}
-                className="inline-flex items-center gap-0.5 rounded border border-[#ccd8d1] px-1 py-0.5 text-[10px] text-[#124f40] hover:bg-[#e9f2ec]"
+                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded border border-[#ccd8d1] px-1.5 py-0.5 text-[10.5px] leading-normal text-[#124f40] hover:bg-[#e9f2ec]"
               >
-                <Plus className="h-2.5 w-2.5" />槽位
+                <Plus className="h-2.5 w-2.5" />班次
               </button>
             )}
           </div>
@@ -1077,9 +1078,9 @@ export const TaktRailComposer: React.FC<Props> = ({
 
         {/* Col 3: Corridor Compliance Lights */}
         <div className="overflow-y-auto p-2 space-y-1.5">
-          <div className="flex items-center gap-1 text-[10.5px] font-semibold text-[#4b6158]">
-            <SlidersHorizontal className="h-3 w-3" />
-            <span>区段合规 ({corridorLights.length})</span>
+          <div className="flex items-center gap-1 text-[11px] font-semibold leading-normal text-[#4b6158]">
+            <SlidersHorizontal className="h-3 w-3 shrink-0" />
+            <span className="whitespace-nowrap">区段间隔 ({corridorLights.length})</span>
           </div>
           {corridorLights.map((row) => (
             <div
