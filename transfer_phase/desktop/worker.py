@@ -13,7 +13,6 @@ import traceback
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 import uuid
 
-from ..analysis.lab import run_lab_experiment
 from ..eval.cyclic_template import enumerate_corridor_plans
 from ..schema import OperatingScenario
 from ..solvers.constrained import run_eval_v2, solve_v2
@@ -68,6 +67,13 @@ def _worker_entry(task_id: str, kind: str, params: Dict[str, Any], event_queue: 
                 event_queue.put(make_event("task.completed", {"task_id": task_id, "kind": kind, "result": res}))
 
         elif kind in ("lab", "sweep"):
+            try:
+                from ..analysis.lab import run_lab_experiment
+            except ImportError as exc:
+                raise RuntimeError(
+                    f"参数实验台需要安装可选分析依赖（numpy/scipy）：{exc}。请运行 pip install -e \".[desktop]\""
+                ) from exc
+
             def _lab_prog(info: Dict[str, Any]) -> None:
                 event_queue.put(make_event("task.progress", {"task_id": task_id, **info}))
 

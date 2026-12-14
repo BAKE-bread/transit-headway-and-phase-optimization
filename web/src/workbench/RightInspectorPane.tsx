@@ -11,7 +11,7 @@ import {
   type SolveResultV2,
   type VariableLockSpec,
 } from "../bridge/client";
-import type { ActiveDesktopTask } from "../store/useAppStore";
+import { checkCandidateTimingCompat, type ActiveDesktopTask } from "../store/useAppStore";
 
 interface Props {
   scenario: OperatingScenario;
@@ -43,10 +43,12 @@ interface Props {
   onCancelTask: () => void;
   onPreviewCandidate: (id: string | null) => void;
   onPinCandidate: (id: string | null) => void;
-  onAdoptAll: (id: string) => { ok: boolean; warning?: string };
+  onAdoptAll: (id: string, opts?: { force?: boolean }) => { ok: boolean; warning?: string; error?: string; conflicts?: string[] };
   onAdoptTiming: (id: string) => { ok: boolean; error?: string };
   onSaveAsVariant: (id: string) => string | null;
   onApply1LockRelaxation: (sugg: InfeasibilitySuggestion) => void;
+  onOpenBreakdown?: () => void;
+  highlightBoundary?: boolean;
 }
 
 const DIFF_VAR_LABELS: Record<string, string> = {
@@ -198,12 +200,15 @@ export const RightInspectorPane: React.FC<Props> = ({
   onAdoptTiming,
   onSaveAsVariant,
   onApply1LockRelaxation,
+  onOpenBreakdown,
+  highlightBoundary,
 }) => {
   const pt = scenario.meta.problem_type;
   const [sortBy, setSortBy] = useState<"rank" | "fleet" | "worst" | "cv">("rank");
-  const [openObjBox, setOpenObjBox] = useState(true);
+  // Collapse low-frequency objective weights by default so prime inspector space serves active scenario parameters!
+  const [openObjBox, setOpenObjBox] = useState(false);
   const [openBehBox, setOpenBehBox] = useState(false);
-  const [adoptMsg, setAdoptMsg] = useState<string | null>(null);
+  const [adoptMsg, setAdoptMsg] = useState<{ text: string; isErr?: boolean } | null>(null);
   const paretoChartRef = useRef<HTMLDivElement | null>(null);
 
   const lockItems = LOCK_ITEMS_BY_PT[pt] ?? [];
@@ -344,16 +349,30 @@ export const RightInspectorPane: React.FC<Props> = ({
         {/* TAB 1: PROPS */}
         {activeTab === "props" && (
           <>
-            {/* Compact KPI Strip */}
+            {/* Compact KPI Strip with clear scope, unit, and direct breakdown link */}
             <div className="grid grid-cols-2 gap-1.5 tabular-nums">
               <div className="rounded border border-[#e5ece8] bg-[#f8faf9] p-2">
-                <div className="text-[10px] text-[#4b6158]">{evalOut.primaryMetricLabel}</div>
+                <div className="flex items-center justify-between gap-1 text-[10px] text-[#4b6158]">
+                  <span className="truncate">{evalOut.primaryMetricLabel}</span>
+                  {onOpenBreakdown && (
+                    <button
+                      type="button"
+                      onClick={onOpenBreakdown}
+                      className="shrink-0 font-semibold text-[#1d5e8a] hover:underline"
+                    >
+                      构成 →
+                    </button>
+                  )}
+                </div>
                 <div className="font-mono text-base font-bold text-[#124f40]">{evalOut.primaryMetricValue.toFixed(2)}</div>
               </div>
               <div className="rounded border border-[#e5ece8] bg-[#f8faf9] p-2">
-                <div className="text-[10px] text-[#4b6158]">车底 / 最高频次</div>
+                <div className="text-[10px] text-[#4b6158]">
+                  {pt === "P0" ? `${evalOut.cycleOrHorizon}分内班次 / 均频` : "实测车底 / 实测频次"}
+                </div>
                 <div className="font-mono text-sm font-bold text-[#172822]">
-                  {evalOut.fleetActive} 列 · {evalOut.maxTph.toFixed(1)}/h
+                  {evalOut.fleetActive} {pt === "P0" ? "班" : "列"}
+                  {evalOut.fleetMax ? `/${evalOut.fleetMax}` : ""} · {evalOut.maxTph.toFixed(1)}/h
                 </div>
               </div>
             </div>
@@ -382,22 +401,56 @@ export const RightInspectorPane: React.FC<Props> = ({
               )}
               {pt === "P4" && (
                 <>
-                  <NumRow label="最大车底上限 (列)" value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 28} min={12} max={45} step={1} onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })} />
-                  <NumRow label="最高干线频率 (列/h)" value={draft.maxTphLimit ?? 30} min={12} max={36} step={2} onChange={(v) => onUpdateDraft({ maxTphLimit: v })} />
+                  <div className={`space-y-2 rounded p-1.5 transition ${highlightBoundary ? "bg-amber-50 ring-2 ring-amber-500" : ""}`}>
+                    <NumRow label="最大车底上限 [边界] (列)" value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 28} min={12} max={45} step={1} onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })} />
+                    <NumRow label="最高干线频率上限 [边界] (列/h)" value={draft.maxTphLimit ?? 30} min={12} max={36} step={2} onChange={(v) => onUpdateDraft({ maxTphLimit: v })} />
+                    <div className="text-[10px] text-[#4b6158] tabular-nums">
+                      当前实测：车底 <b className={evalOut.fleetMax && evalOut.fleetActive > evalOut.fleetMax ? "text-red-700" : "text-[#124f40]"}>{evalOut.fleetActive} 列</b> · 干线 <b className="text-[#124f40]">{evalOut.maxTph.toFixed(1)} 列/h</b>
+                    </div>
+                  </div>
                   <NumRow label="辅支折返停留 (m)" value={draft.p4BranchLayovers?.branch_secondary ?? 4} min={2.5} max={16} step={0.5} onChange={(v) => onUpdateDraft({ p4BranchLayovers: { ...(draft.p4BranchLayovers ?? {}), branch_secondary: v } })} />
                 </>
               )}
               {pt === "P5" && (
                 <>
-                  <NumRow label="上行末班 (+m)" value={draft.depFwd ?? 5} min={0} max={20} step={0.5} onChange={(v) => onUpdateDraft(draft.p5Symmetric ? { depFwd: v, depBwd: v } : { depFwd: v })} />
-                  <NumRow label="下行末班 (+m)" value={draft.depBwd ?? 5} min={0} max={20} step={0.5} onChange={(v) => onUpdateDraft(draft.p5Symmetric ? { depFwd: v, depBwd: v } : { depBwd: v })} />
-                  <NumRow label="维修天窗截止 (+m)" value={draft.curfew ?? 36} min={30} max={44} step={0.5} onChange={(v) => onUpdateDraft({ curfew: v })} />
+                  <label className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#4b6158]">双向对称同时发末班</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.p5Symmetric)}
+                      onChange={(e) => {
+                        const sym = e.target.checked;
+                        onUpdateDraft(sym ? { p5Symmetric: true, depBwd: draft.depFwd ?? 5 } : { p5Symmetric: false });
+                      }}
+                      className="h-3.5 w-3.5 accent-[#124f40]"
+                    />
+                  </label>
+                  <NumRow label="上行末班 (23:00 起 +m)" value={draft.depFwd ?? 5} min={0} max={20} step={0.5} onChange={(v) => onUpdateDraft(draft.p5Symmetric ? { depFwd: v, depBwd: v } : { depFwd: v })} />
+                  <NumRow label="下行末班 (23:00 起 +m)" value={draft.depBwd ?? 5} min={0} max={20} step={0.5} onChange={(v) => onUpdateDraft(draft.p5Symmetric ? { depFwd: v, depBwd: v } : { depBwd: v })} />
+                  <NumRow label="维修天窗截止 (23:00 起 +m)" value={draft.curfew ?? 36} min={30} max={44} step={0.5} onChange={(v) => onUpdateDraft({ curfew: v })} />
                 </>
               )}
               {pt === "P6" && (
                 <>
-                  <NumRow label="B 车计划发车 (+m)" value={draft.plannedPhase ?? 2} min={1.5} max={8} step={0.5} onChange={(v) => onUpdateDraft({ plannedPhase: v })} />
+                  <NumRow label="B1 计划发车 (A 图定后 +m)" value={draft.plannedPhase ?? 2} min={1.5} max={8} step={0.5} onChange={(v) => onUpdateDraft({ plannedPhase: v })} />
                   <NumRow label="最大等候上限 (m)" value={draft.holdCap ?? 2} min={0} max={6} step={0.5} onChange={(v) => onUpdateDraft({ holdCap: v })} />
+                  {/* Live P6 Trade-off Breakdown right next to the control so user sees WHY cost rises then falls! */}
+                  <div className="space-y-1 rounded border border-[#dce6e0] bg-[#f8faf9] p-2 text-[10.5px] tabular-nums">
+                    <div className="flex items-center justify-between font-semibold text-[#172822]">
+                      <span>六情景加权构成</span>
+                      <span className="font-mono text-[#124f40]">
+                        接续率 {((evalOut.catchProbability ?? 0) * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                    {evalOut.groups.map((g, gi) => (
+                      <div key={gi} className="flex items-center justify-between text-[#4b6158]">
+                        <span className="truncate">{g.name}</span>
+                        <span className="font-mono font-semibold text-[#172822]">
+                          {g.meanGeneralized.toFixed(2)} ({(g.share * 100).toFixed(0)}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </>
               )}
               {pt === "P7" && (
@@ -407,13 +460,15 @@ export const RightInspectorPane: React.FC<Props> = ({
                     <input type="checkbox" checked={Boolean(draft.p7Bidirectional)} onChange={(e) => onUpdateDraft({ p7Bidirectional: e.target.checked })} className="h-3.5 w-3.5 accent-[#124f40]" />
                   </label>
                   <NumRow label="快车偏移 (m)" value={draft.expressOffset ?? 0} min={0} max={(draft.cyclePeriod ?? 20) - 0.5} step={0.5} onChange={(v) => onUpdateDraft({ expressOffset: v })} />
-                  <NumRow label="小站最大等车上限 (m)" value={draft.maxLocalWait ?? 12} min={6} max={20} step={1} onChange={(v) => onUpdateDraft({ maxLocalWait: v })} />
-                  <NumRow label="最大车底上限 (列)" value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22} min={12} max={32} step={1} onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })} />
+                  <div className={`space-y-2 rounded p-1.5 transition ${highlightBoundary ? "bg-amber-50 ring-2 ring-amber-500" : ""}`}>
+                    <NumRow label="小站最大等车上限 [边界] (m)" value={draft.maxLocalWait ?? 12} min={6} max={20} step={1} onChange={(v) => onUpdateDraft({ maxLocalWait: v })} />
+                    <NumRow label="最大车底上限 [边界] (列)" value={draft.fleetMaxOverride ?? scenario.service_plan.fleet?.max_trains ?? 22} min={12} max={32} step={1} onChange={(v) => onUpdateDraft({ fleetMaxOverride: v })} />
+                  </div>
                 </>
               )}
               {(pt === "P0" || pt === "P1") && (
                 <div className="text-[11px] text-[#4b6158]">
-                  共 {(draft.departures ?? []).length} 班；可在运行图直接拖动单班圆点，或在「数据表」逐班编辑发车时刻。
+                  共 {(draft.departures ?? []).length} 班（{evalOut.cycleOrHorizon} 分钟窗口，平均 {evalOut.maxTph.toFixed(1)} 班/h）；可在运行图拖动单班圆点，或在「数据表」逐班编辑。
                 </div>
               )}
             </div>
@@ -574,8 +629,17 @@ export const RightInspectorPane: React.FC<Props> = ({
                         <span className="truncate font-medium text-[#172822]">{it.label}</span>
                       </div>
                       {valDisp !== undefined && (
-                        <div className="mt-0.5 truncate font-mono text-[10px] text-[#4b6158]">
-                          当前: {Array.isArray(valDisp) ? valDisp.join(",") : typeof valDisp === "object" ? JSON.stringify(valDisp) : String(valDisp)}
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-[#4b6158] tabular-nums">
+                          当前值:{" "}
+                          {it.key === "k_full" || it.key === "k_short"
+                            ? `${valDisp} 班/周期 (${((60 * Number(valDisp)) / Math.max(1, draft.cyclePeriod ?? 12)).toFixed(1)} 列/h)`
+                            : it.key === "cycle_period"
+                              ? `${valDisp} min`
+                              : it.key === "symmetric_departure"
+                                ? valDisp
+                                  ? "开启（对称）"
+                                  : "关闭（独立）"
+                                : fmtDiffVal(valDisp)}
                         </div>
                       )}
                     </div>
@@ -689,11 +753,14 @@ export const RightInspectorPane: React.FC<Props> = ({
 
             {(taskError || adoptMsg || lastSolveNotice) && (
               <div
+                role={taskError || adoptMsg?.isErr ? "alert" : "status"}
                 className={`rounded border px-2 py-1.5 text-[11px] ${
-                  taskError ? "border-red-200 bg-red-50 text-red-800" : "border-[#cce2d6] bg-[#f2f9f5] text-[#124f40]"
+                  taskError || adoptMsg?.isErr
+                    ? "border-red-300 bg-red-50 text-red-900"
+                    : "border-[#cce2d6] bg-[#f2f9f5] text-[#124f40]"
                 }`}
               >
-                {taskError ?? adoptMsg ?? lastSolveNotice}
+                {taskError ?? adoptMsg?.text ?? lastSolveNotice}
               </div>
             )}
 
@@ -796,7 +863,14 @@ export const RightInspectorPane: React.FC<Props> = ({
                               {deltaFleet ? `(${deltaFleet > 0 ? "+" : ""}${deltaFleet})` : ""}
                             </span>
                           </div>
-                          <div className="mt-0.5 truncate text-[10.5px] text-[#4b6158]">{cand.label}</div>
+                          <div className="mt-0.5 truncate text-[10.5px] text-[#4b6158]">
+                            {cand.label}
+                            {pt === "P3" && cand.draft.cyclePeriod && cand.draft.kFull ? (
+                              <span className="ml-1 font-mono text-[10px] text-[#1d5e8a]">
+                                · 外围 {((60 * Number(cand.draft.kFull)) / Math.max(1, Number(cand.draft.cyclePeriod))).toFixed(1)}列/h
+                              </span>
+                            ) : null}
+                          </div>
                         </button>
                         <button
                           type="button"
@@ -866,46 +940,64 @@ export const RightInspectorPane: React.FC<Props> = ({
                             </div>
                           )}
 
-                          <div className="grid grid-cols-3 gap-1 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const r = onAdoptAll(cand.candidate_id);
-                                setAdoptMsg(r.warning ?? null);
-                              }}
-                              className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
-                                crosses
-                                  ? "border border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#f4f6f4]"
-                                  : "bg-[#124f40] text-white hover:bg-[#0d3c30]"
-                              }`}
-                            >
-                              <Check className="h-3 w-3" /> 采纳全部
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const r = onAdoptTiming(cand.candidate_id);
-                                setAdoptMsg(r.ok ? null : r.error ?? "不兼容");
-                              }}
-                              className="rounded border border-[#ccd8d1] bg-white py-1 text-[10.5px] font-semibold text-[#172822] hover:bg-[#f4f6f4]"
-                            >
-                              仅采纳时刻
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSaveAsVariant(cand.candidate_id);
-                                setAdoptMsg(null);
-                              }}
-                              className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
-                                crosses
-                                  ? "bg-[#1d5e8a] text-white hover:bg-[#16496b]"
-                                  : "border border-[#1d5e8a] bg-[#eef5fa] text-[#1d5e8a] hover:bg-[#dfedf7]"
-                              }`}
-                            >
-                              <GitBranch className="h-3 w-3" /> 另存变体
-                            </button>
-                          </div>
+                          {(() => {
+                            const timingCompat = checkCandidateTimingCompat(scenario, draft, cand);
+                            return (
+                              <>
+                                {!timingCompat.ok && (
+                                  <div className="rounded bg-[#f4f6f4] px-1.5 py-0.5 text-[9.5px] text-[#4b6158]">
+                                    仅采纳时刻不可用：{timingCompat.reason}
+                                  </div>
+                                )}
+                                <div className="grid grid-cols-3 gap-1 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const r = onAdoptAll(cand.candidate_id);
+                                      if (!r.ok) {
+                                        setAdoptMsg({ text: r.error ?? "采纳失败：存在冲突，已保留原草稿。", isErr: true });
+                                      } else {
+                                        setAdoptMsg(r.warning ? { text: r.warning } : null);
+                                      }
+                                    }}
+                                    className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
+                                      crosses
+                                        ? "border border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#f4f6f4]"
+                                        : "bg-[#124f40] text-white hover:bg-[#0d3c30]"
+                                    }`}
+                                  >
+                                    <Check className="h-3 w-3" /> 采纳全部
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!timingCompat.ok}
+                                    title={timingCompat.ok ? "仅将本候选的时刻与折返参数合并至当前结构" : timingCompat.reason}
+                                    onClick={() => {
+                                      const r = onAdoptTiming(cand.candidate_id);
+                                      setAdoptMsg(r.ok ? null : { text: r.error ?? "不兼容", isErr: true });
+                                    }}
+                                    className="rounded border border-[#ccd8d1] bg-white py-1 text-[10.5px] font-semibold text-[#172822] hover:bg-[#f4f6f4] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    仅采纳时刻
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onSaveAsVariant(cand.candidate_id);
+                                      setAdoptMsg(null);
+                                    }}
+                                    className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
+                                      crosses
+                                        ? "bg-[#1d5e8a] text-white hover:bg-[#16496b]"
+                                        : "border border-[#1d5e8a] bg-[#eef5fa] text-[#1d5e8a] hover:bg-[#dfedf7]"
+                                    }`}
+                                  >
+                                    <GitBranch className="h-3 w-3" /> 另存变体
+                                  </button>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>

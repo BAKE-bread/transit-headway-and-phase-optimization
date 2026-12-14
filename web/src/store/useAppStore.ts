@@ -204,6 +204,135 @@ interface SavedScenarioState {
   draft: DraftControls;
   history: DraftControls[];
   snapshot: PinnedSnapshot | null;
+  // C08: Full workspace isolation per built-in scenario
+  workspaceId: string;
+  workspaceName: string;
+  workspacePath: string | null;
+  workspaceFormat: "dir" | "file" | null;
+  variants: WorkspaceVariant[];
+  activeVariantId: string;
+  baselineVariantId: string;
+  compareVariantIds: string[];
+  draftRevision: number;
+  locks: LockMap;
+  objectiveProfile: ObjectiveProfile;
+  solveResult: SolveResultV2 | null;
+  solveHistory: SolveResultV2[];
+  liveSweepResult: LiveSweepResult | null;
+  labHistory: LiveSweepResult[];
+  lastCheckpointPath: string | null;
+  lastLabRequest: Record<string, any> | null;
+  corridorEnumResult: CorridorEnumResult | null;
+  rotationResult: RotationInspectResult | null;
+  taktAnchorStation: string | null;
+}
+
+export interface ExportReceipt {
+  ok: boolean;
+  kind: "export" | "save" | "open";
+  title: string;
+  detail: string;
+  outputDir?: string;
+  files?: string[];
+  timestamp: string;
+}
+
+export interface LastEditSummary {
+  headline: string;
+  details: string[];
+  tone: "positive" | "negative" | "neutral";
+}
+
+export function checkCandidateTimingCompat(
+  scenario: OperatingScenario,
+  draft: DraftControls,
+  cand: CandidateSolution,
+): { ok: boolean; reason?: string } {
+  const pt = scenario.meta.problem_type;
+  if (pt === "P3") {
+    if ((draft.cyclePeriod ?? 12) !== (cand.draft.cyclePeriod ?? 12)) {
+      return { ok: false, reason: `周期不同（当前 ${draft.cyclePeriod ?? 12}m vs 候选 ${cand.draft.cyclePeriod ?? 12}m）` };
+    }
+    if ((draft.p3InterleavingMode ?? "independent") !== (cand.draft.p3InterleavingMode ?? "independent")) {
+      return { ok: false, reason: "编排模式不同（独立等距 vs 核心等距）" };
+    }
+    const seqSame = JSON.stringify(draft.p3InterleavingSeq ?? null) === JSON.stringify(cand.draft.p3InterleavingSeq ?? null);
+    if (!seqSame) {
+      return { ok: false, reason: "周期交路槽序不同" };
+    }
+    if ((draft.kFull ?? 2) !== (cand.draft.kFull ?? 2) || (draft.kShort ?? 0) !== (cand.draft.kShort ?? 0)) {
+      return { ok: false, reason: "大/小交路班次数不同" };
+    }
+  } else if (pt === "P4") {
+    if ((draft.cyclePeriod ?? 20) !== (cand.draft.cyclePeriod ?? 20)) {
+      return { ok: false, reason: `周期不同（${draft.cyclePeriod ?? 20}m vs ${cand.draft.cyclePeriod ?? 20}m）` };
+    }
+    const tripsSame = JSON.stringify(draft.p4PatternTrips ?? null) === JSON.stringify(cand.draft.p4PatternTrips ?? null);
+    if (!tripsSame) {
+      return { ok: false, reason: "Y 形线各交路班次配比不同" };
+    }
+  } else if (pt === "P7") {
+    if (
+      (draft.cyclePeriod ?? 20) !== (cand.draft.cyclePeriod ?? 20) ||
+      (draft.kLocal ?? 2) !== (cand.draft.kLocal ?? 2) ||
+      (draft.kExpress ?? 1) !== (cand.draft.kExpress ?? 1)
+    ) {
+      return { ok: false, reason: "周期或快慢车班次配比不同" };
+    }
+  }
+  return { ok: true };
+}
+
+function summarizeDraftImpact(
+  scenario: OperatingScenario,
+  prevDraft: DraftControls,
+  nextDraft: DraftControls,
+  prevOut: EvalOutput,
+  nextOut: EvalOutput,
+): LastEditSummary | null {
+  const pt = scenario.meta.problem_type;
+  const dMetric = nextOut.primaryMetricValue - prevOut.primaryMetricValue;
+  const dFleet = nextOut.fleetActive - prevOut.fleetActive;
+  const details: string[] = [];
+
+  if (Math.abs(dMetric) > 0.005) {
+    const sign = dMetric > 0 ? "+" : "";
+    details.push(`${nextOut.primaryMetricLabel} ${prevOut.primaryMetricValue.toFixed(2)} → ${nextOut.primaryMetricValue.toFixed(2)} (${sign}${dMetric.toFixed(2)})`);
+  }
+  if (dFleet !== 0) {
+    const unit = pt === "P0" ? "班" : "列";
+    details.push(`${pt === "P0" ? "开行" : "车底"} ${prevOut.fleetActive} → ${nextOut.fleetActive}${unit} (${dFleet > 0 ? "+" : ""}${dFleet})`);
+  }
+  if (pt === "P6") {
+    const dCap = (nextDraft.holdCap ?? 0) - (prevDraft.holdCap ?? 0);
+    const dPh = (nextDraft.plannedPhase ?? 0) - (prevDraft.plannedPhase ?? 0);
+    const prevProb = (prevOut.catchProbability ?? 0) * 100;
+    const nextProb = (nextOut.catchProbability ?? 0) * 100;
+    if (Math.abs(nextProb - prevProb) > 0.05) {
+      details.push(`接续概率 ${prevProb.toFixed(0)}% → ${nextProb.toFixed(0)}%`);
+    }
+    if (Math.abs(dCap) > 1e-6 || Math.abs(dPh) > 1e-6) {
+      const head = Math.abs(dCap) > 1e-6 ? `等候上限 ${(nextDraft.holdCap ?? 0).toFixed(1)}m` : `计划发车 +${(nextDraft.plannedPhase ?? 0).toFixed(1)}m`;
+      const better = dMetric < -0.005;
+      const worse = dMetric > 0.005;
+      return {
+        headline: head,
+        details: details.length ? details : ["当前情景接续状态未变"],
+        tone: !nextOut.feasible ? "negative" : better ? "positive" : worse ? "negative" : "neutral",
+      };
+    }
+  }
+  if (prevOut.feasible !== nextOut.feasible) {
+    details.push(nextOut.feasible ? "恢复可行" : `触发 ${nextOut.infeasibilityReasons.length} 项约束冲突`);
+  }
+  if (details.length === 0) return null;
+  const improved = nextOut.feasible && (nextOut.lowerIsBetter ? dMetric < -0.005 : dMetric > 0.005);
+  const degraded = !nextOut.feasible || (nextOut.lowerIsBetter ? dMetric > 0.005 : dMetric < -0.005);
+  return {
+    headline: nextOut.feasible ? "已更新方案" : "出现约束冲突",
+    details,
+    tone: degraded ? "negative" : improved ? "positive" : "neutral",
+  };
 }
 
 export interface ActiveDesktopTask {
@@ -248,8 +377,10 @@ interface AppState {
   liveSweepResult: LiveSweepResult | null;
   liveBundleOverride: ScenarioBundle | null;
   // Stage 4.5 Pro Workbench slices
+  workspaceId: string;
   workspaceName: string;
   workspacePath: string | null;
+  workspaceFormat: "dir" | "file" | null;
   variants: WorkspaceVariant[];
   activeVariantId: string;
   baselineVariantId: string;
@@ -274,6 +405,9 @@ interface AppState {
   labHistory: LiveSweepResult[];
   lastCheckpointPath: string | null;
   lastLabRequest: Record<string, any> | null;
+  taktAnchorStation: string | null;
+  exportReceipt: ExportReceipt | null;
+  lastEditSummary: LastEditSummary | null;
   // Shared scenario/draft state
   scenario: OperatingScenario;
   draft: DraftControls;
@@ -324,10 +458,23 @@ interface AppState {
   setPreviewGhostDraft: (d: DraftControls | null) => void;
   setShowDiffRefLayer: (v: boolean) => void;
   clearStagingPool: () => void;
-  adoptCandidateAll: (candidateId: string) => { ok: boolean; warning?: string };
+  adoptCandidateAll: (candidateId: string, opts?: { force?: boolean }) => { ok: boolean; warning?: string; error?: string; conflicts?: string[] };
   adoptCandidateTiming: (candidateId: string) => { ok: boolean; error?: string };
   saveCandidateAsVariant: (candidateId: string, name?: string) => string | null;
+  saveLabPointAsVariant: (
+    point: {
+      best_draft?: DraftControls | null;
+      effective_scenario?: OperatingScenario | null;
+      effective_objective_profile?: ObjectiveProfile | null;
+      effective_params?: Record<string, any>;
+    },
+    mode: "scenario_and_draft" | "timing_only",
+    name?: string,
+  ) => string | null;
   apply1LockRelaxation: (sugg: InfeasibilitySuggestion) => Promise<void>;
+  setTaktAnchorStation: (st: string | null) => void;
+  clearExportReceipt: () => void;
+  clearLastEditSummary: () => void;
   // Scenario L2 editing & Variants
   updateScenarioData: (updater: (prev: OperatingScenario) => OperatingScenario) => void;
   forkVariant: (name?: string) => string;
@@ -367,8 +514,34 @@ interface AppState {
 
 function saveBuiltInDraft(state: AppState): AppState["savedDrafts"] {
   if (state.isCustomScenario) return state.savedDrafts;
-  const { scenarioId, draft, history, snapshot, savedDrafts } = state;
-  return { ...savedDrafts, [scenarioId]: { draft, history, snapshot } };
+  return {
+    ...state.savedDrafts,
+    [state.scenarioId]: {
+      draft: state.draft,
+      history: state.history,
+      snapshot: state.snapshot,
+      workspaceId: state.workspaceId,
+      workspaceName: state.workspaceName,
+      workspacePath: state.workspacePath,
+      workspaceFormat: state.workspaceFormat,
+      variants: state.variants,
+      activeVariantId: state.activeVariantId,
+      baselineVariantId: state.baselineVariantId,
+      compareVariantIds: state.compareVariantIds,
+      draftRevision: state.draftRevision,
+      locks: state.locks,
+      objectiveProfile: state.objectiveProfile,
+      solveResult: state.solveResult,
+      solveHistory: state.solveHistory,
+      liveSweepResult: state.liveSweepResult,
+      labHistory: state.labHistory,
+      lastCheckpointPath: state.lastCheckpointPath,
+      lastLabRequest: state.lastLabRequest,
+      corridorEnumResult: state.corridorEnumResult,
+      rotationResult: state.rotationResult,
+      taktAnchorStation: state.taktAnchorStation,
+    },
+  };
 }
 
 const initialId = "p0_peak_ramp";
@@ -423,20 +596,35 @@ function syncActiveVariant(st: AppState, scenario: OperatingScenario, draft: Dra
 }
 
 const initVar0 = makeInitialVariant(initBundle.scenario, initDraft);
+const hasDesktopBridgeAtBoot =
+  typeof window !== "undefined" && Boolean((window as unknown as { __PY_BRIDGE__?: unknown }).__PY_BRIDGE__);
+const BOOT_CAPABILITIES: RuntimeCapabilities = hasDesktopBridgeAtBoot
+  ? {
+      ...WEB_DEFAULT_CAPABILITIES,
+      runtime: "desktop",
+      features: {
+        ...WEB_DEFAULT_CAPABILITIES.features,
+        workbench_layout: true,
+        advanced_interleaving: true,
+      },
+    }
+  : WEB_DEFAULT_CAPABILITIES;
 
 export const useAppStore = create<AppState>((set, get) => ({
   scenarioId: initialId,
   isCustomScenario: false,
   hasValidReferenceOptimal: true,
   importError: null,
-  capabilities: WEB_DEFAULT_CAPABILITIES,
+  capabilities: BOOT_CAPABILITIES,
   activeTask: null,
   taskError: null,
   lastSolveNotice: null,
   liveSweepResult: null,
   liveBundleOverride: null,
+  workspaceId: `ws_${initialId}`,
   workspaceName: `${initialId}.topt`,
   workspacePath: null,
+  workspaceFormat: null,
   variants: [initVar0],
   activeVariantId: initVar0.id,
   baselineVariantId: initVar0.id,
@@ -461,6 +649,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   labHistory: [],
   lastCheckpointPath: null,
   lastLabRequest: null,
+  taktAnchorStation: null,
+  exportReceipt: null,
+  lastEditSummary: null,
   scenario: initBundle.scenario,
   draft: initDraft,
   baselineDraft: initBaseDraft,
@@ -475,7 +666,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeTab: "overview",
   simTime: 0,
   p6ActiveScenarioIdx: 3,
-  playing: !prefersReducedMotion(),
+  playing: hasDesktopBridgeAtBoot ? false : !prefersReducedMotion(),
   speed: 6,
   showCompareModal: false,
   showLawsModal: false,
@@ -483,7 +674,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   initCapabilities: async () => {
     const caps = await bridge.getCapabilities();
-    set({ capabilities: caps });
+    // Calm Desktop startup: pause auto-play so diagrams start inspectable until user hits Play/Space!
+    set({
+      capabilities: caps,
+      ...(caps.features.workbench_layout ? { playing: false, simTime: 0 } : {}),
+    });
     if (caps.runtime === "desktop" && !desktopEventsUnsub) {
       desktopEventsUnsub = bridge.subscribeEvents((ev: DesktopEventMessage) => {
         const cur = get();
@@ -523,8 +718,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           const kind = ev.payload?.kind ?? cur.activeTask.kind;
           const res = ev.payload?.result;
           if (kind === "solve" && res) {
-            // Stage 4.5 NON-DESTRUCTIVE STAGING: NEVER overwrite working draft!
+            // Stage 4.5 NON-DESTRUCTIVE STAGING + C06 cross-scenario provenance check!
             const solveRes = res as SolveResultV2;
+            if (solveRes.source_scenario_id && solveRes.source_scenario_id !== cur.scenario.meta.id) {
+              set({
+                activeTask: null,
+                lastSolveNotice: `已忽略旧场景（${solveRes.source_scenario_id}）的过期求解结果。`,
+              });
+              return;
+            }
             const nCand = solveRes.candidates?.length ?? 0;
             set({
               activeTask: null,
@@ -576,6 +778,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const resp = await bridge.startSolveV2({
         scenario: st.scenario,
         working_draft: st.draft,
+        source_workspace_id: st.workspaceId,
         source_variant_id: st.activeVariantId,
         source_revision: st.draftRevision,
         scope,
@@ -617,10 +820,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       locks: st.locks,
       inherit_locks: Boolean(req.inherit_locks),
       objective_profile: st.objectiveProfile,
+      source_variant_id: st.activeVariantId,
+      source_revision: st.draftRevision,
       config: req.config,
       execution: {
         seed: req.seed ?? 42,
-        ...(st.workspacePath ? { workspace_dir: st.workspacePath } : {}),
+        ...(st.workspacePath && st.workspaceFormat === "dir" ? { workspace_dir: st.workspacePath } : {}),
       },
     };
     set({ taskError: null, lastSolveNotice: null, lastLabRequest: fullReq });
@@ -819,30 +1024,92 @@ export const useAppStore = create<AppState>((set, get) => ({
   setShowDiffRefLayer: (showDiffRefLayer) => set({ showDiffRefLayer }),
   clearStagingPool: () => set({ solveResult: null, previewCandidateId: null, pinnedCandidateId: null, previewGhostDraft: null }),
 
-  adoptCandidateAll: (candidateId) => {
+  adoptCandidateAll: (candidateId, opts) => {
     const st = get();
     const sr = st.solveResult;
     const cand = sr?.candidates.find((c) => c.candidate_id === candidateId);
-    if (!sr || !cand) return { ok: false, warning: "未找到对应候选方案" };
-    const stale = sr.source_variant_id !== st.activeVariantId || sr.source_revision !== st.draftRevision;
+    if (!sr || !cand) return { ok: false, error: "未找到对应候选方案" };
+    // C06: Cross-scenario provenance check
+    if (sr.source_scenario_id && sr.source_scenario_id !== st.scenario.meta.id) {
+      return { ok: false, error: `该候选来自其他场景（${sr.source_scenario_id}），禁止写入当前草稿。` };
+    }
+    const stale =
+      (sr.source_workspace_id && sr.source_workspace_id !== st.workspaceId) ||
+      sr.source_variant_id !== st.activeVariantId ||
+      sr.source_revision !== st.draftRevision;
     const mergedDraft: DraftControls = { ...st.draft, ...cand.draft };
+    // Preserve current variant's explicit boundary overrides when adopting across variants/revisions
+    if (stale && st.draft.fleetMaxOverride !== undefined) {
+      mergedDraft.fleetMaxOverride = st.draft.fleetMaxOverride;
+    }
+    if (stale && st.draft.maxTphLimit !== undefined) {
+      mergedDraft.maxTphLimit = st.draft.maxTphLimit;
+    }
+    // Check active locks against merged draft unless force-apply
+    if (!opts?.force) {
+      const lockDraftMap: Record<string, keyof DraftControls> = {
+        cycle_period: "cyclePeriod",
+        k_full: "kFull",
+        k_short: "kShort",
+        short_pattern_id: "shortPatternId",
+        interleaving_mode: "p3InterleavingMode",
+        interleaving_sequence: "p3InterleavingSeq",
+        main_headway: "mainHeadway",
+        main_phase: "mainPhase",
+        layover_end: "layoverEnd",
+        k_express: "kExpress",
+        k_local: "kLocal",
+        bidirectional: "p7Bidirectional",
+        symmetric_departure: "p5Symmetric",
+        planned_phase: "plannedPhase",
+        hold_cap: "holdCap",
+      };
+      const violatedLocks: string[] = [];
+      for (const [lk, spec] of Object.entries(st.locks)) {
+        if (spec.mode !== "pinned" || spec.value === undefined) continue;
+        const dk = lockDraftMap[lk];
+        if (dk && JSON.stringify(mergedDraft[dk]) !== JSON.stringify(spec.value)) {
+          violatedLocks.push(lk);
+        }
+      }
+      if (violatedLocks.length > 0 && st.solveScope !== "global_explore") {
+        return {
+          ok: false,
+          error: `候选与当前已锁定约束冲突（${violatedLocks.join(", ")}），已保留原草稿；可先解锁或「另存变体」。`,
+          conflicts: violatedLocks,
+        };
+      }
+    }
     const out = bridge.evalSync(st.scenario, mergedDraft);
+    // C06: NEVER silently overwrite working draft with an infeasible solution!
+    if (!out.feasible && !opts?.force) {
+      return {
+        ok: false,
+        error: `按最新草稿重校存在冲突（${out.infeasibilityReasons[0] ?? "不可行"}），已保留原草稿；可先调整边界或「另存变体」。`,
+        conflicts: out.infeasibilityReasons,
+      };
+    }
     const nextRev = st.draftRevision + 1;
     const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out, st.isCustomScenario);
+    const impact = summarizeDraftImpact(st.scenario, st.draft, mergedDraft, st.evalOutput, out);
     set({
       draft: mergedDraft,
       draftRevision: nextRev,
       history: [...st.history.slice(-24), st.draft],
       evalOutput: out,
       personalBests: nextBests,
+      // Clear ghost overlay & pinned preview upon successful adoption so diagram shows clean committed state!
       previewCandidateId: null,
+      pinnedCandidateId: null,
       previewGhostDraft: null,
+      focusedAudit: out.feasible ? null : st.focusedAudit,
+      lastEditSummary: impact,
       variants: syncActiveVariant(st, st.scenario, mergedDraft, st.locks, st.objectiveProfile, nextRev),
       lastSolveNotice: stale
-        ? `已采纳候选 #${cand.rank}（已按最新草稿重新校核：${out.feasible ? "可行" : "存在冲突"}）`
+        ? `已采纳候选 #${cand.rank}（已按最新草稿重新校核：可行）`
         : `已采纳候选 #${cand.rank} 至当前变体`,
     });
-    return { ok: true, warning: stale ? "求解期间草稿已变更，已重新校核。" : undefined };
+    return { ok: true, warning: stale ? "求解期间草稿已变更，已按最新草稿重新校核并通过。" : undefined };
   },
 
   adoptCandidateTiming: (candidateId) => {
@@ -850,26 +1117,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const sr = st.solveResult;
     const cand = sr?.candidates.find((c) => c.candidate_id === candidateId);
     if (!sr || !cand) return { ok: false, error: "未找到对应候选方案" };
-    // Structural compatibility check before merging L4 timing keys (review-5.md Rule 3)
-    const pt = st.scenario.meta.problem_type;
-    if (pt === "P3") {
-      const seqSame = JSON.stringify(st.draft.p3InterleavingSeq ?? null) === JSON.stringify(cand.draft.p3InterleavingSeq ?? null);
-      if ((st.draft.cyclePeriod ?? 12) !== (cand.draft.cyclePeriod ?? 12) || !seqSame) {
-        return { ok: false, error: "周期或交路槽位序列与当前草稿不一致，无法仅采纳时刻。" };
-      }
-    } else if (pt === "P4") {
-      const tripsSame = JSON.stringify(st.draft.p4PatternTrips ?? null) === JSON.stringify(cand.draft.p4PatternTrips ?? null);
-      if ((st.draft.cyclePeriod ?? 20) !== (cand.draft.cyclePeriod ?? 20) || !tripsSame) {
-        return { ok: false, error: "周期或 Y 形线各交路班次与当前草稿不一致，无法仅采纳时刻。" };
-      }
-    } else if (pt === "P7") {
-      if (
-        (st.draft.cyclePeriod ?? 20) !== (cand.draft.cyclePeriod ?? 20) ||
-        (st.draft.kLocal ?? 2) !== (cand.draft.kLocal ?? 2) ||
-        (st.draft.kExpress ?? 1) !== (cand.draft.kExpress ?? 1)
-      ) {
-        return { ok: false, error: "周期或快慢车班次配比与当前草稿不一致，无法仅采纳时刻。" };
-      }
+    if (sr.source_scenario_id && sr.source_scenario_id !== st.scenario.meta.id) {
+      return { ok: false, error: `该候选来自其他场景（${sr.source_scenario_id}），无法合并时刻。` };
+    }
+    const compat = checkCandidateTimingCompat(st.scenario, st.draft, cand);
+    if (!compat.ok) {
+      return { ok: false, error: `${compat.reason}，无法仅采纳时刻。` };
     }
     const L4_KEYS: (keyof DraftControls)[] = [
       "mainPhase",
@@ -904,11 +1157,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, error: `合并后违反物理约束：${out.infeasibilityReasons[0] ?? "不可行"}` };
     }
     const nextRev = st.draftRevision + 1;
+    const impact = summarizeDraftImpact(st.scenario, st.draft, merged, st.evalOutput, out);
     set({
       draft: merged,
       draftRevision: nextRev,
       history: [...st.history.slice(-24), st.draft],
       evalOutput: out,
+      previewCandidateId: null,
+      pinnedCandidateId: null,
+      previewGhostDraft: null,
+      focusedAudit: null,
+      lastEditSummary: impact,
       variants: syncActiveVariant(st, st.scenario, merged, st.locks, st.objectiveProfile, nextRev),
       lastSolveNotice: `已仅采纳候选 #${cand.rank} 的时刻与折返参数`,
     });
@@ -945,11 +1204,70 @@ export const useAppStore = create<AppState>((set, get) => ({
       history: [],
       evalOutput: out,
       previewCandidateId: null,
+      pinnedCandidateId: null,
       previewGhostDraft: null,
+      focusedAudit: null,
       lastSolveNotice: `已另存为新变体「${newVar.name}」并切换（原变体保持不变）`,
     });
     return vid;
   },
+
+  saveLabPointAsVariant: (point, mode, name) => {
+    const st = get();
+    if (!point.best_draft) return null;
+    const vid = `var_${Date.now().toString(36)}`;
+    const useExpScen = mode === "scenario_and_draft" && point.effective_scenario;
+    const targetScen = structuredClone(useExpScen ? point.effective_scenario! : st.scenario);
+    const targetProf = structuredClone(
+      useExpScen && point.effective_objective_profile ? point.effective_objective_profile : st.objectiveProfile,
+    );
+    const targetDraft: DraftControls = { ...st.draft, ...point.best_draft };
+    const out = bridge.evalSync(targetScen, targetDraft);
+    const pDesc = point.effective_params
+      ? Object.entries(point.effective_params)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(",")
+      : "";
+    const vName =
+      name ??
+      (mode === "scenario_and_draft"
+        ? `V${st.variants.length}_实验情景(${pDesc.slice(0, 14) || "点"})`
+        : `V${st.variants.length}_试用时刻(${pDesc.slice(0, 14) || "点"})`);
+    const newVar: WorkspaceVariant = {
+      id: vid,
+      name: vName,
+      revision: 1,
+      scenario: targetScen,
+      draft: targetDraft,
+      locks: structuredClone(st.locks),
+      objectiveProfile: targetProf,
+      parentId: st.activeVariantId,
+      createdAt: new Date().toISOString(),
+    };
+    const nextCompare = st.compareVariantIds.length < 5 ? [...st.compareVariantIds, vid] : st.compareVariantIds;
+    set({
+      variants: [...st.variants, newVar],
+      activeVariantId: vid,
+      compareVariantIds: nextCompare,
+      scenario: newVar.scenario,
+      draft: newVar.draft,
+      objectiveProfile: newVar.objectiveProfile,
+      draftRevision: 1,
+      history: [],
+      evalOutput: out,
+      previewGhostDraft: null,
+      focusedAudit: null,
+      lastSolveNotice:
+        mode === "scenario_and_draft"
+          ? `已保存实验情景与最优时刻为变体「${vName}」（${out.primaryMetricLabel} ${out.primaryMetricValue.toFixed(2)}，已保留实验输入参数）`
+          : `已在当前场景试用该实验点时刻并存为「${vName}」（当前场景下 ${out.primaryMetricLabel} = ${out.primaryMetricValue.toFixed(2)}）`,
+    });
+    return vid;
+  },
+
+  setTaktAnchorStation: (taktAnchorStation) => set({ taktAnchorStation }),
+  clearExportReceipt: () => set({ exportReceipt: null }),
+  clearLastEditSummary: () => set({ lastEditSummary: null }),
 
   apply1LockRelaxation: async (sugg) => {
     const st = get();
@@ -1099,8 +1417,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         const baseDraft = defaultDraftFromBundle(active.scenario, active.scenario.optimization.baseline ?? {});
         const baseOut = bridge.evalSync(active.scenario, baseDraft);
         set({
+          workspaceId: `ws_${Date.now().toString(36)}`,
           workspaceName: String(ws.workspace_name || "workspace.topt"),
           workspacePath: res.path ?? null,
+          workspaceFormat: res.format === "topt_dir" ? "dir" : "file",
           variants: loadedVars,
           activeVariantId: active.id,
           baselineVariantId: String(ws.baseline_variant_id || loadedVars[0].id),
@@ -1119,15 +1439,39 @@ export const useAppStore = create<AppState>((set, get) => ({
           solveResult: ws.solve_runs?.[0] ?? null,
           labHistory: (ws.experiments || []) as LiveSweepResult[],
           liveSweepResult: ws.experiments?.[0] ?? null,
+          focusedAudit: null,
+          exportReceipt: {
+            ok: true,
+            kind: "open",
+            title: `已重开工程（${loadedVars.length} 个变体）`,
+            detail: String(res.path ?? ws.workspace_name ?? ""),
+            outputDir: res.path ?? undefined,
+            timestamp: new Date().toLocaleTimeString(),
+          },
           lastSolveNotice: `已打开工程：${res.path}（共 ${loadedVars.length} 个变体）`,
         });
         return;
       }
       if (res.payload !== undefined) {
-        st.importScenarioJson(res.payload);
+        const imported = st.importScenarioJson(res.payload);
+        if (imported.ok) {
+          set({
+            exportReceipt: {
+              ok: true,
+              kind: "open",
+              title: `已作为新工程载入：${get().workspaceName}`,
+              detail: String(res.path ?? ""),
+              timestamp: new Date().toLocaleTimeString(),
+            },
+          });
+        }
       }
     } catch (e) {
-      set({ importError: e instanceof Error ? e.message : "打开工程失败" });
+      const msg = e instanceof Error ? e.message : "打开工程失败";
+      set({
+        importError: msg,
+        exportReceipt: { ok: false, kind: "open", title: "打开工程失败", detail: msg, timestamp: new Date().toLocaleTimeString() },
+      });
     }
   },
 
@@ -1158,10 +1502,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
       const res = await bridge.saveNativeProject(payload, `${st.scenario.meta.id}.topt.json`, opts);
       if (!res.canceled && res.path) {
-        set({ workspacePath: res.path, lastSolveNotice: `已保存工程至 ${res.path}` });
+        const fmt = res.format === "topt_dir" ? "dir" : "file";
+        const savedBaseName = res.path.split(/[\\/]/).pop() || st.workspaceName;
+        set({
+          workspaceName: savedBaseName,
+          workspacePath: res.path,
+          workspaceFormat: fmt,
+          exportReceipt: {
+            ok: true,
+            kind: "save",
+            title: `已保存工程（${st.variants.filter((v) => !v.archived).length} 个变体）`,
+            detail: res.path,
+            outputDir: res.path,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          lastSolveNotice: `已保存工程至 ${res.path}`,
+        });
       }
     } catch (e) {
-      set({ taskError: e instanceof Error ? e.message : "保存工程失败" });
+      const msg = e instanceof Error ? e.message : "保存工程失败";
+      set({
+        taskError: msg,
+        exportReceipt: { ok: false, kind: "save", title: "保存工程失败", detail: msg, timestamp: new Date().toLocaleTimeString() },
+      });
     }
   },
 
@@ -1175,11 +1538,37 @@ export const useAppStore = create<AppState>((set, get) => ({
         formats,
         ...(outputDir ? { output_dir: outputDir } : {}),
       });
-      if (!res.canceled && res.files) {
-        set({ lastSolveNotice: `已导出 ${res.files.length} 份工程交付物至 ${res.output_dir}` });
+      if (!res.canceled) {
+        const files = res.files ?? [];
+        if (files.length === 0) {
+          const msg = "导出未生成任何文件，请核对所选交付物格式标识。";
+          set({
+            taskError: msg,
+            exportReceipt: { ok: false, kind: "export", title: "导出失败（0 个文件）", detail: msg, outputDir: res.output_dir, timestamp: new Date().toLocaleTimeString() },
+          });
+        } else {
+          const shortNames = files.map((f) => f.split(/[\\/]/).pop() || f);
+          set({
+            taskError: null,
+            exportReceipt: {
+              ok: true,
+              kind: "export",
+              title: `已导出 ${files.length} 个交付文件`,
+              detail: `${shortNames.join("、")} → ${res.output_dir}`,
+              outputDir: res.output_dir,
+              files,
+              timestamp: new Date().toLocaleTimeString(),
+            },
+            lastSolveNotice: `已导出 ${files.length} 份工程交付物（${shortNames.join("、")}）至 ${res.output_dir}`,
+          });
+        }
       }
     } catch (e) {
-      set({ taskError: e instanceof Error ? e.message : "导出交付物失败" });
+      const msg = e instanceof Error ? e.message : "导出交付物失败";
+      set({
+        taskError: msg,
+        exportReceipt: { ok: false, kind: "export", title: "导出交付物失败", detail: msg, timestamp: new Date().toLocaleTimeString() },
+      });
     }
   },
 
@@ -1199,22 +1588,27 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { ...defaultDraftFromBundle(b.scenario, b.baseline), p01Blend: 0, p01Shift: 0 }
         : defaultDraftFromBundle(b.scenario, b.baseline);
     const restored = nextSaved[id];
-    const dStart = restored ? restored.draft : buildInitialDraft(b);
+    const activeRestoredVar = restored
+      ? restored.variants.find((v) => v.id === restored.activeVariantId && !v.archived) ?? restored.variants[0]
+      : null;
+    const targetScenario = activeRestoredVar ? activeRestoredVar.scenario : b.scenario;
+    const dStart = activeRestoredVar ? activeRestoredVar.draft : buildInitialDraft(b);
     const dOptFallback: DraftControls =
       pt === "P0" || pt === "P1"
         ? { ...defaultDraftFromBundle(b.scenario, b.optimal), p01Blend: 100, p01Shift: 0 }
         : defaultDraftFromBundle(b.scenario, b.optimal);
-    const out = bridge.evalSync(b.scenario, dStart);
+    const out = bridge.evalSync(targetScenario, dStart);
     const baseOut = bridge.evalSync(b.scenario, dBase);
     const ref = resolveReferenceOptimal(id, false, b.scenario, dOptFallback, dStart);
     const nextTab = chooseValidTab(pt, st.scenario.meta.problem_type, st.activeTab);
+    const freshVar0 = makeInitialVariant(b.scenario, dStart);
 
     set({
       scenarioId: id,
       isCustomScenario: false,
       hasValidReferenceOptimal: ref.valid,
       importError: null,
-      scenario: b.scenario,
+      scenario: targetScenario,
       draft: dStart,
       baselineDraft: dBase,
       optimalDraft: ref.draft,
@@ -1225,29 +1619,39 @@ export const useAppStore = create<AppState>((set, get) => ({
       optimalOutput: ref.output,
       snapshot: restored ? restored.snapshot : null,
       simTime: 0,
+      playing: st.capabilities.features.workbench_layout ? false : st.playing,
       activeTab: nextTab,
       showCompareModal: false,
       selectedRuleId: null,
-      liveSweepResult: null,
       liveBundleOverride: null,
       lastSolveNotice: null,
       taskError: null,
-      workspaceName: `${id}.topt`,
-      workspacePath: null,
-      variants: [makeInitialVariant(b.scenario, dStart)],
-      activeVariantId: "var_baseline",
-      baselineVariantId: "var_baseline",
-      compareVariantIds: ["var_baseline"],
-      draftRevision: 1,
-      locks: {},
-      objectiveProfile: structuredClone(DEFAULT_OBJECTIVE_PROFILE),
-      solveResult: null,
+      lastEditSummary: null,
+      // C08: Restore full per-scenario workspace OR create cleanly isolated fresh workspace!
+      workspaceId: restored ? restored.workspaceId : `ws_${id}_${Date.now().toString(36)}`,
+      workspaceName: restored ? restored.workspaceName : `${id}.topt`,
+      workspacePath: restored ? restored.workspacePath : null,
+      workspaceFormat: restored ? restored.workspaceFormat : null,
+      variants: restored ? restored.variants : [freshVar0],
+      activeVariantId: restored ? restored.activeVariantId : freshVar0.id,
+      baselineVariantId: restored ? restored.baselineVariantId : freshVar0.id,
+      compareVariantIds: restored ? restored.compareVariantIds : [freshVar0.id],
+      draftRevision: restored ? restored.draftRevision : 1,
+      locks: restored ? restored.locks : {},
+      objectiveProfile: restored ? restored.objectiveProfile : structuredClone(DEFAULT_OBJECTIVE_PROFILE),
+      solveResult: restored ? restored.solveResult : null,
+      solveHistory: restored ? restored.solveHistory : [],
+      liveSweepResult: restored ? restored.liveSweepResult : null,
+      labHistory: restored ? restored.labHistory : [],
+      lastCheckpointPath: restored ? restored.lastCheckpointPath : null,
+      lastLabRequest: restored ? restored.lastLabRequest : null,
+      taktAnchorStation: restored ? restored.taktAnchorStation : null,
       previewCandidateId: null,
       pinnedCandidateId: null,
       previewGhostDraft: null,
       focusedAudit: null,
-      corridorEnumResult: null,
-      rotationResult: null,
+      corridorEnumResult: restored ? restored.corridorEnumResult : null,
+      rotationResult: restored ? restored.rotationResult : null,
     });
     if (get().capabilities.features.parametric_lab) {
       get().fetchLabParameters();
@@ -1272,6 +1676,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       : { valid: st.hasValidReferenceOptimal, draft: st.optimalDraft, output: st.optimalOutput };
     const nextBests = updateBestRecord(st.personalBests, st.scenarioId, out, st.isCustomScenario);
     const nextRev = st.draftRevision + 1;
+    const impact = summarizeDraftImpact(st.scenario, st.draft, nextDraft, st.evalOutput, out);
     set({
       draft: nextDraft,
       draftRevision: nextRev,
@@ -1281,6 +1686,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
       personalBests: nextBests,
+      // Auto-clear stale red conflict pin when scheme returns to feasible
+      focusedAudit: out.feasible ? null : st.focusedAudit,
+      lastEditSummary: impact ?? st.lastEditSummary,
       variants: syncActiveVariant(st, st.scenario, nextDraft, st.locks, st.objectiveProfile, nextRev),
     });
   },
@@ -1296,13 +1704,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prev = st.history[st.history.length - 1];
     const out = bridge.evalSync(st.scenario, prev);
     const ref = resolveReferenceOptimal(st.scenarioId, st.isCustomScenario, st.scenario, st.optimalDraft, prev);
+    const nextRev = st.draftRevision + 1;
+    const impact = summarizeDraftImpact(st.scenario, st.draft, prev, st.evalOutput, out);
+    // Atomic Undo: sync draft + active variant + revision + clear stale focusedAudit together!
     set({
       draft: prev,
+      draftRevision: nextRev,
       history: st.history.slice(0, -1),
       evalOutput: out,
       hasValidReferenceOptimal: ref.valid,
       optimalDraft: ref.draft,
       optimalOutput: ref.output,
+      focusedAudit: null,
+      lastEditSummary: impact
+        ? { ...impact, headline: "已撤销至上一草稿" }
+        : { headline: "已撤销至上一草稿", details: [out.feasible ? "当前方案可行" : `冲突 ${out.infeasibilityReasons.length} 项`], tone: out.feasible ? "positive" : "negative" },
+      variants: syncActiveVariant(st, st.scenario, prev, st.locks, st.objectiveProfile, nextRev),
     });
   },
 
@@ -1385,6 +1802,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const baseOut = bridge.evalSync(scen, dBase);
       const st = get();
       const nextTab = chooseValidTab(scen.meta.problem_type, st.scenario.meta.problem_type, st.activeTab);
+      // C07: Opening a raw scenario JSON initializes a clean workspace identity & V0_Baseline for that scenario!
+      const freshVar0 = makeInitialVariant(scen, dStart);
       set({
         scenarioId: scen.meta.id,
         isCustomScenario: true,
@@ -1401,14 +1820,42 @@ export const useAppStore = create<AppState>((set, get) => ({
         optimalOutput: out,
         snapshot: null,
         simTime: 0,
+        playing: st.capabilities.features.workbench_layout ? false : st.playing,
         activeTab: nextTab,
         showCompareModal: false,
         selectedRuleId: null,
         liveSweepResult: null,
         liveBundleOverride: null,
-        lastSolveNotice: null,
+        lastSolveNotice: `已导入场景「${scen.meta.id}」为新工程基准变体`,
         taskError: null,
+        lastEditSummary: null,
+        workspaceId: `ws_${scen.meta.id}_${Date.now().toString(36)}`,
+        workspaceName: `${scen.meta.id}.topt`,
+        workspacePath: null,
+        workspaceFormat: null,
+        variants: [freshVar0],
+        activeVariantId: freshVar0.id,
+        baselineVariantId: freshVar0.id,
+        compareVariantIds: [freshVar0.id],
+        draftRevision: 1,
+        locks: {},
+        objectiveProfile: structuredClone(DEFAULT_OBJECTIVE_PROFILE),
+        solveResult: null,
+        solveHistory: [],
+        labHistory: [],
+        lastCheckpointPath: null,
+        lastLabRequest: null,
+        taktAnchorStation: null,
+        previewCandidateId: null,
+        pinnedCandidateId: null,
+        previewGhostDraft: null,
+        focusedAudit: null,
+        corridorEnumResult: null,
+        rotationResult: null,
       });
+      if (get().capabilities.features.parametric_lab) {
+        get().fetchLabParameters();
+      }
       return { ok: true };
     } catch (e) {
       const msg = `场景评估失败：${e instanceof Error ? e.message : "数据结构不完整"}`;

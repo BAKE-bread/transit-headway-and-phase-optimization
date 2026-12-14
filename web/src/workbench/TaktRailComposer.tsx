@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Lock, Unlock, SlidersHorizontal, Sparkles, Eye, Check, Plus, Trash2, ChevronDown } from "lucide-react";
-import { buildP3CoreUniformPlan, parseTime, posMod } from "../evaluator/core";
+import { autoChooseP4Layovers, autoStaggerP4Departures, buildP3CoreUniformPlan, parseTime, posMod } from "../evaluator/core";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
 import type { CorridorEnumResult, LockMap, VariableLockSpec } from "../bridge/client";
 import { CLASS_STYLE } from "../views/SchematicView";
@@ -12,6 +12,8 @@ interface Props {
   locks: LockMap;
   corridorEnumResult: CorridorEnumResult | null;
   busy: boolean;
+  anchorStation?: string | null;
+  onAnchorChange?: (st: string) => void;
   onUpdateDraft: (patch: Partial<DraftControls>) => void;
   onSetLock: (key: string, spec: VariableLockSpec) => void;
   onPreviewGhost: (d: DraftControls | null) => void;
@@ -70,6 +72,8 @@ export const TaktRailComposer: React.FC<Props> = ({
   locks,
   corridorEnumResult,
   busy,
+  anchorStation: controlledAnchor,
+  onAnchorChange,
   onUpdateDraft,
   onSetLock,
   onPreviewGhost,
@@ -79,7 +83,13 @@ export const TaktRailComposer: React.FC<Props> = ({
   const [paradigm, setParadigm] = useState<ParadigmId>(
     pt === "P3" && draft.p3InterleavingMode === "core_uniform" ? "core_uniform" : "pattern_uniform",
   );
-  const [returnMode, setReturnMode] = useState<"unified" | "per_slot" | "independent">("unified");
+  // Sync paradigm selector whenever draft.p3InterleavingMode changes (e.g. after adopting a candidate!)
+  useEffect(() => {
+    if (pt === "P3") {
+      setParadigm(draft.p3InterleavingMode === "core_uniform" ? "core_uniform" : "pattern_uniform");
+    }
+  }, [pt, draft.p3InterleavingMode]);
+
   const [quantizeGrid, setQuantizeGrid] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number | null>(null);
@@ -108,12 +118,48 @@ export const TaktRailComposer: React.FC<Props> = ({
     return ordered.length > 0 ? ordered : [trunkPatterns[0].stops[0]];
   }, [trunkPatterns]);
 
-  const [anchorStation, setAnchorStation] = useState<string>(
+  const [localAnchor, setLocalAnchor] = useState<string>(
     commonAnchors.includes("S4") ? "S4" : commonAnchors[0],
   );
-  const effAnchor = commonAnchors.includes(anchorStation) ? anchorStation : commonAnchors[0];
+  const rawAnchor = controlledAnchor ?? localAnchor;
+  const effAnchor = commonAnchors.includes(rawAnchor) ? rawAnchor : (commonAnchors.includes("S4") ? "S4" : commonAnchors[0]);
+  const setAnchor = (nextSt: string) => {
+    setLocalAnchor(nextSt);
+    onAnchorChange?.(nextSt);
+  };
 
-  // Unified slot array derived from active scenario & draft
+  // Helper: extract TRUE cyclic forward departure events at any station directly from evalOut.trainRuns!
+  const extractStationEvents = (stationId: string, includeShuttle = true) => {
+    const seen = new Set<string>();
+    const evs: {
+      patternId: string;
+      serviceClass: string;
+      code: string;
+      time: number;
+      originTime: number;
+    }[] = [];
+    for (const run of evalOut.trainRuns) {
+      if (run.direction !== "+") continue;
+      if (!includeShuttle && run.serviceClass === "branch_shuttle") continue;
+      const ptCall = run.points.find((p) => p.station === stationId);
+      if (!ptCall) continue;
+      const tMod = Math.round(posMod(ptCall.departure, T) * 100) / 100;
+      const key = `${run.patternId}|${tMod.toFixed(2)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      evs.push({
+        patternId: run.patternId,
+        serviceClass: run.serviceClass,
+        code: CLASS_CODE[run.serviceClass] ?? "P",
+        time: tMod,
+        originTime: Math.round(posMod(run.points[0]?.departure ?? 0, T) * 100) / 100,
+      });
+    }
+    evs.sort((a, b) => a.time - b.time || a.code.localeCompare(b.code));
+    return evs;
+  };
+
+  // Unified slot array derived from active scenario, draft & TRUE anchor station events!
   const slots = useMemo(() => {
     if (pt === "P3") {
       const fullPat = patterns.find((p) => p.service_class === "full") ?? patterns[0];
@@ -139,6 +185,21 @@ export const TaktRailComposer: React.FC<Props> = ({
             tag: "",
           };
         });
+      }
+      // Project actual forward departure events at effAnchor so rail matches operating diagram!
+      const proj = extractStationEvents(effAnchor, false);
+      if (proj.length > 0) {
+        return proj.map((ev, i) => ({
+          idx: i,
+          id: `slot_${i}`,
+          kind: ev.serviceClass === "full" ? "full" : "short",
+          patternId: ev.patternId,
+          serviceClass: ev.serviceClass,
+          code: ev.serviceClass === "full" ? "F" : "S",
+          time: ev.time,
+          delta: 0,
+          tag: "",
+        }));
       }
       const kf = Math.max(1, draft.kFull ?? 2);
       const ks = Math.max(0, draft.kShort ?? 0);
@@ -173,6 +234,23 @@ export const TaktRailComposer: React.FC<Props> = ({
     }
 
     if (pt === "P4") {
+      // TRUE anchor-section forward departure projection from evalOut.trainRuns!
+      // When effAnchor === "S10", this shows exact S10 departure sequence (including B1, B2, C, AND Shuttle!)
+      const includeSh = effAnchor === "S10" || (shuttlePattern?.stops.includes(effAnchor) ?? false);
+      const proj = extractStationEvents(effAnchor, includeSh);
+      if (proj.length > 0) {
+        return proj.map((ev, i) => ({
+          idx: i,
+          id: `slot_${i}`,
+          kind: ev.serviceClass,
+          patternId: ev.patternId,
+          serviceClass: ev.serviceClass,
+          code: ev.code,
+          time: ev.time,
+          delta: 0,
+          tag: "",
+        }));
+      }
       const trips = draft.p4PatternTrips ?? {};
       const deps = draft.p4PatternDepartures ?? {};
       const list: {
@@ -333,17 +411,30 @@ export const TaktRailComposer: React.FC<Props> = ({
     }
   };
 
-  // Build corridor compliance checks for right column
+  // Helper: compute exact cyclic min/avg/max headway at a station for a subset of service classes
+  const calcCyclicGaps = (stationId: string, classes: string[]) => {
+    const times = extractStationEvents(stationId, true)
+      .filter((e) => classes.includes(e.serviceClass))
+      .map((e) => e.time);
+    if (times.length === 0) return null;
+    const gaps = times.map((tVal, i) => (i < times.length - 1 ? times[i + 1] - tVal : times[0] + T - tVal));
+    const minG = Math.min(...gaps);
+    const maxG = Math.max(...gaps);
+    const avgG = T / times.length;
+    return { count: times.length, minG, avgG, maxG, tph: (60 * times.length) / T };
+  };
+
+  // Build corridor compliance checks for right column (always showing min/avg/max AND global fleet status!)
   const corridorLights = useMemo(() => {
     const gapsFwd = evalOut.headwayStrip.map((s) => s.gap);
     const minF = gapsFwd.length ? Math.min(...gapsFwd) : T;
     const maxF = gapsFwd.length ? Math.max(...gapsFwd) : T;
     const avgF = gapsFwd.length ? T / gapsFwd.length : T;
-    const okCore = minF >= 2 - 1e-4 && evalOut.feasible;
-    const rows = [
+    const rows: { name: string; stats: string; sub?: string; status: "ok" | "warn" | "error" }[] = [
       {
-        name: pt === "P4" ? "干线核心段" : pt === "P7" ? "全线综合" : "重叠核心段",
+        name: pt === "P4" ? "干线核心 (S4–S10)" : pt === "P7" ? "全线综合" : "重叠核心段",
         stats: `${minF.toFixed(1)}/${avgF.toFixed(1)}/${maxF.toFixed(1)}m`,
+        sub: `最小/均/最长 · CV ${evalOut.cv.toFixed(2)}`,
         status: minF < 2 - 1e-4 ? "error" : evalOut.cv > 0.25 ? "warn" : "ok",
       },
     ];
@@ -351,25 +442,25 @@ export const TaktRailComposer: React.FC<Props> = ({
       const kf = Math.max(1, draft.kFull ?? 1);
       const avgOut = T / kf;
       rows.push({
-        name: "外围区段",
+        name: "外围区段 (仅大交路)",
         stats: `均 ${avgOut.toFixed(1)}m (${((60 * kf) / T).toFixed(1)}/h)`,
-        status: okCore ? "ok" : "warn",
+        status: minF >= 2 - 1e-4 ? "ok" : "warn",
       });
     } else if (pt === "P4") {
-      const b1 = trunkPatterns.find((p) => p.service_class === "branch_primary");
-      const b2 = trunkPatterns.find((p) => p.service_class === "branch_secondary");
-      const k1 = b1 ? (draft.p4PatternTrips?.[b1.id] ?? 0) : 0;
-      const k2 = b2 ? (draft.p4PatternTrips?.[b2.id] ?? 0) : 0;
+      const b1Stat = calcCyclicGaps("S10", ["branch_primary", "trunk_core_short"]);
+      const b2Stat = calcCyclicGaps("S10", ["branch_secondary", "branch_shuttle"]);
       const kSh = shuttlePattern ? (draft.p4PatternTrips?.[shuttlePattern.id] ?? 0) : 0;
       rows.push({
-        name: "主支线",
-        stats: k1 > 0 ? `均 ${(T / k1).toFixed(1)}m` : "停开",
-        status: k1 > 0 ? "ok" : "error",
+        name: "主支线 (S10+)",
+        stats: b1Stat ? `${b1Stat.minG.toFixed(1)}/${b1Stat.avgG.toFixed(1)}/${b1Stat.maxG.toFixed(1)}m` : "停开",
+        sub: b1Stat ? `${b1Stat.tph.toFixed(1)} 列/h` : undefined,
+        status: !b1Stat ? "error" : b1Stat.minG < 2 - 1e-4 ? "error" : "ok",
       });
       rows.push({
-        name: kSh > 0 ? "辅支(含穿梭)" : "辅支线",
-        stats: k2 + kSh > 0 ? `均 ${(T / (k2 + kSh)).toFixed(1)}m` : "停开",
-        status: k2 + kSh > 0 ? "ok" : "error",
+        name: kSh > 0 ? "辅支含穿梭 (S10+)" : "辅支线 (S10+)",
+        stats: b2Stat ? `${b2Stat.minG.toFixed(1)}/${b2Stat.avgG.toFixed(1)}/${b2Stat.maxG.toFixed(1)}m` : "停开",
+        sub: b2Stat ? `最长 ${b2Stat.maxG.toFixed(1)}m · ${b2Stat.tph.toFixed(1)} 列/h` : undefined,
+        status: !b2Stat ? "error" : b2Stat.minG < 2 - 1e-4 ? "error" : b2Stat.maxG > b2Stat.avgG * 1.35 ? "warn" : "ok",
       });
     } else if (pt === "P7") {
       const maxWait = draft.maxLocalWait ?? 12;
@@ -380,6 +471,15 @@ export const TaktRailComposer: React.FC<Props> = ({
         status: curMax > maxWait + 1e-4 ? "error" : curMax > maxWait - 1 ? "warn" : "ok",
       });
     }
+    // Always display global fleet constraint alongside corridor checks so green section lights never mask fleet overflow!
+    const flMax = evalOut.fleetMax;
+    const flOver = flMax !== undefined && evalOut.fleetActive > flMax;
+    rows.push({
+      name: "全局车底校核",
+      stats: `${evalOut.fleetActive}${flMax ? ` / ${flMax}` : ""} 列`,
+      sub: flOver ? `超上限 +${evalOut.fleetActive - flMax!} 列` : "全局资源正常",
+      status: flOver ? "error" : "ok",
+    });
     return rows;
   }, [pt, evalOut, T, draft, trunkPatterns, shuttlePattern]);
 
@@ -427,11 +527,11 @@ export const TaktRailComposer: React.FC<Props> = ({
           </label>
 
           <label className="flex items-center gap-1">
-            <span className="text-[11px] text-[#4b6158]">基准断面</span>
+            <span className="text-[11px] text-[#4b6158]">查看断面</span>
             <select
               aria-label="基准断面"
               value={effAnchor}
-              onChange={(e) => setAnchorStation(e.target.value)}
+              onChange={(e) => setAnchor(e.target.value)}
               className="rounded border border-[#ccd8d1] bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold"
             >
               {commonAnchors.map((st) => (
@@ -482,26 +582,35 @@ export const TaktRailComposer: React.FC<Props> = ({
             </label>
           )}
 
-          <div className="flex items-center rounded border border-[#ccd8d1] bg-white p-0.5 text-[10.5px]">
-            {(
-              [
-                ["unified", "统一返程"],
-                ["per_slot", "逐班折返"],
-                ["independent", "独立返程"],
-              ] as const
-            ).map(([k, lbl]) => (
+          {/* Real executable alignment / coupling actions (no decorative dead toggles!) */}
+          {pt === "P4" && (
+            <div className="flex items-center gap-1">
               <button
-                key={k}
                 type="button"
-                onClick={() => setReturnMode(k)}
-                className={`rounded px-1.5 py-0.5 font-medium ${
-                  returnMode === k ? "bg-[#124f40] text-white" : "text-[#4b6158] hover:bg-[#f4f6f4]"
-                }`}
+                onClick={() => {
+                  const deps = autoStaggerP4Departures(scenario, T, draft.p4PatternTrips ?? {});
+                  const lays = autoChooseP4Layovers(scenario, T, draft.p4PatternTrips ?? {}, deps, draft.p4BranchLayovers ?? {});
+                  onUpdateDraft({ p4PatternDepartures: deps, p4BranchLayovers: lays });
+                }}
+                className="rounded border border-[#124f40]/40 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#124f40] hover:bg-[#e9f2ec]"
               >
-                {lbl}
+                自动错位与对齐折返
               </button>
-            ))}
-          </div>
+            </div>
+          )}
+          {pt === "P7" && (
+            <button
+              type="button"
+              onClick={() => onUpdateDraft({ p7Bidirectional: !draft.p7Bidirectional })}
+              className={`rounded border px-2 py-0.5 text-[10.5px] font-semibold ${
+                draft.p7Bidirectional
+                  ? "border-[#124f40] bg-[#124f40] text-white"
+                  : "border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#f4f6f4]"
+              }`}
+            >
+              {draft.p7Bidirectional ? "双向耦合运行" : "单向正向优化"}
+            </button>
+          )}
         </div>
 
         <div className="relative flex items-center gap-1.5">
@@ -574,8 +683,8 @@ export const TaktRailComposer: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 3-Column Wide Horizontal Body */}
-      <div className="grid min-h-0 flex-1 grid-cols-[204px_minmax(0,1fr)_184px] divide-x divide-[#e5ece8] overflow-hidden">
+      {/* Responsive 3-Column Wide Horizontal Body (stacks cleanly on narrow <1080px windows!) */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5ece8] overflow-y-auto lg:grid-cols-[204px_minmax(0,1fr)_196px] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
         {/* Col 1: Active Patterns & Ratios */}
         <div className="overflow-y-auto p-2 space-y-1.5">
           <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#4b6158]">
@@ -695,10 +804,12 @@ export const TaktRailComposer: React.FC<Props> = ({
         {/* Col 2: Proportional Takt-Rail Timeline [0, T) */}
         <div className="flex flex-col justify-between overflow-x-auto px-3 py-2">
           <div>
-            <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#4b6158] tabular-nums">
-              <span>节拍时间轨 [00:00 — {fmtMmSs(T)}) · 基准 {effAnchor}</span>
-              <span className="font-mono">
-                CV⁺ <b className={evalOut.cv <= 0.02 ? "text-[#15803d]" : "text-[#b45309]"}>{evalOut.cv.toFixed(2)}</b>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-[#4b6158] tabular-nums">
+              <span>
+                断面 <b className="font-mono text-[#124f40]">{effAnchor}</b> 正向离站节拍 [00:00 — {fmtMmSs(T)})
+              </span>
+              <span className="font-mono" title="CV 为核心段同向发车间隔变异系数（0.00 = 完全均匀）">
+                核心间隔 CV⁺ <b className={evalOut.cv <= 0.02 ? "text-[#15803d]" : "text-[#b45309]"}>{evalOut.cv.toFixed(2)}</b>
                 {" · "}
                 CV⁻{" "}
                 <b className={(evalOut.cvBwd ?? 0) <= 0.02 ? "text-[#15803d]" : "text-[#b45309]"}>
@@ -715,61 +826,86 @@ export const TaktRailComposer: React.FC<Props> = ({
                   <span key={frac}>{fmtMmSs(T * frac)}</span>
                 ))}
               </div>
-              <div className="relative h-12 w-full border-t border-[#ccd8d1]">
-                {slots.map((sl, i) => {
-                  const pct = Math.max(2, Math.min(94, (sl.time / Math.max(0.5, T)) * 100));
-                  const style = CLASS_STYLE[sl.serviceClass] ?? { color: "#124f40" };
-                  const lockKey = pt === "P3" ? `slot_${i}` : `slot_${sl.id}`;
-                  const lockSpec = locks[lockKey];
-                  const isPinned = lockSpec?.mode === "pinned";
-                  const isSelected = selectedSlotIdx === i;
-                  const nextTime = i < slots.length - 1 ? slots[i + 1].time : slots[0].time + T;
-                  const gap = nextTime - sl.time;
-                  return (
-                    <div
-                      key={sl.id}
-                      style={{ left: `${pct}%` }}
-                      className="absolute top-1 -translate-x-1/2"
-                    >
-                      <button
-                        type="button"
-                        aria-label={`槽位 ${i + 1} ${sl.code} ${fmtMmSs(sl.time)} ${isPinned ? "已锁定" : "自由"}`}
-                        onClick={() => setSelectedSlotIdx(isSelected ? null : i)}
-                        onKeyDown={(e) => {
-                          if (e.key === "l" || e.key === "L") {
-                            e.preventDefault();
-                            onSetLock(lockKey, isPinned ? { mode: "free" } : { mode: "pinned", value: sl.kind });
-                          } else if (e.key === "ArrowRight") {
-                            setSelectedSlotIdx((i + 1) % slots.length);
-                          } else if (e.key === "ArrowLeft") {
-                            setSelectedSlotIdx((i - 1 + slots.length) % slots.length);
-                          }
-                        }}
-                        className={`flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-white shadow-sm transition ${
-                          isSelected ? "ring-2 ring-[#172822] ring-offset-1" : ""
-                        }`}
-                        style={{ backgroundColor: style.color }}
-                      >
-                        <span>#{i + 1}</span>
-                        <span>{sl.code}</span>
-                        {isPinned ? <Lock className="h-2.5 w-2.5" /> : null}
-                      </button>
-                      <div className="mt-0.5 text-center font-mono text-[9.5px] text-[#4b6158] tabular-nums">
-                        {fmtMmSs(sl.time)}
-                        {sl.tag && <span className="ml-0.5 font-semibold text-[#b45309]">{sl.tag}</span>}
-                      </div>
-                      <div className="sr-only">间隔 {gap.toFixed(1)}m</div>
-                    </div>
-                  );
-                })}
-              </div>
+              {(() => {
+                const pcts = slots.map((sl) => Math.max(4, Math.min(94, (sl.time / Math.max(0.5, T)) * 100)));
+                const lanes: number[] = [];
+                const lastPctPerLane = [-100, -100];
+                for (let idx = 0; idx < pcts.length; idx++) {
+                  if (pcts[idx] - lastPctPerLane[0] >= 14) {
+                    lanes.push(0);
+                    lastPctPerLane[0] = pcts[idx];
+                  } else {
+                    lanes.push(1);
+                    lastPctPerLane[1] = pcts[idx];
+                  }
+                }
+                const hasStagger = lanes.some((l) => l > 0);
+                return (
+                  <div className={`relative w-full border-t border-[#ccd8d1] ${hasStagger ? "h-[78px]" : "h-12"}`}>
+                    {slots.map((sl, i) => {
+                      const pct = pcts[i];
+                      const lane = lanes[i];
+                      const style = CLASS_STYLE[sl.serviceClass] ?? { color: "#124f40" };
+                      // Unified slot_{i} lock key consumed by backend across P3, P4, AND P7 (C04!)
+                      const lockKey = `slot_${i}`;
+                      const lockSpec = locks[lockKey];
+                      const isPinned = lockSpec?.mode === "pinned";
+                      const isSelected = selectedSlotIdx === i;
+                      const nextTime = i < slots.length - 1 ? slots[i + 1].time : slots[0].time + T;
+                      const gap = nextTime - sl.time;
+                      return (
+                        <div
+                          key={sl.id}
+                          style={{ left: `${pct}%`, top: lane === 0 ? 4 : 40 }}
+                          className="absolute -translate-x-1/2"
+                        >
+                          {lane > 0 && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -top-9 left-1/2 h-9 w-px -translate-x-1/2 bg-[#b5c7be]"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`槽位 ${i + 1} ${sl.code} ${fmtMmSs(sl.time)} ${isPinned ? "已锁定" : "自由"}`}
+                            onClick={() => setSelectedSlotIdx(isSelected ? null : i)}
+                            onKeyDown={(e) => {
+                              if (e.key === "l" || e.key === "L") {
+                                e.preventDefault();
+                                onSetLock(lockKey, isPinned ? { mode: "free" } : { mode: "pinned", value: sl.kind });
+                              } else if (e.key === "ArrowRight") {
+                                setSelectedSlotIdx((i + 1) % slots.length);
+                              } else if (e.key === "ArrowLeft") {
+                                setSelectedSlotIdx((i - 1 + slots.length) % slots.length);
+                              }
+                            }}
+                            className={`flex items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-white shadow-sm transition ${
+                              isSelected ? "ring-2 ring-[#172822] ring-offset-1" : ""
+                            }`}
+                            style={{ backgroundColor: style.color }}
+                          >
+                            <span>#{i + 1}</span>
+                            <span>{sl.code}</span>
+                            {isPinned ? <Lock className="h-2.5 w-2.5" /> : null}
+                          </button>
+                          <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[9.5px] text-[#4b6158] tabular-nums">
+                            {fmtMmSs(sl.time)}
+                            {sl.tag && <span className="ml-0.5 font-semibold text-[#b45309]">{sl.tag}</span>}
+                          </div>
+                          <div className="sr-only">间隔 {gap.toFixed(1)}m</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               {/* Selected slot compact inline editor bar (replaces cramped popover overflow) */}
               {selectedSlotIdx !== null && slots[selectedSlotIdx] && (
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded border border-[#124f40]/30 bg-white px-2 py-1 text-[11px]">
                   {(() => {
                     const sl = slots[selectedSlotIdx];
-                    const lockKey = pt === "P3" ? `slot_${selectedSlotIdx}` : `slot_${sl.id}`;
+                    const lockKey = `slot_${selectedSlotIdx}`;
                     const isPinned = locks[lockKey]?.mode === "pinned";
                     return (
                       <>
@@ -829,21 +965,53 @@ export const TaktRailComposer: React.FC<Props> = ({
               )}
             </div>
 
-            {/* P4 Independent Shuttle Rail */}
-            {pt === "P4" && shuttlePattern && shuttleTrips > 0 && (
-              <div className="mt-1.5 flex items-center justify-between rounded border border-red-200 bg-red-50/30 px-2.5 py-1 text-[10.5px] tabular-nums">
-                <span className="font-semibold text-[#b91c1c]">
-                  辅支穿梭独立轨 (T_sh = {(T / shuttleTrips).toFixed(1)}m · 对齐 S10 到站 ▼)
-                </span>
-                <div className="flex items-center gap-2 font-mono text-[#b91c1c]">
-                  {Array.from({ length: shuttleTrips }, (_, i) => (
-                    <span key={i} className="rounded border border-red-300 bg-white px-1.5 py-0.5 font-bold">
-                      Sh#{i + 1} {fmtMmSs((i * T) / shuttleTrips + 1.5)}
-                    </span>
-                  ))}
+            {/* P4 Independent Shuttle Rail using TRUE S10 forward departures from evalOut / draft! */}
+            {pt === "P4" && shuttlePattern && shuttleTrips > 0 && (() => {
+              const shEvents = extractStationEvents("S10", true).filter((e) => e.serviceClass === "branch_shuttle");
+              const shTimes =
+                shEvents.length > 0
+                  ? shEvents.map((e) => e.time)
+                  : (draft.p4PatternDepartures?.[shuttlePattern.id] ?? Array.from({ length: shuttleTrips }, (_, i) => posMod((i * T) / shuttleTrips + 1, T)));
+              const nudgeShuttle = (delta: number) => {
+                const nextDeps = shTimes.map((tv) => Math.round(posMod(tv + delta, T) * 4) / 4);
+                onUpdateDraft({
+                  p4PatternDepartures: {
+                    ...(draft.p4PatternDepartures ?? {}),
+                    [shuttlePattern.id]: nextDeps,
+                  },
+                });
+              };
+              return (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-red-200 bg-red-50/30 px-2.5 py-1 text-[10.5px] tabular-nums">
+                  <span className="font-semibold text-[#b91c1c]">
+                    辅支穿梭 (S10 正向离站 · 间隔 {(T / shuttleTrips).toFixed(1)}m)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[#b91c1c]">
+                    {shTimes.map((tv, i) => (
+                      <span key={i} className="rounded border border-red-300 bg-white px-1.5 py-0.5 font-bold">
+                        Sh#{i + 1} {fmtMmSs(tv)}
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => nudgeShuttle(-0.5)}
+                      title="穿梭发车提前 0.5 分钟"
+                      className="rounded border border-red-300 bg-white px-1.5 py-0.5 text-[10px] hover:bg-red-50"
+                    >
+                      -0.5m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudgeShuttle(0.5)}
+                      title="穿梭发车推迟 0.5 分钟"
+                      className="rounded border border-red-300 bg-white px-1.5 py-0.5 text-[10px] hover:bg-red-50"
+                    >
+                      +0.5m
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Bottom return-alignment bar with hover + keyboard/click preview */}
@@ -914,7 +1082,16 @@ export const TaktRailComposer: React.FC<Props> = ({
             <span>区段合规 ({corridorLights.length})</span>
           </div>
           {corridorLights.map((row) => (
-            <div key={row.name} className="rounded border border-[#e5ece8] bg-[#fafcfb] px-2 py-1 text-[10.5px]">
+            <div
+              key={row.name}
+              className={`rounded border px-2 py-1 text-[10.5px] ${
+                row.status === "error"
+                  ? "border-red-300 bg-red-50/70"
+                  : row.status === "warn"
+                    ? "border-amber-200 bg-amber-50/50"
+                    : "border-[#e5ece8] bg-[#fafcfb]"
+              }`}
+            >
               <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-[#172822]">{row.name}</span>
                 <span
@@ -929,7 +1106,12 @@ export const TaktRailComposer: React.FC<Props> = ({
                   {row.status === "ok" ? "●" : row.status === "warn" ? "▲" : "■"}
                 </span>
               </div>
-              <div className="font-mono text-[10px] text-[#4b6158] tabular-nums">{row.stats}</div>
+              <div className="font-mono text-[10px] text-[#172822] tabular-nums">{row.stats}</div>
+              {row.sub && (
+                <div className={`text-[9.5px] tabular-nums ${row.status === "error" ? "font-semibold text-red-700" : "text-[#4b6158]"}`}>
+                  {row.sub}
+                </div>
+              )}
             </div>
           ))}
         </div>

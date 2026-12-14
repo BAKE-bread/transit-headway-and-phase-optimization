@@ -507,12 +507,220 @@ def inspect_rotations(
     *,
     pool_mode: str = "independent",
 ) -> Dict[str, Any]:
-    """Build exact vehicle-by-vehicle turnaround chains and F2 marginal fleet slack (CR-011)."""
+    """Build exact vehicle-by-vehicle turnaround chains, event rows, and F2 marginal fleet slack (CR-011 / C05)."""
     infra = scenario.infrastructure
     st_map = infra.station_map()
     pt = scenario.meta.problem_type
+    max_fl = int(draft["fleetMaxOverride"]) if draft.get("fleetMaxOverride") is not None else scenario.service_plan.fleet.max_trains
 
-    # Determine cycle & active pattern departures from draft
+    # 1. Non-periodic / special scenarios handled with exact problem semantics (C05!)
+    if pt == "P0":
+        deps_raw = draft.get("departures")
+        deps = [parse_time(v) for v in deps_raw] if isinstance(deps_raw, list) and deps_raw else [Fraction(6 * (i + 1)) for i in range(15)]
+        st0 = infra.stations[0].id if infra.stations else "S0"
+        horizon = float(scenario.meta.horizon or (max(deps) if deps else Fraction(90)))
+        tt_rows = [
+            {
+                "vehicle_id": f"T{i + 1:02d}",
+                "pattern_id": "A(S0)",
+                "dir": "+",
+                "origin": st0,
+                "terminus": st0,
+                "dep_min": round(float(d), 2),
+                "arr_min": round(float(d), 2),
+                "note": "单站发车（无区间折返）",
+            }
+            for i, d in enumerate(sorted(deps))
+        ]
+        return {
+            "cycle_period": horizon,
+            "pool_mode": "aperiodic_single_station",
+            "applicable": False,
+            "note": "P0 为单站非周期发车（无区间折返周转），共导出全部发车班次。",
+            "total_fleet": len(deps),
+            "fleet_max": max_fl,
+            "marginal_fleet_slack": {"reduction_to_save_one_min": 0.0, "by_pool": []},
+            "vehicles": [],
+            "timetable_rows": tt_rows,
+            "min_buffer_warnings": [],
+        }
+
+    if pt == "P1":
+        pat = scenario.service_plan.patterns[0]
+        deps_raw = draft.get("departures")
+        deps = sorted(parse_time(v) for v in deps_raw) if isinstance(deps_raw, list) and deps_raw else [Fraction(6 * (i + 1)) for i in range(15)]
+        min_end = st_map[pat.stops[-1]].min_turnback or Fraction(3)
+        min_start = st_map[pat.stops[0]].min_turnback or Fraction(3)
+        kin = compute_pattern_kinematics(infra, pat, layover_start=min_start, layover_end=min_end)
+        # Exact FIFO turnaround assignment across ALL departures (no [:12] truncation!)
+        ready_at: List[Tuple[Fraction, int]] = []  # (ready_time, vehicle_index)
+        veh_legs: List[List[Dict[str, Any]]] = []
+        tt_rows: List[Dict[str, Any]] = []
+        for d in deps:
+            ready_at.sort(key=lambda x: x[0])
+            if ready_at and ready_at[0][0] <= d:
+                _, vi = ready_at.pop(0)
+            else:
+                vi = len(veh_legs)
+                veh_legs.append([])
+            t0 = d
+            t1 = t0 + kin.fwd_run_total
+            t2 = t1 + kin.layover_end
+            t3 = t2 + kin.bwd_run_total
+            t4 = t3 + kin.layover_start
+            ready_at.append((t4, vi))
+            vid = f"#{vi + 1:02d}"
+            leg = {
+                "pattern_id": pat.id,
+                "origin": pat.stops[0],
+                "terminus": pat.stops[-1],
+                "fwd_start": round(float(t0), 2),
+                "fwd_end": round(float(t1), 2),
+                "tb_end_duration": round(float(kin.layover_end), 2),
+                "tb_end_min": round(float(min_end), 2),
+                "tb_end_buffer": round(float(kin.layover_end - min_end), 2),
+                "bwd_start": round(float(t2), 2),
+                "bwd_end": round(float(t3), 2),
+                "tb_start_duration": round(float(kin.layover_start), 2),
+                "tb_start_min": round(float(min_start), 2),
+                "tb_start_buffer": round(float(kin.layover_start - min_start), 2),
+                "cycle_end": round(float(t4), 2),
+            }
+            veh_legs[vi].append(leg)
+            tt_rows.append({"vehicle_id": vid, "pattern_id": pat.id, "dir": "+", "origin": pat.stops[0], "terminus": pat.stops[-1], "dep_min": leg["fwd_start"], "arr_min": leg["fwd_end"]})
+            tt_rows.append({"vehicle_id": vid, "pattern_id": pat.id, "dir": "-", "origin": pat.stops[-1], "terminus": pat.stops[0], "dep_min": leg["bwd_start"], "arr_min": leg["bwd_end"]})
+        vehicles_p1 = [{"vehicle_id": f"#{i + 1:02d}", "pool": f"fifo:{pat.stops[0]}", "legs": legs} for i, legs in enumerate(veh_legs)]
+        horizon = float(scenario.meta.horizon or (max(deps) if deps else Fraction(90)))
+        return {
+            "cycle_period": horizon,
+            "pool_mode": "aperiodic_fifo",
+            "applicable": True,
+            "total_fleet": len(vehicles_p1),
+            "fleet_max": max_fl,
+            "marginal_fleet_slack": {"reduction_to_save_one_min": 0.0, "by_pool": [{"pool": f"fifo:{pat.stops[0]}", "fleet": len(vehicles_p1), "slack_before_add_one": 0.0, "reduction_to_save_one": 0.0}]},
+            "vehicles": vehicles_p1,
+            "timetable_rows": tt_rows,
+            "min_buffer_warnings": [],
+        }
+
+    if pt == "P5":
+        pat = scenario.service_plan.patterns[0]
+        dep_fwd = parse_time(draft.get("depFwd", 5), "depFwd")
+        dep_bwd = parse_time(draft.get("depBwd", 5), "depBwd")
+        curfew = parse_time(draft.get("curfew", scenario.optimization.constraints.get("maintenance_curfew", 36)), "curfew")
+        extra_f = {k: parse_time(v) for k, v in (draft.get("extraHoldsFwd") or {}).items()}
+        extra_b = {k: parse_time(v) for k, v in (draft.get("extraHoldsBwd") or {}).items()}
+        kin = compute_pattern_kinematics(infra, pat)
+        fwd_dur = kin.fwd_run_total + sum(extra_f.values(), Fraction(0))
+        bwd_dur = kin.bwd_run_total + sum(extra_b.values(), Fraction(0))
+        arr_fwd = dep_fwd + fwd_dur
+        arr_bwd = dep_bwd + bwd_dur
+        p5_warns: List[Dict[str, Any]] = []
+        if arr_fwd > curfew:
+            p5_warns.append({"severity": "error", "code": "ERR-CURFEW", "station": pat.stops[-1], "pattern_id": pat.id, "message": f"上行末班终到 +{float(arr_fwd):.1f}m 超过天窗 +{float(curfew):.1f}m"})
+        if arr_bwd > curfew:
+            p5_warns.append({"severity": "error", "code": "ERR-CURFEW", "station": pat.stops[0], "pattern_id": pat.id, "message": f"下行末班终到 +{float(arr_bwd):.1f}m 超过天窗 +{float(curfew):.1f}m"})
+        tt_rows_p5 = [
+            {"vehicle_id": "#01(+)", "pattern_id": pat.id, "dir": "+", "origin": pat.stops[0], "terminus": pat.stops[-1], "dep_min": round(float(dep_fwd), 2), "arr_min": round(float(arr_fwd), 2), "note": f"天窗 +{float(curfew):.1f}m"},
+            {"vehicle_id": "#02(-)", "pattern_id": pat.id, "dir": "-", "origin": pat.stops[-1], "terminus": pat.stops[0], "dep_min": round(float(dep_bwd), 2), "arr_min": round(float(arr_bwd), 2), "note": f"天窗 +{float(curfew):.1f}m"},
+        ]
+        # Represent each directional last train cleanly without fabricating reverse turnaround loops
+        vehicles_p5 = [
+            {
+                "vehicle_id": "#01(+)",
+                "pool": "last_train_fwd",
+                "legs": [{
+                    "pattern_id": pat.id,
+                    "origin": pat.stops[0],
+                    "terminus": pat.stops[-1],
+                    "fwd_start": round(float(dep_fwd), 2),
+                    "fwd_end": round(float(arr_fwd), 2),
+                    "tb_end_duration": 0.0,
+                    "tb_end_min": 0.0,
+                    "tb_end_buffer": round(float(curfew - arr_fwd), 2),
+                    "bwd_start": round(float(arr_fwd), 2),
+                    "bwd_end": round(float(arr_fwd), 2),
+                    "tb_start_duration": 0.0,
+                    "tb_start_min": 0.0,
+                    "tb_start_buffer": 0.0,
+                    "cycle_end": round(float(arr_fwd), 2),
+                }],
+            },
+            {
+                "vehicle_id": "#02(-)",
+                "pool": "last_train_bwd",
+                "legs": [{
+                    "pattern_id": pat.id,
+                    "origin": pat.stops[-1],
+                    "terminus": pat.stops[0],
+                    "fwd_start": round(float(dep_bwd), 2),
+                    "fwd_end": round(float(arr_bwd), 2),
+                    "tb_end_duration": 0.0,
+                    "tb_end_min": 0.0,
+                    "tb_end_buffer": round(float(curfew - arr_bwd), 2),
+                    "bwd_start": round(float(arr_bwd), 2),
+                    "bwd_end": round(float(arr_bwd), 2),
+                    "tb_start_duration": 0.0,
+                    "tb_start_min": 0.0,
+                    "tb_start_buffer": 0.0,
+                    "cycle_end": round(float(arr_bwd), 2),
+                }],
+            },
+        ]
+        return {
+            "cycle_period": float(max(curfew, arr_fwd, arr_bwd)),
+            "pool_mode": "last_train_single_trip",
+            "applicable": True,
+            "note": "P5 双向末班车各开行 1 班（相对 23:00 偏移分钟），折返余量列表示距维修天窗余量。",
+            "total_fleet": 2,
+            "fleet_max": max_fl,
+            "marginal_fleet_slack": {"reduction_to_save_one_min": 0.0, "by_pool": []},
+            "vehicles": vehicles_p5,
+            "timetable_rows": tt_rows_p5,
+            "min_buffer_warnings": p5_warns,
+        }
+
+    if pt == "P6":
+        pert = scenario.timetable.perturbation or {}
+        phase = parse_time(draft.get("plannedPhase", 2), "plannedPhase")
+        hold_cap = parse_time(draft.get("holdCap", 2), "holdCap")
+        walk = parse_time(pert.get("walk", 1.5), "walk")
+        headway = parse_time(pert.get("headway", 10), "headway")
+        scens = pert.get("delay_scenarios") or [{"delay": 0, "prob": 1}]
+        tt_rows_p6: List[Dict[str, Any]] = []
+        for idx_s, sc in enumerate(scens):
+            d_a = parse_time(sc.get("delay", 0))
+            ready = d_a + walk
+            needed_hold = max(Fraction(0), ready - phase)
+            caught = needed_hold <= hold_cap
+            actual_hold = needed_hold if caught else (hold_cap if needed_hold > 0 else Fraction(0))
+            b1_dep = phase + actual_hold
+            tt_rows_p6.append(
+                {
+                    "vehicle_id": f"B1(S{idx_s + 1})",
+                    "pattern_id": f"delay+{float(d_a):g}m",
+                    "dir": "+",
+                    "origin": "S1",
+                    "terminus": "S4",
+                    "dep_min": round(float(b1_dep), 2),
+                    "arr_min": round(float(b1_dep + headway), 2),
+                    "note": "接上" if caught else f"错过(改乘B2 +{float(phase + headway):g}m)",
+                }
+            )
+        return {
+            "cycle_period": float(headway),
+            "pool_mode": "hub_holding_policy",
+            "applicable": False,
+            "note": "P6 为 S1 枢纽实时等候决策（非周期车底周转），时刻表记录各晚点情景下 B1 实际发车。",
+            "total_fleet": 1,
+            "fleet_max": max_fl,
+            "marginal_fleet_slack": {"reduction_to_save_one_min": 0.0, "by_pool": []},
+            "vehicles": [],
+            "timetable_rows": tt_rows_p6,
+            "min_buffer_warnings": [],
+        }
+
+    # 2. Periodic scenarios (P2 / P3 / P4 / P7)
     cycle = parse_time(
         draft.get("cyclePeriod")
         or draft.get("mainHeadway")
@@ -580,21 +788,11 @@ def inspect_rotations(
             off_e = parse_time(draft.get("expressOffset", 0))
             tb_e = (st_map[exp_pat.stops[-1]].min_turnback or Fraction(3)) + parse_time(draft.get("p7ExpTurnbackExtra", 0))
             pat_specs.append((exp_pat, [(off_e + i * cycle / ke) % cycle for i in range(ke)], None, tb_e))
-    else:
-        # P0/P1/P5/P6 fallback single-pattern representation
-        if scenario.service_plan.patterns:
-            pat = scenario.service_plan.patterns[0]
-            deps_raw = draft.get("departures")
-            if isinstance(deps_raw, list) and deps_raw:
-                deps = [parse_time(v) for v in deps_raw]
-                cycle = max(deps) if deps else Fraction(90)
-                pat_specs.append((pat, deps[:12], None, None))
-            else:
-                pat_specs.append((pat, [Fraction(0)], None, None))
 
     vehicles: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
     slacks: List[Dict[str, Any]] = []
+    tt_rows_periodic: List[Dict[str, Any]] = []
     veh_idx = 1
 
     # Group by pool_mode
@@ -636,7 +834,6 @@ def inspect_rotations(
         n_grp = exact_periodic_pooled_fleet(cycle, [(d, c) for d, c, _, _ in intervals]) if intervals else 0
         total_fleet += n_grp
 
-        # Compute F2 marginal reduction needed to save 1 vehicle in this pool
         sum_c = sum((c for _, c, _, _ in intervals), Fraction(0))
         min_red = float(sum_c - (n_grp - 1) * cycle) if n_grp > 1 else 0.0
         max_add = float(n_grp * cycle - sum_c) if n_grp >= 1 else 0.0
@@ -649,29 +846,50 @@ def inspect_rotations(
             }
         )
 
-        # Assign trips to vehicles round-robin across expanded 2*cycle horizon for Gantt display
+        # True FIFO periodic rotation matching over multi-cycle unfolding (verifiable turnaround chaining!)
         intervals.sort(key=lambda x: x[0])
-        for vi in range(max(1, n_grp)):
-            # Pick representative leg for vehicle #vi
-            assigned = [intervals[j] for j in range(len(intervals)) if j % max(1, n_grp) == vi]
-            if not assigned:
-                # Extra vehicles needed due to C > T: replicate shifted by cycle
-                base = intervals[vi % len(intervals)]
-                shift_k = vi // len(intervals)
-                assigned = [(base[0] + shift_k * cycle, base[1], base[2], base[3])]
-            legs: List[Dict[str, Any]] = []
-            for d, _c, pid, kin in assigned:
-                st_end = kin.stops[-1]
-                st_start = kin.stops[0]
-                min_tb_end = float(st_map[st_end].min_turnback or Fraction(3))
-                min_tb_start = float(st_map[st_start].min_turnback or Fraction(3))
-                t0 = float(d)
-                t1 = t0 + float(kin.fwd_run_total)
-                t2 = t1 + float(kin.layover_end)
-                t3 = t2 + float(kin.bwd_run_total)
-                t4 = t3 + float(kin.layover_start)
-                legs.append(
-                    {
+        if intervals and n_grp > 0:
+            max_c = max(c for _, c, _, _ in intervals)
+            horizon_cycles = max(2, int((max_c + cycle - 1) // cycle) + 1)
+            expanded = [
+                (d + k_c * cycle, c, pid, kin)
+                for k_c in range(horizon_cycles)
+                for d, c, pid, kin in intervals
+            ]
+            expanded.sort(key=lambda x: x[0])
+            veh_ready: List[Tuple[Fraction, int]] = []
+            pool_legs: List[List[Tuple[Fraction, Fraction, str, PatternKinematics]]] = []
+            for d, c, pid, kin in expanded:
+                veh_ready.sort(key=lambda x: x[0])
+                if veh_ready and veh_ready[0][0] <= d:
+                    _, vi = veh_ready.pop(0)
+                    pool_legs[vi].append((d, c, pid, kin))
+                    veh_ready.append((d + c, vi))
+                elif len(pool_legs) < n_grp:
+                    vi = len(pool_legs)
+                    pool_legs.append([(d, c, pid, kin)])
+                    veh_ready.append((d + c, vi))
+                else:
+                    # Earliest finishing vehicle
+                    _, vi = veh_ready.pop(0)
+                    pool_legs[vi].append((d, c, pid, kin))
+                    veh_ready.append((max(d, d + c), vi))
+
+            # Emit 1 representative cycle (first leg of each of the n_grp vehicles) for clean Gantt + timetable
+            for vi in range(len(pool_legs)):
+                vid = f"#{veh_idx:02d}"
+                legs_out: List[Dict[str, Any]] = []
+                for d, _c, pid, kin in pool_legs[vi][:2]:
+                    st_end = kin.stops[-1]
+                    st_start = kin.stops[0]
+                    min_tb_end = float(st_map[st_end].min_turnback or Fraction(3))
+                    min_tb_start = float(st_map[st_start].min_turnback or Fraction(3))
+                    t0 = float(d)
+                    t1 = t0 + float(kin.fwd_run_total)
+                    t2 = t1 + float(kin.layover_end)
+                    t3 = t2 + float(kin.bwd_run_total)
+                    t4 = t3 + float(kin.layover_start)
+                    leg_d = {
                         "pattern_id": pid,
                         "origin": st_start,
                         "terminus": st_end,
@@ -687,21 +905,20 @@ def inspect_rotations(
                         "tb_start_buffer": round(float(kin.layover_start) - min_tb_start, 2),
                         "cycle_end": round(t4, 2),
                     }
-                )
-            vehicles.append(
-                {
-                    "vehicle_id": f"#{veh_idx:02d}",
-                    "pool": pkey,
-                    "legs": legs,
-                }
-            )
-            veh_idx += 1
+                    legs_out.append(leg_d)
+                vehicles.append({"vehicle_id": vid, "pool": pkey, "legs": legs_out})
+                # For timetable export, record the trips starting in the base cycle [0, T)
+                for leg_d in legs_out:
+                    if leg_d["fwd_start"] < float(cycle) - 1e-6:
+                        tt_rows_periodic.append({"vehicle_id": vid, "pattern_id": leg_d["pattern_id"], "dir": "+", "origin": leg_d["origin"], "terminus": leg_d["terminus"], "dep_min": leg_d["fwd_start"], "arr_min": leg_d["fwd_end"]})
+                        tt_rows_periodic.append({"vehicle_id": vid, "pattern_id": leg_d["pattern_id"], "dir": "-", "origin": leg_d["terminus"], "terminus": leg_d["origin"], "dep_min": leg_d["bwd_start"], "arr_min": leg_d["bwd_end"]})
+                veh_idx += 1
 
-    max_fl = scenario.service_plan.fleet.max_trains
     min_save = min((s["reduction_to_save_one"] for s in slacks if s["reduction_to_save_one"] > 0), default=0.0)
     return {
         "cycle_period": float(cycle),
         "pool_mode": pool_mode,
+        "applicable": True,
         "total_fleet": total_fleet,
         "fleet_max": max_fl,
         "marginal_fleet_slack": {
@@ -709,5 +926,6 @@ def inspect_rotations(
             "by_pool": slacks,
         },
         "vehicles": vehicles,
+        "timetable_rows": sorted(tt_rows_periodic, key=lambda r: (r["dir"], r["dep_min"])),
         "min_buffer_warnings": warnings,
     }

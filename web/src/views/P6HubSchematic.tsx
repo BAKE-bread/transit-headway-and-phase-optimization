@@ -198,21 +198,76 @@ export const P6HubSchematic: React.FC<Props> = ({
   // Last caught index for placing the orange threshold divider between caught & missed pills
   const lastCaughtIdx = scenarios.reduce((acc, sc, i) => (sc.caught ? i : acc), -1);
 
+  // Ordered key events for stepping & live current-frame narration (separates current frame vs fixed scenario verdict!)
+  const keyEvents = useMemo(() => {
+    const raw: { time: number; label: string; desc: string }[] = [
+      { time: 0, label: "起点", desc: "A 线基准时刻 0.0m" },
+      { time: activeSc.delay, label: "A 车到站", desc: `A 车抵达 S1 (+${activeSc.delay.toFixed(1)}m)，${nT} 名换乘乘客开始步行` },
+      { time: ph, label: "B1 图定", desc: `B1 图定发车时刻 (+${ph.toFixed(1)}m)` },
+      { time: activeSc.ready, label: "乘客抵台", desc: `换乘乘客步行 ${walk}m 抵达 B 站台 (+${activeSc.ready.toFixed(1)}m)` },
+      {
+        time: b1Dep,
+        label: "B1 实发",
+        desc: activeSc.caught
+          ? `B1 实际发车 (+${b1Dep.toFixed(1)}m)，成功接走 ${nT} 名换乘客`
+          : `B1 等候上限已满实际发车 (+${b1Dep.toFixed(1)}m)，错过 ${nT} 名换乘客`,
+      },
+    ];
+    if (!activeSc.caught) {
+      raw.push({
+        time: Math.min(maxT, b2Dep),
+        label: `${b2Label} 发车`,
+        desc: `下一班 ${b2Label} 于 +${b2Dep.toFixed(1)}m 发车接走错失乘客（等 ${activeSc.tw.toFixed(1)}m）`,
+      });
+    }
+    raw.sort((a, b) => a.time - b.time);
+    return raw;
+  }, [activeSc, nT, ph, walk, b1Dep, b2Dep, b2Label, maxT]);
+
+  const currentFrameNote = useMemo(() => {
+    if (t < activeSc.delay - 0.05) return `A 车晚点接近中（距 S1 还有 ${(activeSc.delay - t).toFixed(1)}m）`;
+    if (t < activeSc.ready - 0.05) {
+      if (t >= b1Dep - 0.05 && !activeSc.caught) return `B1 已于 +${b1Dep.toFixed(1)}m 驶离，换乘客仍在通道步行`;
+      if (t >= ph - 0.05 && activeSc.hold > 0.05) return `B1 在 S1 站台等候换乘（已晚发 ${(t - ph).toFixed(1)}m / 上限 ${cap.toFixed(1)}m）`;
+      return `A 车已到站，${nT} 名乘客沿换乘通道步行（+${activeSc.ready.toFixed(1)}m 抵台）`;
+    }
+    if (activeSc.caught) {
+      if (t < b1Dep + 0.05) return `乘客抵达 B 站台并登乘 B1（车上 ${nOn} → ${nOn + nT} 人）`;
+      return `B1 已载 ${nOn + nT} 人驶向下游 S2–S4（${recoveryBanner}）`;
+    }
+    if (t < b2Dep - 0.05) return `错过 B1，${nT} 名乘客在 S1 站台等候下一班 ${b2Label}（+${b2Dep.toFixed(1)}m）`;
+    return `${b2Label} 已载 ${nOn + nT} 人发车离站`;
+  }, [t, activeSc, b1Dep, ph, cap, nT, nOn, b2Dep, b2Label, recoveryBanner]);
+
+  const jumpPrevEvent = () => {
+    onPauseForScrub();
+    const prev = [...keyEvents].reverse().find((ev) => ev.time < t - 0.05);
+    onSeekTime(prev ? prev.time : 0);
+  };
+  const jumpNextEvent = () => {
+    onPauseForScrub();
+    const next = keyEvents.find((ev) => ev.time > t + 0.05);
+    onSeekTime(next ? next.time : keyEvents[keyEvents.length - 1]?.time ?? maxT);
+  };
+
   return (
     <div className="rounded-xl border border-[#ccd8d1] bg-white p-3">
-      {/* Header + Top Scenario Selector Bar (decoupled cleanly from spatial Line A track!) */}
+      {/* Header + Clearly Separated Scenario Verdict vs Current Frame Time */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-[#172822]">S1 枢纽现场推演</h3>
           <span className="rounded bg-[#f4f6f4] px-2 py-0.5 font-mono text-xs font-semibold text-[#124f40] tabular-nums">
-            +{t.toFixed(1)} / {maxT.toFixed(0)} min
+            当前帧 +{t.toFixed(1)} / {maxT.toFixed(0)}m
           </span>
           <span
-            className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-              activeSc.caught ? "bg-[#e9f2ec] text-[#15803d]" : "bg-red-50 text-red-700"
+            title="本情景全过程固定结论（不随回放进度改变）"
+            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
+              activeSc.caught
+                ? "border-[#b9dec8] bg-[#e9f2ec] text-[#15803d]"
+                : "border-red-200 bg-red-50 text-red-700"
             }`}
           >
-            {activeSc.delay === 0 ? "A 车准点" : `A 车晚点 +${activeSc.delay}m`} ·{" "}
+            本情景结果（{activeSc.delay === 0 ? "A 准点" : `A 晚+${activeSc.delay}m`}）：
             {activeSc.caught
               ? activeSc.hold > 0.05
                 ? `B1 晚发 ${activeSc.hold.toFixed(1)}m 接上`
@@ -221,14 +276,61 @@ export const P6HubSchematic: React.FC<Props> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onTogglePlaying}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#ccd8d1] px-2.5 py-0.5 text-xs font-medium text-[#172822] hover:bg-[#f4f6f4]"
-        >
-          {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-          {playing ? "暂停" : "播放"}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={jumpPrevEvent}
+            className="whitespace-nowrap rounded border border-[#ccd8d1] px-2 py-0.5 text-[11px] font-medium text-[#172822] hover:bg-[#f4f6f4]"
+          >
+            上一事件
+          </button>
+          <button
+            type="button"
+            onClick={jumpNextEvent}
+            className="whitespace-nowrap rounded border border-[#ccd8d1] px-2 py-0.5 text-[11px] font-medium text-[#172822] hover:bg-[#f4f6f4]"
+          >
+            下一事件
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePlaying}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-[#ccd8d1] px-2 py-0.5 text-[11px] font-semibold text-[#172822] hover:bg-[#f4f6f4]"
+          >
+            {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            {playing ? "暂停" : "播放"}
+          </button>
+        </div>
+      </div>
+
+      {/* Live Current-Frame Event Narration + Key Event Jump Chips */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-[#e5ece8] bg-[#fafcfb] px-2.5 py-1 text-[11px]">
+        <span className="font-medium text-[#172822]">
+          <b className="text-[#1d5e8a]">当前帧状态：</b>
+          {currentFrameNote}
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          {keyEvents.map((ev, ei) => {
+            const active = Math.abs(t - ev.time) <= 0.15;
+            return (
+              <button
+                key={`${ev.label}-${ei}`}
+                type="button"
+                title={ev.desc}
+                onClick={() => {
+                  onPauseForScrub();
+                  onSeekTime(ev.time);
+                }}
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition tabular-nums ${
+                  active
+                    ? "bg-[#124f40] font-bold text-white"
+                    : "border border-[#dce6e0] bg-white text-[#4b6158] hover:bg-[#e9f2ec]"
+                }`}
+              >
+                {ev.label} +{ev.time.toFixed(1)}m
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Dedicated Delay Scenario Selector Bar with Cutoff Divider */}
@@ -317,20 +419,20 @@ export const P6HubSchematic: React.FC<Props> = ({
             return <circle key={di} cx={dx} cy={dy} r={3} fill="#1d5e8a" stroke="#ffffff" strokeWidth={0.8} />;
           })}
 
-        {/* Waiting transfer dots at S1 platform (vanishes the instant passengers board B1 or B2!) */}
+        {/* Waiting transfer dots at S1 platform (placed cleanly left of S1 to avoid colliding with B1 onboard badge!) */}
         {waitingAtS1 && (
           <g>
             {[0, 1, 2, 3, 4].map((di) => (
               <circle
                 key={di}
-                cx={xS1 - 12 + di * 6}
+                cx={xS1 - 46 + di * 6}
                 cy={yB - 18}
                 r={2.8}
                 fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}
               />
             ))}
-            <text x={xS1} y={yB - 27} textAnchor="middle" fontSize={9} fontWeight={700} fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}>
-              {activeSc.caught ? `候车 ${nT}人` : `错过 B1 · 等 ${b2Label} (${nT}人)`}
+            <text x={xS1 - 34} y={yB - 27} textAnchor="middle" fontSize={9} fontWeight={700} fill={activeSc.caught ? "#1d5e8a" : "#b91c1c"}>
+              {activeSc.caught ? `台候 ${nT}人` : `错过 · 等${b2Label} (${nT}人)`}
             </text>
           </g>
         )}
@@ -451,8 +553,8 @@ export const P6HubSchematic: React.FC<Props> = ({
           <text x={0} y={3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#ffffff">
             B1
           </text>
-          {/* Onboard passenger dots + live count */}
-          <g transform="translate(0, -15)">
+          {/* Onboard passenger dots + live count (shifted cleanly right when sitting at S1 to prevent badge collision!) */}
+          <g transform={`translate(${Math.abs(b1State.x - xS1) < 20 ? 30 : 0}, -16)`}>
             {[-10, -5, 0, 5, 10].map((ox, oi) => (
               <circle key={oi} cx={ox} cy={0} r={2} fill={onboardColor} />
             ))}

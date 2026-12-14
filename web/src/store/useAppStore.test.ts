@@ -169,17 +169,27 @@ describe("Stage 4.5 Desktop Pro Workbench contracts", () => {
     const created = state().variants.find((v) => v.id === newVarId);
     expect(created?.draft.p3InterleavingSeq).toEqual(["full", "short"]);
 
-    // Full adopt on stale revision succeeds with revision warning
-    const adoptAll = state().adoptCandidateAll("C2");
-    expect(adoptAll.ok).toBe(true);
-    expect(adoptAll.warning).toContain("已变更");
+    // Full adopt on stale revision checks feasibility BEFORE writing (C06):
+    // Since C2 uses unaligned layover 3.5 under core_uniform, C06 protects draft unless feasible!
+    const adoptBlocked = state().adoptCandidateAll("C2");
+    expect(adoptBlocked.ok).toBe(false);
+    expect(adoptBlocked.error).toContain("已保留原草稿");
+
+    // Feasible stale-revision adopt (C1) succeeds cleanly with revision warning AND clears ghost pin!
+    const adoptOk = state().adoptCandidateAll("C1");
+    expect(adoptOk.ok).toBe(true);
+    expect(adoptOk.warning).toContain("已变更");
+    expect(state().pinnedCandidateId).toBeNull();
   });
 
-  it("supports L2 scenario editing and multi-variant switch isolation", () => {
+  it("supports L2 scenario editing and multi-variant switch isolation (C08)", () => {
     const state = useAppStore.getState;
     state().selectScenario("p3_diametral_short_turn");
     const v0 = state().activeVariantId;
     const v1 = state().forkVariant("V1_TightFleet");
+    state().forkVariant("V2_Extra");
+    expect(state().variants.length).toBe(3);
+
     state().switchVariant(v1);
     state().updateScenarioData((prev) => ({
       ...prev,
@@ -190,8 +200,67 @@ describe("Stage 4.5 Desktop Pro Workbench contracts", () => {
     }));
     expect(state().scenario.service_plan.fleet?.max_trains).toBe(18);
 
+    // Switch to P2 and back to P3: ALL 3 P3 variants MUST be restored cleanly!
+    state().selectScenario("p2_dual_hub_sync");
+    expect(state().variants.length).toBe(1);
+    state().selectScenario("p3_diametral_short_turn");
+    expect(state().variants.length).toBe(3);
+
     // Switching back to V0 restores original scenario max_trains cleanly
     state().switchVariant(v0);
     expect(state().scenario.service_plan.fleet?.max_trains).not.toBe(18);
+  });
+
+  it("resets workspace identity and variants when importing raw scenario JSON (C07)", () => {
+    const state = useAppStore.getState;
+    expect(state().workspaceName).toContain("p0_peak_ramp");
+    const rawP5 = structuredClone(WEB_CATALOG.scenarios["p5_last_train_curfew"].scenario);
+    const res = state().importScenarioJson(rawP5);
+    expect(res.ok).toBe(true);
+    expect(state().workspaceName).toBe("p5_last_train_curfew.topt");
+    expect(state().variants.length).toBe(1);
+    expect(state().variants[0].scenario.meta.id).toBe("p5_last_train_curfew");
+    expect(state().variants[0].scenario.meta.problem_type).toBe("P5");
+  });
+
+  it("syncs active variant and clears stale focusedAudit atomically on undoDraft", () => {
+    const state = useAppStore.getState;
+    state().selectScenario("p4_y_branch_mode2");
+    expect(state().evalOutput.feasible).toBe(true);
+    state().updateDraft({ fleetMaxOverride: 10 });
+    expect(state().evalOutput.feasible).toBe(false);
+    state().setFocusedAudit({ station: "S10", timeMin: 5, label: "C01" });
+
+    state().undoDraft();
+    expect(state().evalOutput.feasible).toBe(true);
+    expect(state().focusedAudit).toBeNull();
+    // Active variant draft must also be restored to feasible state (for VariantCompare & Save)!
+    const activeVar = state().variants.find((v) => v.id === state().activeVariantId);
+    expect(activeVar?.draft.fleetMaxOverride).not.toBe(10);
+  });
+
+  it("saves lab point with effective_scenario vs timing_only accurately (C10)", () => {
+    const state = useAppStore.getState;
+    state().selectScenario("p6_holding_full_cost");
+    const scen100 = structuredClone(state().scenario);
+    scen100.demand.onboard_and_downstream = {
+      ...scen100.demand.onboard_and_downstream,
+      onboard_passengers: 100,
+    };
+    const point = {
+      best_draft: { plannedPhase: 3, holdCap: 3.5, arrivalMode: "uniform" as const, allowBranchTransfer: false, sharedPool: true },
+      effective_scenario: scen100,
+      effective_params: { p6_onboard: 100 },
+    };
+
+    const idScen = state().saveLabPointAsVariant(point, "scenario_and_draft", "V_100pax");
+    expect(idScen).toBeTruthy();
+    expect(state().evalOutput.primaryMetricValue).toBeCloseTo(161.11, 1);
+
+    // Switch back to V0 (180 pax) and test timing_only!
+    state().switchVariant(state().variants[0].id);
+    const idTiming = state().saveLabPointAsVariant(point, "timing_only", "V_180pax_Timing");
+    expect(idTiming).toBeTruthy();
+    expect(state().evalOutput.primaryMetricValue).toBeCloseTo(225.11, 1);
   });
 });

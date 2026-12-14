@@ -326,7 +326,7 @@ export const ClockAndStripView: React.FC<Props> = ({
         />
       )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* Interactive Dual-Axis Clock Dial */}
         <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
           <div className="mb-1 flex items-center justify-between gap-2">
@@ -586,13 +586,13 @@ export const ClockAndStripView: React.FC<Props> = ({
             )}
 
             {evalOut.flows.length > 0 ? (
-              <div className="max-h-64 overflow-auto">
+              <div className={pt === "P6" ? "overflow-x-auto" : "max-h-64 overflow-auto"}>
                 <table className="w-full text-left text-xs tabular-nums">
                   <thead>
                     <tr className="border-b border-[#ccd8d1] text-[#4b6158]">
-                      <th className="py-1.5 pr-2">{pt === "P6" ? "A 车到达情景" : "换乘方向"}</th>
-                      <th className="py-1.5 pr-2 text-right">{pt === "P6" ? "换乘等车 / B 车晚发" : "平均候车"}</th>
-                      <th className="py-1.5 text-right">接续结果</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2">{pt === "P6" ? "A 车到达情景" : "换乘方向"}</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">{pt === "P6" ? "换乘等车 / B1 晚发" : "平均候车"}</th>
+                      <th className="whitespace-nowrap py-1.5 text-right">接续结果</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -619,27 +619,27 @@ export const ClockAndStripView: React.FC<Props> = ({
                             isP6Sel ? "bg-[#e9f2ec]/70" : ""
                           }`}
                         >
-                          <td className="py-1.5 pr-2 font-medium text-[#172822]">
+                          <td className="whitespace-nowrap py-1.5 pr-2 font-medium text-[#172822]">
                             {pt === "P6" ? f.id : `${f.hub} 站 ${f.from} → ${f.to}`}
                           </td>
-                          <td className="py-1.5 pr-2 text-right font-mono text-[#2f453c]">
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-right font-mono text-[#2f453c]">
                             {pt === "P6"
                               ? `${f.meanWait.toFixed(1)}m / 晚发 ${(f.margin ?? 0).toFixed(1)}m`
                               : f.meanWait < 90
                                 ? `${f.meanWait.toFixed(2)}m`
                                 : "未接上"}
                           </td>
-                          <td className="py-1.5 text-right">
+                          <td className="whitespace-nowrap py-1.5 text-right">
                             {f.connected === undefined ? (
-                              <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${p2Status.cls}`}>
+                              <span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${p2Status.cls}`}>
                                 {p2Status.text}
                               </span>
                             ) : f.connected ? (
-                              <span className="inline-block rounded bg-[#e9f2ec] px-1.5 py-0.5 text-[11px] font-semibold text-[#15803d]">
+                              <span className="inline-block whitespace-nowrap rounded bg-[#e9f2ec] px-1.5 py-0.5 text-[11px] font-semibold text-[#15803d]">
                                 接上
                               </span>
                             ) : (
-                              <span className="inline-block rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                              <span className="inline-block whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
                                 错过
                               </span>
                             )}

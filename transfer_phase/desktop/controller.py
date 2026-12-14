@@ -6,10 +6,9 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from ..analysis.lab import list_lab_parameters
 from ..eval.cyclic_template import CyclicDispatchTemplate, expand_cyclic_template, inspect_rotations
 from ..schema import OperatingScenario
-from .exporter import export_deliverables
+from .exporter import VALID_EXPORT_FORMATS, export_deliverables
 from .protocol import (
     DESKTOP_CAPABILITIES,
     ERR_INTERNAL,
@@ -150,6 +149,10 @@ class DesktopRpcCore:
                 raw = params.get("scenario")
                 if not isinstance(raw, dict):
                     return make_error(req_id, ERR_INVALID_PARAMS, "lab.listParameters 需要 scenario 对象")
+                try:
+                    from ..analysis.lab import list_lab_parameters
+                except ImportError as exc:
+                    return make_error(req_id, ERR_INTERNAL, f"参数实验台需要安装 numpy/scipy：{exc}")
                 return make_response(req_id, list_lab_parameters(raw))
 
             if method == "lab.start":
@@ -240,7 +243,14 @@ class DesktopRpcCore:
 
             if method == "export.deliverables":
                 variants = params.get("variants") or []
-                formats = params.get("formats") or ["timetable_csv", "rotations_csv", "comparison_md"]
+                formats = params.get("formats") or list(VALID_EXPORT_FORMATS)
+                unknown = [f for f in formats if f not in VALID_EXPORT_FORMATS]
+                if not formats or unknown:
+                    return make_error(
+                        req_id,
+                        ERR_INVALID_PARAMS,
+                        f"不支持的导出格式标识: {', '.join(unknown) if unknown else '(空)'}（有效标识: {', '.join(VALID_EXPORT_FORMATS)}）",
+                    )
                 out_dir = params.get("output_dir")
                 if not out_dir:
                     if self._pick_dir_dialog is None:

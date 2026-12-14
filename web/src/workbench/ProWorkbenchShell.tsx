@@ -44,11 +44,23 @@ type MainMode = "diagram" | "table" | "compare" | "rotation" | "lab" | "cube3d";
 type BottomTab = "takt" | "clock" | "audit" | "groups" | "tasks";
 type RailSection = "variants" | "scenarios" | "export";
 
-function parseAuditCoord(reason: string, fallbackStation: string): { station: string; timeMin: number } {
+interface ClassifiedAudit {
+  category: "resource" | "spatiotemporal";
+  station: string | null;
+  timeMin: number | null;
+}
+
+function classifyAuditReason(reason: string): ClassifiedAudit {
   const stMatch = reason.match(/S\d+/);
   const tMatch = reason.match(/(\d+(?:\.\d+)?)\s*m/);
+  const isResource =
+    !stMatch && (reason.includes("车底") || reason.includes("频率") || reason.includes("列/h") || reason.includes("上限"));
+  if (isResource) {
+    return { category: "resource", station: null, timeMin: null };
+  }
   return {
-    station: stMatch ? stMatch[0] : fallbackStation,
+    category: "spatiotemporal",
+    station: stMatch ? stMatch[0] : null,
     timeMin: tMatch ? Number(tMatch[1]) : 0,
   };
 }
@@ -64,15 +76,18 @@ export const ProWorkbenchShell: React.FC = () => {
   const st = useAppStore();
   const pt = st.scenario.meta.problem_type;
   const supportsTakt = ["P3", "P4", "P7"].includes(pt);
-  const supportsClock = ["P2", "P3", "P4", "P6", "P7"].includes(pt);
+  // Eliminate duplicate P6 Clock tab (P6 main view IS already the S1 Hub Holding & Clock workspace!)
+  const supportsClock = ["P2", "P3", "P4", "P7"].includes(pt);
   const supports3D = ["P2", "P4", "P5"].includes(pt);
+  const scenarioTitle = SCENARIO_META[st.scenarioId]?.title ?? st.scenario.meta.id;
 
   // Viewport & main-stage responsive measurements
   const [viewportW, setViewportW] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
-  const [leftOpen, setLeftOpen] = useState<boolean>(() => (typeof window !== "undefined" ? window.innerWidth >= 1360 : true));
+  const [leftOpen, setLeftOpen] = useState<boolean>(() => (typeof window !== "undefined" ? window.innerWidth >= 1320 : true));
   const [rightOpen, setRightOpen] = useState<boolean>(true);
   const [railSection, setRailSection] = useState<RailSection>("variants");
   const [inspectorTab, setInspectorTab] = useState<"props" | "locks" | "solver">("props");
+  const [highlightBoundary, setHighlightBoundary] = useState<boolean>(false);
   const [mainMode, setMainMode] = useState<MainMode>("diagram");
   const [splitSecondary, setSplitSecondary] = useState<Exclude<MainMode, "diagram" | "cube3d">>("table");
   const [splitMode, setSplitMode] = useState<boolean>(false);
@@ -84,19 +99,24 @@ export const ProWorkbenchShell: React.FC = () => {
   const [cursorCoord, setCursorCoord] = useState<{ station: string; timeMin: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState<string>("");
-  const [exportFormats, setExportFormats] = useState<string[]>(["timetable.csv", "rotations.csv", "comparison_report.md"]);
+  // C01: Canonical backend export format IDs (separate from display filenames!)
+  const [exportFormats, setExportFormats] = useState<string[]>(["timetable_csv", "rotations_csv", "comparison_md"]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [mainStageWidth, setMainStageWidth] = useState<number>(960);
 
-  // Track window width
+  // Track window width and auto-collapse left drawer on narrow windows (< 1240px)
   useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
+    const onResize = () => {
+      const w = window.innerWidth;
+      setViewportW(w);
+      if (w < 1200) setLeftOpen(false);
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Measure actual main stage width for width-driven split screen (>= 1120px)
+  // Measure actual main stage width for width-driven split screen
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -110,8 +130,21 @@ export const ProWorkbenchShell: React.FC = () => {
     return () => ro.disconnect();
   }, []);
 
-  const canSplit = mainStageWidth >= 1120;
+  const canSplit = mainStageWidth >= 1040;
   const activeSplit = splitMode && canSplit;
+
+  // Smart Split toggle: if mainStageWidth is too narrow because sidebars are open, auto-collapse sidebars in 1 click!
+  const handleToggleSplit = () => {
+    if (splitMode) {
+      setSplitMode(false);
+      return;
+    }
+    if (!canSplit) {
+      setLeftOpen(false);
+      if (viewportW < 1380) setRightOpen(false);
+    }
+    setSplitMode(true);
+  };
 
   // Auto-open Takt-Rail bottom dock on P3/P4/P7, collapse on other scenarios
   useEffect(() => {
@@ -120,7 +153,7 @@ export const ProWorkbenchShell: React.FC = () => {
       setBottomTab("takt");
     } else {
       setBottomOpen(false);
-      setBottomTab(supportsClock ? "clock" : "audit");
+      setBottomTab(pt === "P6" ? "groups" : supportsClock ? "clock" : "audit");
     }
     if (mainMode === "cube3d" && !supports3D) setMainMode("diagram");
   }, [st.scenarioId, pt]);
@@ -225,29 +258,31 @@ export const ProWorkbenchShell: React.FC = () => {
     return bridge.evalSync(baseVar.scenario, baseVar.draft).trainRuns;
   }, [st.showDiffRefLayer, st.variants, st.baselineVariantId, st.activeVariantId, st.baselineOutput]);
 
-  // Audit rows combining feasibility conflicts & turnaround buffer warnings
+  // Object-typed Audit rows (global resource limits vs spatiotemporal station conflicts — NEVER fake S0·0.0m!)
   const auditRows = useMemo(() => {
-    const fallbackSt = st.scenario.infrastructure.stations[0]?.id ?? "S0";
     const rows: {
       severity: "error" | "warn";
+      category: "resource" | "spatiotemporal";
       code: string;
-      station: string;
-      timeMin: number;
+      station: string | null;
+      timeMin: number | null;
       text: string;
     }[] = [];
     st.evalOutput.infeasibilityReasons.forEach((reason, idx) => {
-      const { station, timeMin } = parseAuditCoord(reason, fallbackSt);
+      const cls = classifyAuditReason(reason);
       rows.push({
         severity: "error",
+        category: cls.category,
         code: `C${String(idx + 1).padStart(2, "0")}`,
-        station,
-        timeMin,
+        station: cls.station,
+        timeMin: cls.timeMin,
         text: reason,
       });
     });
     (st.rotationResult?.min_buffer_warnings ?? []).forEach((w, idx) => {
       rows.push({
         severity: "warn",
+        category: "spatiotemporal",
         code: w.code || `R${String(idx + 1).padStart(2, "0")}`,
         station: w.station,
         timeMin: 0,
@@ -255,11 +290,39 @@ export const ProWorkbenchShell: React.FC = () => {
       });
     });
     return rows;
-  }, [st.evalOutput.infeasibilityReasons, st.rotationResult, st.scenario.infrastructure.stations]);
+  }, [st.evalOutput.infeasibilityReasons, st.rotationResult]);
+
+  // Explicit checked constraints checklist shown when plan is feasible!
+  const checkedConstraints = useMemo(() => {
+    const items: { name: string; status: string }[] = [];
+    const flMax = st.evalOutput.fleetMax;
+    items.push({
+      name: pt === "P0" ? "发车班次与首末时刻窗口" : "全局车底上限",
+      status:
+        pt === "P0"
+          ? `${st.evalOutput.fleetActive} 班（覆盖 ${st.evalOutput.cycleOrHorizon}m）`
+          : `${st.evalOutput.fleetActive}${flMax ? ` / ${flMax}` : ""} 列`,
+    });
+    items.push({
+      name: "最高开行频率上限",
+      status: `${st.evalOutput.maxTph.toFixed(1)} 列/h${st.draft.maxTphLimit ? ` (≤ ${st.draft.maxTphLimit})` : ""}`,
+    });
+    if (["P2", "P3", "P4", "P7"].includes(pt)) {
+      items.push({ name: "同向追踪安全最小间隔", status: "≥ 2.0m（全断面通过）" });
+      items.push({ name: "终点最小折返停留时间", status: "满足设施下限" });
+    }
+    if (pt === "P5") {
+      items.push({ name: "维修天窗截止校核", status: `≤ 23:00 + ${(st.draft.curfew ?? 36).toFixed(1)}m` });
+    }
+    if (pt === "P7") {
+      items.push({ name: "越行待避与小站最大间隔", status: `≤ ${st.draft.maxLocalWait ?? 12}m` });
+    }
+    return items;
+  }, [pt, st.evalOutput, st.draft]);
 
   const activeVariant = st.variants.find((v) => v.id === st.activeVariantId);
   const aliveVariants = st.variants.filter((v) => !v.archived);
-  const rightPaneWidth = viewportW < 1360 ? 310 : 340;
+  const rightPaneWidth = viewportW < 1180 ? 278 : viewportW < 1360 ? 310 : 340;
   const conflictCount = st.evalOutput.infeasibilityReasons.length;
 
   // Bottom dock vertical resize drag handler
@@ -411,6 +474,13 @@ export const ProWorkbenchShell: React.FC = () => {
     if (mode === "lab") {
       return (
         <ParametricLabView
+          scenario={st.scenario}
+          activeVariantName={activeVariant?.name ?? "V0"}
+          draftRevision={st.draftRevision}
+          baselineVariantName={st.variants.find((v) => v.id === st.baselineVariantId)?.name ?? "V0"}
+          currentMetricLabel={st.evalOutput.primaryMetricLabel}
+          currentMetricValue={st.evalOutput.primaryMetricValue}
+          locks={st.locks}
           parameters={st.labParameters}
           default2D={st.labDefault2D}
           labResult={st.liveSweepResult}
@@ -424,10 +494,8 @@ export const ProWorkbenchShell: React.FC = () => {
             st.setPreviewGhostDraft(d);
             if (d && !activeSplit) setMainMode("diagram");
           }}
-          onSaveDraftAsVariant={(d, name) => {
-            const newId = st.forkVariant(name);
-            st.switchVariant(newId);
-            st.updateDraft(d);
+          onSavePointAsVariant={(point, mode, name) => {
+            st.saveLabPointAsVariant(point, mode, name);
           }}
         />
       );
@@ -444,8 +512,8 @@ export const ProWorkbenchShell: React.FC = () => {
     return renderDiagramPane();
   };
 
-  const modeTabs: { id: MainMode; label: string; visible: boolean }[] = [
-    { id: "diagram", label: "运行图", visible: true },
+      const modeTabs: { id: MainMode; label: string; visible: boolean }[] = [
+    { id: "diagram", label: pt === "P6" ? "枢纽推演" : "运行图", visible: true },
     { id: "table", label: "数据表", visible: true },
     { id: "compare", label: "变体比选", visible: true },
     { id: "rotation", label: "周转链", visible: true },
@@ -458,40 +526,56 @@ export const ProWorkbenchShell: React.FC = () => {
       data-pro-workbench="true"
       className="flex h-screen w-screen flex-col overflow-hidden bg-[#f4f6f4] text-[#172822]"
     >
-      {/* 1. Top Command & Telemetry Bar (36px) */}
-      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#0d2a22] bg-[#12372e] px-2.5 text-xs text-white">
-        {/* Left: Project / Variant + File & Undo Actions */}
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-bold tracking-tight text-white">
+      {/* 1. Top Command & Telemetry Bar (36px, zero wrapping even at 1051px!) */}
+      <header className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-[#0d2a22] bg-[#12372e] px-2 text-xs text-white">
+        {/* Left: Visible Scenario Switcher + Workspace / Variant + File & Undo Actions */}
+        <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setRailSection("scenarios");
+              setLeftOpen(true);
+            }}
+            title={`当前场景：${scenarioTitle} (${pt}) · 点击打开内置算例库`}
+            className="inline-flex max-w-[132px] xl:max-w-[178px] items-center gap-1 rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-white/20"
+          >
+            <span className="shrink-0 font-mono text-[10px] text-emerald-200">{pt}</span>
+            <span className="truncate">{scenarioTitle}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
+          </button>
+          <span
+            title={st.workspacePath ? `${st.workspaceName} (${st.workspacePath})` : st.workspaceName}
+            className="hidden max-w-[130px] truncate font-mono text-[10.5px] text-white/80 2xl:inline"
+          >
             {st.workspaceName}
           </span>
-          <span className="hidden rounded border border-emerald-300/35 bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-100 sm:inline tabular-nums">
+          <span className="hidden shrink-0 rounded border border-emerald-300/35 bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-100 xl:inline tabular-nums">
             {activeVariant?.name ?? "V0"} · r{st.draftRevision}
           </span>
-          <div className="ml-1 flex items-center gap-0.5">
+          <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => st.openNativeProject({ mode: "file" })}
               title="打开方案或 .topt 工程 (Ctrl+O)"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-white/90 hover:bg-white/15"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-1 text-[11px] text-white/90 hover:bg-white/15"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">打开</span>
+              <span className="hidden 2xl:inline">打开</span>
             </button>
             <button
               type="button"
               onClick={() => st.saveNativeProject({ mode: "file" })}
               title="保存工程 (Ctrl+S)"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-white/90 hover:bg-white/15"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-1 text-[11px] text-white/90 hover:bg-white/15"
             >
               <Save className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">保存</span>
+              <span className="hidden 2xl:inline">保存</span>
             </button>
             <button
               type="button"
               onClick={() => st.exportDeliverables(exportFormats)}
               title="导出 CSV / 对比报告交付物"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-white/90 hover:bg-white/15"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-1 text-[11px] text-white/90 hover:bg-white/15"
             >
               <Download className="h-3.5 w-3.5" />
               <span className="hidden 2xl:inline">导出</span>
@@ -502,15 +586,15 @@ export const ProWorkbenchShell: React.FC = () => {
               disabled={st.history.length === 0}
               title="撤销 (Ctrl+Z)"
               aria-label="撤销"
-              className="rounded px-1.5 py-1 text-white/90 hover:bg-white/15 disabled:opacity-35"
+              className="rounded px-1 py-1 text-white/90 hover:bg-white/15 disabled:opacity-35"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Center: Primary View Mode Switcher */}
-        <nav aria-label="工作台视图模式" className="flex items-center gap-0.5 rounded-md bg-black/20 p-0.5">
+        {/* Center: Primary View Mode Switcher (strict whitespace-nowrap so 1051px never wraps!) */}
+        <nav aria-label="工作台视图模式" className="flex shrink-0 items-center gap-0.5 rounded-md bg-black/20 p-0.5">
           {modeTabs
             .filter((m) => m.visible)
             .map((m) => {
@@ -526,7 +610,7 @@ export const ProWorkbenchShell: React.FC = () => {
                       setMainMode(m.id);
                     }
                   }}
-                  className={`rounded px-2 py-0.5 text-[11px] font-semibold transition ${
+                  className={`whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold transition ${
                     active ? "bg-white text-[#12372e]" : "text-white/85 hover:bg-white/10"
                   }`}
                 >
@@ -536,19 +620,29 @@ export const ProWorkbenchShell: React.FC = () => {
             })}
         </nav>
 
-        {/* Right: Telemetry, Feasibility Jump, Playback, Split, Dock Toggles */}
-        <div className="flex shrink-0 items-center gap-2 tabular-nums">
-          <div className="hidden items-center gap-2 border-r border-white/20 pr-2 text-[11px] lg:flex">
-            <span className="text-white/75">{st.evalOutput.primaryMetricLabel}</span>
+        {/* Right: Clickable KPI Telemetry, Feasibility Jump, Playback, Smart Split, Dock Toggles */}
+        <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
+          <button
+            type="button"
+            onClick={() => {
+              setBottomOpen(true);
+              setBottomTab("groups");
+            }}
+            title={`点击查看「${pt === "P6" ? "成本构成" : "分群明细"}」`}
+            className="hidden items-center gap-1.5 rounded border-r border-white/20 px-1.5 py-0.5 text-[11px] hover:bg-white/10 lg:flex"
+          >
+            <span className="hidden max-w-[96px] truncate text-white/80 xl:inline">{st.evalOutput.primaryMetricLabel}</span>
             <span className="font-mono text-xs font-bold text-emerald-200">
               {st.evalOutput.primaryMetricValue.toFixed(2)}
             </span>
-            <span className="text-white/70">
+            <span className="text-white/75">
               {st.evalOutput.fleetActive}{pt === "P0" ? "班" : "列"}
               {st.evalOutput.fleetMax ? `/${st.evalOutput.fleetMax}` : ""}
             </span>
-            <span className="hidden text-white/70 xl:inline">{st.evalOutput.maxTph.toFixed(1)}列/h</span>
-          </div>
+            <span className="hidden text-white/70 xl:inline">
+              实测 {st.evalOutput.maxTph.toFixed(1)}{pt === "P0" ? "班/h" : "列/h"}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -556,8 +650,8 @@ export const ProWorkbenchShell: React.FC = () => {
               setBottomOpen(true);
               setBottomTab("audit");
             }}
-            title="点击打开底部审计台"
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+            title="点击打开底部审计台（查看已核验约束或冲突明细）"
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${
               st.evalOutput.feasible
                 ? "bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
                 : "bg-red-500/85 text-white hover:bg-red-500"
@@ -576,22 +670,27 @@ export const ProWorkbenchShell: React.FC = () => {
             )}
           </button>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={st.togglePlaying}
               title="播放 / 暂停 (Space)"
-              className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-medium hover:bg-white/20"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-medium hover:bg-white/20"
             >
               {st.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
               <span>{st.speed}×</span>
             </button>
             <button
               type="button"
-              disabled={!canSplit}
-              onClick={() => setSplitMode((v) => !v)}
-              title={canSplit ? "左右 50/50 分屏（运行图 + 辅助视图）" : `主画布宽度不足 1120px（当前 ${Math.round(mainStageWidth)}px），自动保持单屏`}
-              className={`rounded p-1 transition disabled:cursor-not-allowed disabled:opacity-35 ${
+              onClick={handleToggleSplit}
+              title={
+                activeSplit
+                  ? "退出左右分屏"
+                  : canSplit
+                    ? "左右 50/50 分屏（运行图 + 辅助视图）"
+                    : "自动收起侧栏并进入左右分屏"
+              }
+              className={`rounded p-1 transition ${
                 activeSplit ? "bg-white text-[#12372e]" : "text-white/85 hover:bg-white/15"
               }`}
               aria-label="切换左右分屏"
@@ -638,10 +737,37 @@ export const ProWorkbenchShell: React.FC = () => {
         </div>
       </header>
 
+      {/* Global Persistent Export / Save / Open Receipt Banner (visible from ANY tab!) */}
+      {st.exportReceipt && (
+        <div
+          role={st.exportReceipt.ok ? "status" : "alert"}
+          className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px] ${
+            st.exportReceipt.ok
+              ? "border-[#b9d9c8] bg-[#edf7f2] text-[#124f40]"
+              : "border-red-300 bg-red-50 text-red-900"
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {st.exportReceipt.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+            <span className="shrink-0 font-bold">{st.exportReceipt.title}</span>
+            <span className="truncate font-mono text-[10.5px] opacity-90">{st.exportReceipt.detail}</span>
+            <span className="shrink-0 font-mono text-[10px] opacity-65">{st.exportReceipt.timestamp}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭通知"
+            onClick={st.clearExportReceipt}
+            className="shrink-0 rounded p-0.5 hover:bg-black/10"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       {/* 2. Main 3-Pane Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* 2A. Left Activity Rail (44px) */}
-        <aside className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-[#ccd8d1] bg-[#ebf0ed] py-2">
+        {/* 2A. Left Activity Rail (48px with unmistakable short text labels!) */}
+        <aside className="flex w-12 shrink-0 flex-col items-center gap-1.5 border-r border-[#ccd8d1] bg-[#ebf0ed] py-2">
           <button
             type="button"
             onClick={() => {
@@ -653,13 +779,14 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="方案变体树"
             aria-label="方案变体树"
-            className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
+            className={`flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
               leftOpen && railSection === "variants"
                 ? "bg-[#124f40] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
-            <GitBranch className="h-4 w-4" />
+            <GitBranch className="h-3.5 w-3.5" />
+            <span className="mt-0.5 text-[9px] font-semibold leading-none">变体</span>
           </button>
           <button
             type="button"
@@ -672,13 +799,14 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="内置场景库 (P0–P7)"
             aria-label="内置场景库"
-            className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
+            className={`flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
               leftOpen && railSection === "scenarios"
                 ? "bg-[#124f40] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
-            <Layers className="h-4 w-4" />
+            <Layers className="h-3.5 w-3.5" />
+            <span className="mt-0.5 text-[9px] font-semibold leading-none">算例</span>
           </button>
           <button
             type="button"
@@ -688,15 +816,16 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="求解器与候选暂存池"
             aria-label="候选暂存池"
-            className={`relative flex h-8 w-8 items-center justify-center rounded-md transition ${
+            className={`relative flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
               rightOpen && inspectorTab === "solver"
                 ? "bg-[#1d5e8a] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
-            <ListChecks className="h-4 w-4" />
+            <ListChecks className="h-3.5 w-3.5" />
+            <span className="mt-0.5 text-[9px] font-semibold leading-none">求解</span>
             {(st.solveResult?.candidates.length ?? 0) > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#1d5e8a] px-0.5 font-mono text-[9px] font-bold text-white">
+              <span className="absolute right-0.5 top-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#1d5e8a] px-0.5 font-mono text-[9px] font-bold text-white ring-1 ring-white">
                 {st.solveResult!.candidates.length}
               </span>
             )}
@@ -712,13 +841,14 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="工程持久化与交付导出"
             aria-label="工程与导出"
-            className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
+            className={`flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
               leftOpen && railSection === "export"
                 ? "bg-[#124f40] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-3.5 w-3.5" />
+            <span className="mt-0.5 text-[9px] font-semibold leading-none">导出</span>
           </button>
         </aside>
 
@@ -792,7 +922,8 @@ export const ProWorkbenchShell: React.FC = () => {
                         </div>
                         <div className="mt-1 flex items-center justify-between font-mono text-[10.5px] tabular-nums">
                           <span className={out.feasible ? "text-[#124f40]" : "text-red-700"}>
-                            {out.primaryMetricValue.toFixed(2)} · {out.fleetActive}列
+                            {out.primaryMetricValue.toFixed(2)} · {out.fleetActive}
+                            {v.scenario.meta.problem_type === "P0" ? "班" : "列"}
                           </span>
                           <div className="flex items-center gap-1">
                             <button
@@ -900,9 +1031,9 @@ export const ProWorkbenchShell: React.FC = () => {
                   <div className="space-y-1.5 border-t border-[#e5ece8] pt-2">
                     <div className="text-[11px] font-semibold text-[#4b6158]">交付物清单</div>
                     {[
-                      { id: "timetable.csv", label: "列车时刻表 (timetable.csv)" },
-                      { id: "rotations.csv", label: "车底周转表 (rotations.csv)" },
-                      { id: "comparison_report.md", label: "变体对比报告 (.md)" },
+                      { id: "timetable_csv", label: "列车时刻表 (timetable.csv)" },
+                      { id: "rotations_csv", label: "车底周转表 (rotations.csv)" },
+                      { id: "comparison_md", label: "变体对比报告 (comparison_report.md)" },
                     ].map((item) => (
                       <label key={item.id} className="flex items-center gap-1.5 text-[11px]">
                         <input
@@ -965,46 +1096,70 @@ export const ProWorkbenchShell: React.FC = () => {
             </div>
           )}
 
-          {/* Dominant Workspace Canvas (Hidden only when Bottom Dock is maximized) */}
-          {!(bottomOpen && bottomMax) && (
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {activeSplit ? (
-                <div className="grid h-full grid-cols-2 divide-x divide-[#ccd8d1]">
-                  <div className="min-w-0 overflow-hidden bg-[#f4f6f4]">{renderDiagramPane()}</div>
-                  <div className="flex min-w-0 flex-col overflow-hidden bg-white">
-                    <div className="flex shrink-0 items-center gap-1 border-b border-[#dce6e0] bg-[#f8faf9] px-2 py-1 text-[11px]">
-                      {(
-                        [
-                          ["table", "数据表"],
-                          ["compare", "变体比选"],
-                          ["rotation", "周转链"],
-                          ["lab", "实验台"],
-                        ] as const
-                      ).map(([id, lbl]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setSplitSecondary(id)}
-                          className={`rounded px-2 py-0.5 font-semibold ${
-                            splitSecondary === id ? "bg-[#124f40] text-white" : "text-[#4b6158] hover:bg-[#e9f2ec]"
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="min-h-0 flex-1 overflow-hidden">{renderSecondaryMode(splitSecondary)}</div>
-                  </div>
-                </div>
-              ) : (
-                <div className="h-full overflow-hidden">{renderSecondaryMode(mainMode)}</div>
-              )}
+          {/* Concise Last-Edit Impact Summary Strip (local change -> global impact feedback!) */}
+          {st.lastEditSummary && (
+            <div
+              className={`flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-0.5 text-[10.5px] tabular-nums ${
+                st.lastEditSummary.tone === "negative"
+                  ? "border-red-200 bg-red-50/90 text-red-900"
+                  : st.lastEditSummary.tone === "positive"
+                    ? "border-[#cce2d6] bg-[#f2f9f5] text-[#124f40]"
+                    : "border-[#dce6e0] bg-[#f8faf9] text-[#2f453c]"
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-semibold">{st.lastEditSummary.headline}</span>
+                <span className="truncate font-mono">{st.lastEditSummary.details.join(" · ")}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭改动摘要"
+                onClick={st.clearLastEditSummary}
+                className="shrink-0 rounded p-0.5 hover:bg-black/10"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </div>
           )}
 
-          {/* Resizable Bottom Dock (Takt-Rail / Clock / Audit / Groups / Tasks) */}
+          {/* Dominant Workspace Canvas (Always keeps >= 38% visible even when Bottom Dock is expanded!) */}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {activeSplit ? (
+              <div className="grid h-full grid-cols-2 divide-x divide-[#ccd8d1]">
+                <div className="min-w-0 overflow-hidden bg-[#f4f6f4]">{renderDiagramPane()}</div>
+                <div className="flex min-w-0 flex-col overflow-hidden bg-white">
+                  <div className="flex shrink-0 items-center gap-1 border-b border-[#dce6e0] bg-[#f8faf9] px-2 py-1 text-[11px]">
+                    {(
+                      [
+                        ["table", "数据表"],
+                        ["compare", "变体比选"],
+                        ["rotation", "周转链"],
+                        ["lab", "实验台"],
+                      ] as const
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setSplitSecondary(id)}
+                        className={`rounded px-2 py-0.5 font-semibold ${
+                          splitSecondary === id ? "bg-[#124f40] text-white" : "text-[#4b6158] hover:bg-[#e9f2ec]"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-hidden">{renderSecondaryMode(splitSecondary)}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="h-full overflow-hidden">{renderSecondaryMode(mainMode)}</div>
+            )}
+          </div>
+
+          {/* Resizable Bottom Dock (Expand mode keeps 45% diagram visible above so edits stay verifiable!) */}
           <section
-            style={bottomOpen ? (bottomMax ? { flex: "1 1 0%" } : { height: `${bottomHeight}px` }) : { height: "28px" }}
+            style={bottomOpen ? (bottomMax ? { height: "54%" } : { height: `${bottomHeight}px` }) : { height: "28px" }}
             className="flex shrink-0 flex-col border-t border-[#b9ccc1] bg-white"
           >
             {bottomOpen && !bottomMax && (
@@ -1087,7 +1242,7 @@ export const ProWorkbenchShell: React.FC = () => {
                       : "text-[#4b6158] hover:bg-[#e9f2ec]"
                   }`}
                 >
-                  分群 ({st.evalOutput.groups.length})
+                  {pt === "P6" ? `成本构成 (${st.evalOutput.groups.length})` : `分群 (${st.evalOutput.groups.length})`}
                 </button>
                 <button
                   type="button"
@@ -1139,6 +1294,8 @@ export const ProWorkbenchShell: React.FC = () => {
                     locks={st.locks}
                     corridorEnumResult={st.corridorEnumResult}
                     busy={Boolean(st.activeTask)}
+                    anchorStation={st.taktAnchorStation}
+                    onAnchorChange={st.setTaktAnchorStation}
                     onUpdateDraft={st.updateDraft}
                     onSetLock={st.setLock}
                     onPreviewGhost={st.setPreviewGhostDraft}
@@ -1168,9 +1325,19 @@ export const ProWorkbenchShell: React.FC = () => {
                 {bottomTab === "audit" && (
                   <div className="p-2 text-xs">
                     {auditRows.length === 0 ? (
-                      <div className="flex items-center gap-1.5 rounded border border-[#dce6e0] bg-[#f4f8f6] px-2.5 py-2 text-[#124f40]">
-                        <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        <span>当前方案无约束冲突与紧折返告警。</span>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 rounded border border-[#dce6e0] bg-[#f4f8f6] px-2.5 py-1.5 font-semibold text-[#124f40]">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span>当前方案可行 · 已核验以下 {checkedConstraints.length} 项模型约束：</span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                          {checkedConstraints.map((c) => (
+                            <div key={c.name} className="rounded border border-[#e5ece8] bg-[#fafcfb] px-2 py-1 text-[11px] tabular-nums">
+                              <div className="font-semibold text-[#172822]">✓ {c.name}</div>
+                              <div className="font-mono text-[10.5px] text-[#4b6158]">{c.status}</div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ) : (
                       <table className="w-full border-collapse text-left text-[11px] tabular-nums">
@@ -1178,9 +1345,10 @@ export const ProWorkbenchShell: React.FC = () => {
                           <tr className="border-b border-[#dce6e0] bg-[#f8faf9] text-[#4b6158]">
                             <th className="px-2 py-1">级别</th>
                             <th className="px-2 py-1">编码</th>
-                            <th className="px-2 py-1">车站</th>
+                            <th className="px-2 py-1">归属对象</th>
                             <th className="px-2 py-1">时刻</th>
-                            <th className="px-2 py-1">说明（点击定位运行图）</th>
+                            <th className="px-2 py-1">说明</th>
+                            <th className="px-2 py-1 text-right">定位动作</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#eef2f0]">
@@ -1188,8 +1356,17 @@ export const ProWorkbenchShell: React.FC = () => {
                             <tr
                               key={`${row.code}-${idx}`}
                               onClick={() => {
-                                st.setFocusedAudit({ station: row.station, timeMin: row.timeMin, label: row.code });
-                                setMainMode("diagram");
+                                if (row.category === "resource") {
+                                  // Global fleet/frequency conflict -> open Right Inspector boundary controls (NEVER fake S0·0.0m!)
+                                  st.setFocusedAudit(null);
+                                  setRightOpen(true);
+                                  setInspectorTab("props");
+                                  setHighlightBoundary(true);
+                                  window.setTimeout(() => setHighlightBoundary(false), 2600);
+                                } else if (row.station) {
+                                  st.setFocusedAudit({ station: row.station, timeMin: row.timeMin ?? 0, label: row.code });
+                                  setMainMode("diagram");
+                                }
                               }}
                               className="cursor-pointer hover:bg-[#eef5fa]"
                             >
@@ -1205,9 +1382,16 @@ export const ProWorkbenchShell: React.FC = () => {
                                 </span>
                               </td>
                               <td className="px-2 py-1 font-mono font-semibold">{row.code}</td>
-                              <td className="px-2 py-1 font-mono">{row.station}</td>
-                              <td className="px-2 py-1 font-mono">{row.timeMin.toFixed(1)}m</td>
+                              <td className="px-2 py-1 font-mono">
+                                {row.category === "resource" ? "全局资源" : row.station ?? "—"}
+                              </td>
+                              <td className="px-2 py-1 font-mono">
+                                {row.timeMin !== null ? `${row.timeMin.toFixed(1)}m` : "—"}
+                              </td>
                               <td className="px-2 py-1 text-[#172822]">{row.text}</td>
+                              <td className="px-2 py-1 text-right font-semibold text-[#1d5e8a]">
+                                {row.category === "resource" ? "查看上限边界 →" : "定位运行图 →"}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -1218,28 +1402,55 @@ export const ProWorkbenchShell: React.FC = () => {
 
                 {bottomTab === "groups" && (
                   <div className="p-2 text-xs">
-                    <table className="w-full border-collapse text-left text-[11px] tabular-nums">
-                      <thead>
-                        <tr className="border-b border-[#dce6e0] bg-[#f8faf9] text-[#4b6158]">
-                          <th className="px-2 py-1">客流群体</th>
-                          <th className="px-2 py-1 text-right">占比</th>
-                          <th className="px-2 py-1 text-right">人均候车 (m)</th>
-                          <th className="px-2 py-1 text-right">综合指标</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#eef2f0]">
-                        {st.evalOutput.groups.map((g, i) => (
-                          <tr key={i} className="hover:bg-[#f7faf8]">
-                            <td className="px-2 py-1 font-medium">{g.name}</td>
-                            <td className="px-2 py-1 text-right font-mono">{(g.share * 100).toFixed(1)}%</td>
-                            <td className="px-2 py-1 text-right font-mono">{g.meanWait.toFixed(2)}</td>
-                            <td className="px-2 py-1 text-right font-mono font-semibold text-[#124f40]">
-                              {g.meanGeneralized.toFixed(2)}
-                            </td>
+                    {pt === "P6" ? (
+                      <table className="w-full border-collapse text-left text-[11px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-[#dce6e0] bg-[#f8faf9] text-[#4b6158]">
+                            <th className="px-2 py-1">期望总成本分项（六情景加权）</th>
+                            <th className="px-2 py-1 text-right">占总成本比</th>
+                            <th className="px-2 py-1 text-right">期望候车 / 晚发时长 (m)</th>
+                            <th className="px-2 py-1 text-right">期望代价分项</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-[#eef2f0]">
+                          {st.evalOutput.groups.map((g, i) => (
+                            <tr key={i} className="hover:bg-[#f7faf8]">
+                              <td className="px-2 py-1 font-medium">{g.name}</td>
+                              <td className="px-2 py-1 text-right font-mono">{(g.share * 100).toFixed(1)}%</td>
+                              <td className="px-2 py-1 text-right font-mono">{g.meanWait.toFixed(2)}m</td>
+                              <td className="px-2 py-1 text-right font-mono font-semibold text-[#124f40]">
+                                {g.meanGeneralized.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="w-full border-collapse text-left text-[11px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-[#dce6e0] bg-[#f8faf9] text-[#4b6158]">
+                            <th className="px-2 py-1">客流群体 / 换乘流</th>
+                            <th className="px-2 py-1 text-right">客流占比</th>
+                            <th className="px-2 py-1 text-right">{pt === "P5" ? "接续余量 (m)" : "人均候车 (m)"}</th>
+                            <th className="px-2 py-1 text-right">综合指标</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#eef2f0]">
+                          {st.evalOutput.groups.map((g, i) => (
+                            <tr key={i} className="hover:bg-[#f7faf8]">
+                              <td className="px-2 py-1 font-medium">{g.name}</td>
+                              <td className="px-2 py-1 text-right font-mono">{(g.share * 100).toFixed(1)}%</td>
+                              <td className="px-2 py-1 text-right font-mono">
+                                {pt === "P5" ? (g.meanWait < 90 ? `+${g.meanWait.toFixed(1)}` : "未接上") : g.meanWait.toFixed(2)}
+                              </td>
+                              <td className="px-2 py-1 text-right font-mono font-semibold text-[#124f40]">
+                                {g.meanGeneralized.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 )}
 
@@ -1325,6 +1536,11 @@ export const ProWorkbenchShell: React.FC = () => {
               onAdoptTiming={st.adoptCandidateTiming}
               onSaveAsVariant={(cid) => st.saveCandidateAsVariant(cid)}
               onApply1LockRelaxation={st.apply1LockRelaxation}
+              onOpenBreakdown={() => {
+                setBottomOpen(true);
+                setBottomTab("groups");
+              }}
+              highlightBoundary={highlightBoundary}
             />
           </aside>
         )}

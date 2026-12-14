@@ -1158,7 +1158,13 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     headwayStripBwd: [{ patternId: pat.id, serviceClass: "full", departure: bwdDep0, gap: hMain }],
     clockMarkers,
     stationOrder: pat.stops,
-    extraMetrics: { ridePenalty: Math.round(ridePen * 100) / 100, entryCost: Math.round(entryCost * 100) / 100, bwdDep0 },
+    extraMetrics: {
+      transferCost: Math.round(wWait * weightedWait * 100) / 100,
+      ridePenalty: Math.round(ridePen * 100) / 100,
+      supplementCost: Math.round(ridePen * 100) / 100,
+      entryCost: Math.round(entryCost * 100) / 100,
+      bwdDep0,
+    },
   };
 }
 

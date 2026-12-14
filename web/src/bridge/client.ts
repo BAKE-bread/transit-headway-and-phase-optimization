@@ -140,6 +140,8 @@ export interface SolveResultV2 {
   status: "optimal" | "feasible_partial" | "infeasible_proven" | "no_feasible_within_budget";
   solve_mode: string;
   scope: string;
+  source_workspace_id?: string;
+  source_scenario_id?: string;
   source_variant_id: string;
   source_revision: number;
   locks_applied: LockMap;
@@ -176,11 +178,17 @@ export interface LiveSweepPoint {
   x?: number;
   y?: number;
   params?: Record<string, number>;
+  requested_params?: Record<string, number>;
+  effective_params?: Record<string, any>;
+  override_notes?: string[];
   regime: string;
   objective: number | null;
   fleet?: number | null;
   feasible?: boolean;
   best_draft?: DraftControls | null;
+  effective_scenario?: OperatingScenario | null;
+  effective_objective_profile?: ObjectiveProfile | null;
+  seed?: number;
 }
 
 export interface LiveSweepResult {
@@ -188,6 +196,10 @@ export interface LiveSweepResult {
   experiment_id?: string;
   experiment_type?: string;
   problem_type: string;
+  inherit_locks?: boolean;
+  locks_used?: LockMap;
+  source_variant_id?: string;
+  source_revision?: number;
   x_key?: string;
   y_key?: string;
   x_label?: string;
@@ -200,11 +212,15 @@ export interface LiveSweepResult {
   matrix_rows?: {
     case_name: string;
     params: Record<string, number>;
+    effective_params?: Record<string, any>;
+    override_notes?: string[];
     feasible: boolean;
     regime: string;
     objective: number | null;
     fleet: number | null;
     best_draft?: DraftControls | null;
+    effective_scenario?: OperatingScenario | null;
+    effective_objective_profile?: ObjectiveProfile | null;
   }[];
   checkpoint_path?: string | null;
   cancelled?: boolean;
@@ -233,6 +249,8 @@ export interface RotationLeg {
 export interface RotationInspectResult {
   cycle_period: number;
   pool_mode: string;
+  applicable?: boolean;
+  note?: string;
   total_fleet: number;
   fleet_max?: number;
   marginal_fleet_slack: {
@@ -240,6 +258,7 @@ export interface RotationInspectResult {
     by_pool: { pool: string; fleet: number; slack_before_add_one: number; reduction_to_save_one: number }[];
   };
   vehicles: { vehicle_id: string; pool: string; legs: RotationLeg[] }[];
+  timetable_rows?: any[];
   min_buffer_warnings: { severity: string; code: string; station: string; pattern_id: string; message: string }[];
 }
 

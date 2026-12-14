@@ -59,9 +59,9 @@ npm run build:singlefile
 - **多变体 `.topt/` 工程工作区与交付导出**：支持多变体分支/比选/独立场景修订版持久化，以及一键导出 `timetable.csv`、`rotations.csv` 与 `comparison_report.md`。
 
 ```powershell
-# 首次创建虚拟环境并安装 PySide6（或在已安装 PySide6>=6.6 的 Python 3.12 环境中直接运行）
-py -3.12 -m venv --system-site-packages .venv
-.\.venv\Scripts\python.exe -m pip install "PySide6>=6.6"
+# 首次创建虚拟环境并安装桌面版完整依赖（含 PySide6、NumPy、SciPy；不依赖系统包）
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[desktop]"
 
 # 启动桌面计算版（自动加载 web/dist 或 docs/app_dist）
 .\.venv\Scripts\python.exe -m transfer_phase.desktop

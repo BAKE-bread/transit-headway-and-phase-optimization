@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import uuid
@@ -101,65 +102,109 @@ def apply_lab_param_mutation(
     scenario_dict: Mapping[str, Any],
     profile_dict: Mapping[str, Any],
     param_values: Mapping[str, float],
-) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Pure deterministic mutator applying scanned parameter values to cloned scenario + profile."""
+    working_draft: Optional[Mapping[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], List[str]]:
+    """Pure deterministic mutator applying scanned values synchronously to scenario, profile, AND draft (C09/C10)."""
     scen = deepcopy(dict(scenario_dict))
     prof = deepcopy(dict(profile_dict))
+    draft = deepcopy(dict(working_draft or {}))
+    effective_params: Dict[str, Any] = {}
+    override_notes: List[str] = []
 
     for key, val in param_values.items():
         if key == "fleet_max":
-            scen.setdefault("service_plan", {}).setdefault("fleet", {})["max_trains"] = max(2, int(round(val)))
+            n_fl = max(2, int(round(val)))
+            scen.setdefault("service_plan", {}).setdefault("fleet", {})["max_trains"] = n_fl
+            if draft.get("fleetMaxOverride") is not None:
+                override_notes.append(f"车底上限由草稿 {draft['fleetMaxOverride']} 同步为实验值 {n_fl}")
+            draft["fleetMaxOverride"] = n_fl
+            effective_params[key] = n_fl
         elif key == "w_wait":
-            prof.setdefault("weights", {})["wait"] = round(float(val), 4)
+            v = round(float(val), 4)
+            prof.setdefault("weights", {})["wait"] = v
+            effective_params[key] = v
         elif key == "transfer_penalty":
-            prof.setdefault("weights", {})["transfer_penalty"] = round(float(val), 4)
+            v = round(float(val), 4)
+            prof.setdefault("weights", {})["transfer_penalty"] = v
+            effective_params[key] = v
         elif key == "fleet_shadow_cost":
-            prof.setdefault("penalties", {})["fleet_shadow_cost"] = round(float(val), 4)
+            v = round(float(val), 4)
+            prof.setdefault("penalties", {})["fleet_shadow_cost"] = v
+            effective_params[key] = v
         elif key == "aware_share":
+            v = round(max(0.0, min(1.0, float(val))), 4)
             arr = scen.setdefault("behavior", {}).setdefault("arrival", {})
-            arr["mode"] = "mixture" if val > 1e-4 else "uniform"
-            arr["aware_share"] = round(max(0.0, min(1.0, float(val))), 4)
+            arr["mode"] = "mixture" if v > 1e-4 else "uniform"
+            arr["aware_share"] = v
+            if draft.get("arrivalMode") and draft["arrivalMode"] != arr["mode"]:
+                override_notes.append(f"到达模式由草稿 {draft['arrivalMode']} 同步为 {arr['mode']}")
+            draft["arrivalMode"] = arr["mode"]
+            effective_params[key] = v
         elif key == "demand_scale":
+            v = round(float(val), 4)
             for blk in scen.get("demand", {}).get("od_blocks") or []:
-                blk["rate"] = round(_num(blk["rate"]) * float(val), 4)
+                blk["rate"] = round(_num(blk["rate"]) * v, 4)
             for fl in scen.get("demand", {}).get("transfer_flows") or []:
-                fl["weight"] = round(_num(fl["weight"]) * float(val), 4)
+                fl["weight"] = round(_num(fl["weight"]) * v, 4)
+            effective_params[key] = v
         elif key == "p2_main_headway":
             h = round(float(val) * 2) / 2
             ps = scen.setdefault("service_plan", {}).setdefault("periodic_structure", {})
             ps["headway_candidates"] = [h]
             ps["cycle_headway"] = h
+            draft["mainHeadway"] = h
+            effective_params[key] = h
         elif key == "p2_transfer_weight_scale":
+            v = round(float(val), 4)
             for fl in scen.get("demand", {}).get("transfer_flows") or []:
-                fl["weight"] = round(_num(fl["weight"]) * float(val), 4)
+                fl["weight"] = round(_num(fl["weight"]) * v, 4)
+            effective_params[key] = v
         elif key == "p3_outer_demand_scale":
+            v = round(float(val), 4)
             short_pats = [p for p in scen.get("service_plan", {}).get("patterns", []) if p.get("service_class") == "short_turn"]
             core = set(short_pats[0]["stops"]) if short_pats else set()
             for blk in scen.get("demand", {}).get("od_blocks") or []:
                 if not (blk["origin"] in core and blk["dest"] in core):
-                    blk["rate"] = round(_num(blk["rate"]) * float(val), 4)
+                    blk["rate"] = round(_num(blk["rate"]) * v, 4)
+            effective_params[key] = v
         elif key == "p4_branch_ratio_scale":
+            v = round(float(val), 4)
             b1 = next((p for p in scen.get("service_plan", {}).get("patterns", []) if p.get("service_class") == "branch_primary"), None)
             b2 = next((p for p in scen.get("service_plan", {}).get("patterns", []) if p.get("service_class") == "branch_secondary"), None)
             if b1 and b2:
                 b1_only = set(b1["stops"]) - set(b2["stops"])
                 for blk in scen.get("demand", {}).get("od_blocks") or []:
                     if blk["origin"] in b1_only or blk["dest"] in b1_only:
-                        blk["rate"] = round(_num(blk["rate"]) * float(val), 4)
+                        blk["rate"] = round(_num(blk["rate"]) * v, 4)
+            effective_params[key] = v
         elif key == "p5_curfew":
-            scen.setdefault("optimization", {}).setdefault("constraints", {})["maintenance_curfew"] = round(float(val) * 2) / 2
+            c_val = round(float(val) * 2) / 2
+            scen.setdefault("optimization", {}).setdefault("constraints", {})["maintenance_curfew"] = c_val
+            if draft.get("curfew") is not None and abs(float(draft["curfew"]) - c_val) > 1e-6:
+                override_notes.append(f"天窗由草稿 +{float(draft['curfew']):g}m 同步为实验值 +{c_val:g}m")
+            draft["curfew"] = c_val
+            effective_params[key] = c_val
         elif key == "p6_onboard":
-            scen.setdefault("demand", {}).setdefault("onboard_and_downstream", {})["onboard_passengers"] = max(10, int(round(val)))
+            n_onb = max(10, int(round(val)))
+            scen.setdefault("demand", {}).setdefault("onboard_and_downstream", {})["onboard_passengers"] = n_onb
+            effective_params[key] = n_onb
         elif key == "p6_recovery":
-            scen.setdefault("demand", {}).setdefault("onboard_and_downstream", {})["recovery_budget"] = round(max(0.0, float(val)), 3)
+            v = round(max(0.0, float(val)), 3)
+            scen.setdefault("demand", {}).setdefault("onboard_and_downstream", {})["recovery_budget"] = v
+            effective_params[key] = v
         elif key == "p7_max_local_wait":
-            scen.setdefault("optimization", {}).setdefault("constraints", {})["max_local_wait"] = round(max(4.0, float(val)), 2)
+            mlw = round(max(4.0, float(val)), 2)
+            scen.setdefault("optimization", {}).setdefault("constraints", {})["max_local_wait"] = mlw
+            if draft.get("maxLocalWait") is not None and abs(float(draft["maxLocalWait"]) - mlw) > 1e-6:
+                override_notes.append(f"小站最大间隔由草稿 {draft['maxLocalWait']}m 同步为实验值 {mlw}m")
+            draft["maxLocalWait"] = mlw
+            effective_params[key] = mlw
 
-    return scen, prof
+    return scen, prof, draft, effective_params, override_notes
 
 
-def _cache_key(scen: Mapping[str, Any], locks: Mapping[str, Any], prof: Mapping[str, Any]) -> str:
-    blob = json.dumps({"s": scen, "l": locks, "p": prof, "v": "4.5"}, sort_keys=True, ensure_ascii=False)
+def _cache_key(scen: Mapping[str, Any], draft: Mapping[str, Any], locks: Mapping[str, Any], prof: Mapping[str, Any]) -> str:
+    blob = json.dumps({"s": scen, "d": draft, "l": locks, "p": prof, "v": "4.6"}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
 
 
@@ -170,7 +215,7 @@ def _eval_single_point(
     profile_dict: Dict[str, Any],
     cache: Dict[str, Dict[str, Any]],
 ) -> Tuple[Dict[str, Any], bool]:
-    ck = _cache_key(scen_dict, locks, profile_dict)
+    ck = _cache_key(scen_dict, working_draft, locks, profile_dict)
     if ck in cache:
         return cache[ck], True
 
@@ -230,25 +275,39 @@ def run_lab_experiment(
     exec_cfg = dict(params.get("execution") or {})
     seed = int(exec_cfg.get("seed", 42))
 
-    # Optional JSONL checkpoint path
+    # Optional JSONL checkpoint path (C11: handle both .topt/ directory AND portable .topt.json file safely!)
     ckpt_path_str = exec_cfg.get("checkpoint_path")
     ws_dir = exec_cfg.get("workspace_dir")
     ckpt_path: Optional[Path] = None
     if ckpt_path_str:
         ckpt_path = Path(str(ckpt_path_str))
-    elif ws_dir:
-        ckpt_path = Path(str(ws_dir)) / "experiments" / f"{exp_id}.ckpt.jsonl"
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    elif ws_dir:
+        ws_p = Path(str(ws_dir))
+        if ws_p.is_file() or ws_p.suffix.lower() == ".json":
+            # Portable single-file workspace: store checkpoints in sibling cache folder, NEVER inside the file path!
+            cache_root = ws_p.parent / f".{ws_p.stem}.lab_cache"
+            cache_root.mkdir(parents=True, exist_ok=True)
+            ckpt_path = cache_root / f"{exp_id}.ckpt.jsonl"
+        else:
+            ckpt_path = ws_p / "experiments" / f"{exp_id}.ckpt.jsonl"
+            ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        cache_root = Path(tempfile.gettempdir()) / "transit_workbench_lab_cache"
+        cache_root.mkdir(parents=True, exist_ok=True)
+        ckpt_path = cache_root / f"{exp_id}.ckpt.jsonl"
 
-    # Load existing checkpoint rows if resuming
-    resumed_rows: Dict[int, Dict[str, Any]] = {}
+    # Load existing checkpoint rows keyed by exact point input signature (C11: never mismatch changed ranges!)
+    resumed_by_sig: Dict[str, Dict[str, Any]] = {}
     if ckpt_path and ckpt_path.is_file():
         for line in ckpt_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             try:
                 rec = json.loads(line)
-                resumed_rows[int(rec["idx"])] = rec
+                psig = rec.get("point_sig")
+                if isinstance(psig, str) and psig:
+                    resumed_by_sig[psig] = rec
             except Exception:
                 pass
 
@@ -339,20 +398,41 @@ def run_lab_experiment(
             cancelled = True
             break
 
-        if idx in resumed_rows:
-            rec = resumed_rows[idx]
+        m_scen, m_prof, m_draft, eff_params, override_notes = apply_lab_param_mutation(
+            raw_scen, profile_dict, pvals, working_draft=working_draft
+        )
+        point_sig = _cache_key(m_scen, m_draft, locks, m_prof)
+
+        if point_sig in resumed_by_sig:
+            rec = dict(resumed_by_sig[point_sig])
+            rec["idx"] = idx
+            rec["params"] = pvals
+            rec["effective_params"] = eff_params
+            rec["override_notes"] = override_notes
+            rec["effective_scenario"] = m_scen
+            rec["effective_objective_profile"] = m_prof
             cached_hits += 1
         else:
-            m_scen, m_prof = apply_lab_param_mutation(raw_scen, profile_dict, pvals)
-            res, hit = _eval_single_point(m_scen, working_draft, locks, m_prof, cache)
+            res, hit = _eval_single_point(m_scen, m_draft, locks, m_prof, cache)
             if hit:
                 cached_hits += 1
             if not res["feasible"]:
                 failed_count += 1
-            rec = {"idx": idx, "params": pvals, **res}
+            rec = {
+                "idx": idx,
+                "point_sig": point_sig,
+                "params": pvals,
+                "effective_params": eff_params,
+                "override_notes": override_notes,
+                "effective_scenario": m_scen,
+                "effective_objective_profile": m_prof,
+                **res,
+            }
             if ckpt_path is not None:
+                # Write lightweight checkpoint row (without duplicating full scenario JSON on every line)
+                ckpt_rec = {k: v for k, v in rec.items() if k != "effective_scenario"}
                 with ckpt_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    fh.write(json.dumps(ckpt_rec, ensure_ascii=False) + "\n")
 
         records.append(rec)
         rg = str(rec.get("regime", "infeasible"))
@@ -377,17 +457,23 @@ def run_lab_experiment(
                 }
             )
 
-    # Assemble structured outputs
+    # Assemble structured outputs (C09/C10: full provenance + effective scenario per point!)
     points_out: List[Dict[str, Any]] = []
     for rec in records:
         pv = rec["params"]
         pt_item: Dict[str, Any] = {
             "params": pv,
+            "requested_params": pv,
+            "effective_params": rec.get("effective_params", pv),
+            "override_notes": rec.get("override_notes", []),
             "regime": rec["regime"],
             "objective": rec["objective"],
             "fleet": rec["fleet"],
             "feasible": rec["feasible"],
             "best_draft": rec.get("best_draft"),
+            "effective_scenario": rec.get("effective_scenario"),
+            "effective_objective_profile": rec.get("effective_objective_profile"),
+            "seed": seed,
         }
         if "x_key" in meta_out:
             pt_item["x"] = pv.get(meta_out["x_key"])
@@ -397,6 +483,10 @@ def run_lab_experiment(
 
     result: Dict[str, Any] = {
         **meta_out,
+        "inherit_locks": inherit_locks,
+        "locks_used": locks,
+        "source_variant_id": str(params.get("source_variant_id") or ""),
+        "source_revision": int(params.get("source_revision") or 0),
         "cancelled": cancelled,
         "checkpoint_path": str(ckpt_path) if ckpt_path else None,
         "points": points_out,
@@ -448,11 +538,15 @@ def run_lab_experiment(
             {
                 "case_name": names[i] if i < len(names) else f"情景 {i+1}",
                 "params": r["params"],
+                "effective_params": r.get("effective_params", r["params"]),
+                "override_notes": r.get("override_notes", []),
                 "feasible": r["feasible"],
                 "regime": r["regime"],
                 "objective": r["objective"],
                 "fleet": r["fleet"],
                 "best_draft": r.get("best_draft"),
+                "effective_scenario": r.get("effective_scenario"),
+                "effective_objective_profile": r.get("effective_objective_profile"),
             }
             for i, r in enumerate(records)
         ]

@@ -269,18 +269,32 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#4b6158]">
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-[#15803d]" />
-            候车少
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-[#d97706]" />
-            候车增加
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-[#b91c1c]" />
-            站台积压
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#4b6158]">
+          {/* Active service class train colors (clearly distinguishes red shuttle train from red congestion dots!) */}
+          {Array.from(new Set(evalOut.trainRuns.map((r) => r.serviceClass))).map((cls) => {
+            const st = CLASS_STYLE[cls];
+            if (!st) return null;
+            return (
+              <span key={cls} className="inline-flex items-center gap-1">
+                <span className="inline-block h-2 w-3.5 rounded-sm" style={{ backgroundColor: st.color }} />
+                <span>{st.label}</span>
+              </span>
+            );
+          })}
+          <span
+            title="站台圆点表示距上一班车发车后的相对客流积压强度示意（按站点到达率与发车间隔积分归一，非绝对人数）"
+            className="inline-flex items-center gap-1.5 border-l border-[#dce6e0] pl-2"
+          >
+            <span className="text-[10.5px] font-medium text-[#2f453c]">相对候车压力示意：</span>
+            <span className="inline-flex items-center gap-0.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#15803d]" />低
+            </span>
+            <span className="inline-flex items-center gap-0.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#d97706]" />中
+            </span>
+            <span className="inline-flex items-center gap-0.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#b91c1c]" />高
+            </span>
           </span>
         </div>
       </div>

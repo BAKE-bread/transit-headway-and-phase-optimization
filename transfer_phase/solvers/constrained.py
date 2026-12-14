@@ -22,10 +22,10 @@ from ..solvers.p3_short_turn import (
     evaluate_p3_plan,
     optimize_p3,
 )
-from ..solvers.p4_y_branch import optimize_p4
+from ..solvers.p4_y_branch import _spread_interleaving, evaluate_p4_plan, legal_y_patterns, optimize_p4, parse_y_topology
 from ..solvers.p5_last_train import evaluate_p5_plan, optimize_p5
 from ..solvers.p6_holding_control import evaluate_p6_policy, optimize_p6
-from ..solvers.p7_express_local import optimize_p7
+from ..solvers.p7_express_local import evaluate_p7_plan, optimize_p7
 
 
 # Physical safety minimums are NEVER relaxed by 1-Lock Relaxation (review-5.md Rule 1).
@@ -501,7 +501,8 @@ def _collect_p3_candidates(
             for sp in active_sps:
                 min_tb = st_map[sp.stops[-1]].min_turnback or Fraction(3)
                 for seq in seqs_to_try:
-                    if any(i < len(seq) and seq[i] != val for i, val in slot_pins.items()):
+                    # C04: Any pinned slot_i requires sequence length > i AND matching class!
+                    if any(i >= len(seq) or seq[i] != val for i, val in slot_pins.items()):
                         continue
                     kf = sum(1 for x in seq if x == "full")
                     ks = sum(1 for x in seq if x == "short")
@@ -774,16 +775,89 @@ def _collect_generic_candidates(
         h_lock = locks.get("main_headway", VariableLockSpec())
         ph_lock = locks.get("main_phase", VariableLockSpec())
         lay_lock = locks.get("layover_end", VariableLockSpec())
-        for s in res.by_headway:
+
+        pat = scen.service_plan.patterns[0]
+        st_map = scen.infrastructure.station_map()
+        min_tb_end = st_map[pat.stops[-1]].min_turnback or Fraction(3)
+        min_tb_start = st_map[pat.stops[0]].min_turnback or Fraction(3)
+        ext_base_h = {l.id: l.baseline_headway for l in scen.infrastructure.external_lines}
+        ext_base_phi = {l.id: l.baseline_phase for l in scen.infrastructure.external_lines}
+
+        # Start with unconstrained optimal per headway, AND directly search locked phase/layover grid (C03!)
+        p2_solutions: List[Any] = list(res.by_headway)
+        ps = scen.service_plan.periodic_structure
+        h_cands = list(ps.cycle_candidates) if (ps and ps.cycle_candidates) else [Fraction(8), Fraction(10), Fraction(12), Fraction(15)]
+        if working_draft.get("mainHeadway") is not None:
+            wh = parse_time(working_draft["mainHeadway"])
+            if wh not in h_cands:
+                h_cands.append(wh)
+        if h_lock.mode == "pinned" and h_lock.value is not None:
+            h_cands = [parse_time(h_lock.value)]
+        else:
+            h_cands = [h for h in h_cands if h_lock.matches_number(float(h))]
+
+        # Enumerate grid when phase/layover lock is active OR to include working draft / nearby feasible points
+        if ph_lock.mode != "free" or lay_lock.mode != "free" or h_lock.mode != "free":
+            base_supps_list: List[Dict[str, Fraction]] = [{}]
+            w_supps = {k: parse_time(v) for k, v in (working_draft.get("runSupplements") or {}).items() if float(parse_time(v)) > 0}
+            if w_supps:
+                base_supps_list.append(w_supps)
+            for s_val in (Fraction(1, 2), Fraction(1)):
+                base_supps_list.append({"S3-S4": s_val, "S4-S3": s_val})
+
+            for h in h_cands:
+                if ph_lock.mode == "pinned" and ph_lock.value is not None:
+                    ph_cands = [parse_time(ph_lock.value) % h]
+                else:
+                    ph_cands = [Fraction(k, 2) for k in range(int(h * 2)) if ph_lock.matches_number(k / 2.0)]
+                if lay_lock.mode == "pinned" and lay_lock.value is not None:
+                    lay_cands = [parse_time(lay_lock.value)]
+                else:
+                    lay_max = min_tb_end + min(h, Fraction(12))
+                    lay_cands = []
+                    lv = min_tb_end
+                    while lv <= lay_max:
+                        if lay_lock.matches_number(float(lv)):
+                            lay_cands.append(lv)
+                        lv += Fraction(1)
+                for phi in ph_cands:
+                    for lay in lay_cands:
+                        for supps in base_supps_list:
+                            sol = evaluate_p2_solution(
+                                scen,
+                                main_headway=h,
+                                main_phase=phi,
+                                external_headways=ext_base_h,
+                                external_phases=ext_base_phi,
+                                layover_end=lay,
+                                layover_start=min_tb_start,
+                                run_supplements=supps,
+                            )
+                            if sol.feasible:
+                                p2_solutions.append(sol)
+
+        seen_p2: set[Tuple[Any, ...]] = set()
+        for s in p2_solutions:
+            if not s.feasible:
+                continue
             if not h_lock.matches_number(float(s.main_headway)):
                 continue
             if not ph_lock.matches_number(float(s.main_phase)):
                 continue
             if not lay_lock.matches_number(float(s.layover_end)):
                 continue
+            sig = (s.main_headway, s.main_phase, s.layover_end, tuple(sorted(s.run_supplements.items())))
+            if sig in seen_p2:
+                continue
+            seen_p2.add(sig)
             obj_val = float(s.total_objective)
+            tot_w = max(1.0, sum(float(x.weight) for x in s.flow_breakdown))
             groups = [
-                {"name": f"{f.hub} {f.from_line}{f.from_dir}→{f.to_line}{f.to_dir}", "share": round(float(f.weight) / max(1.0, sum(float(x.weight) for x in s.flow_breakdown)), 4), "mean_generalized": round(float(f.mean_wait), 3)}
+                {
+                    "name": f"{f.hub} {f.from_line}{f.from_dir}→{f.to_line}{f.to_dir}",
+                    "share": round(float(f.weight) / tot_w, 4),
+                    "mean_generalized": round(float(f.mean_wait), 3),
+                }
                 for f in s.flow_breakdown
             ]
             worst_w = max((float(f.max_wait) for f in s.flow_breakdown), default=0.0)
@@ -791,9 +865,9 @@ def _collect_generic_candidates(
             supp_mask = ",".join(sorted(k for k, v in s.run_supplements.items() if float(v) > 0)) or "none"
             out.append(
                 {
-                    "diversity_key": f"P2|h={float(s.main_headway):g}|N={s.fleet_main}|{s.regime_label}|s={supp_mask}",
+                    "diversity_key": f"P2|h={float(s.main_headway):g}|ph={float(s.main_phase):g}|N={s.fleet_main}|{s.regime_label}|s={supp_mask}",
                     "regime_label": s.regime_label,
-                    "label": f"h={float(s.main_headway):g}m · {s.fleet_main}列 · {s.regime_label}",
+                    "label": f"h={float(s.main_headway):g}m · φ={float(s.main_phase):g}m · {s.fleet_main}列",
                     "score": sc,
                     "primary_value": round(obj_val, 3),
                     "lower_is_better": True,
@@ -804,7 +878,19 @@ def _collect_generic_candidates(
                         "layoverEnd": float(s.layover_end),
                         "runSupplements": {k: float(v) for k, v in s.run_supplements.items()},
                     },
-                    "metrics": {"objective_score": sc, "primary_value": round(obj_val, 3), "mean_generalized": round(obj_val, 3), "fleet_active": s.fleet_main, "cv_fwd": 0.0, "cv_bwd": 0.0, "worst_group_wait": round(worst_w, 3)},
+                    "metrics": {
+                        "objective_score": sc,
+                        "primary_value": round(obj_val, 3),
+                        "mean_generalized": round(obj_val, 3),
+                        "fleet_active": s.fleet_main,
+                        "max_tph": round(60.0 / max(1.0, float(s.main_headway)), 2),
+                        "cv_fwd": 0.0,
+                        "cv_bwd": 0.0,
+                        "worst_group_wait": round(worst_w, 3),
+                        "transfer_cost": round(float(s.total_objective - s.entry_wait_cost - s.through_ride_penalty), 2),
+                        "entry_cost": round(float(s.entry_wait_cost), 2),
+                        "supplement_cost": round(float(s.through_ride_penalty), 2),
+                    },
                     "groups": groups,
                 }
             )
@@ -813,6 +899,23 @@ def _collect_generic_candidates(
         c_lock = locks.get("cycle_period", VariableLockSpec())
         pt_lock = locks.get("pattern_trips", VariableLockSpec())
         max_tph = working_draft.get("maxTphLimit")
+        # C04: Consume P4 slot_* locks against trunk_interleaving
+        p4_slot_pins: Dict[int, str] = {}
+        role_alias = {
+            "B1": "branch_primary",
+            "B2": "branch_secondary",
+            "C": "trunk_core_short",
+            "J": "junction_turnback",
+            "Sh": "branch_shuttle",
+        }
+        for lk, lv in locks.items():
+            if lk.startswith("slot_") and lv.mode == "pinned" and lv.value is not None:
+                try:
+                    idx = int(lk.split("_", 1)[1])
+                    raw_val = str(lv.value)
+                    p4_slot_pins[idx] = role_alias.get(raw_val, raw_val)
+                except ValueError:
+                    pass
         for s in res.all_candidates:
             if not s.feasible:
                 continue
@@ -821,6 +924,8 @@ def _collect_generic_candidates(
             if pt_lock.mode == "pinned" and isinstance(pt_lock.value, Mapping):
                 if any(int(s.pattern_trips.get(k, 0)) != int(v) for k, v in pt_lock.value.items()):
                     continue
+            if any(i >= len(s.trunk_interleaving) or s.trunk_interleaving[i] != val for i, val in p4_slot_pins.items()):
+                continue
             if max_tph is not None and float(s.trunk_core_tph) > float(max_tph) + 1e-6:
                 continue
             groups = [
@@ -931,6 +1036,17 @@ def _collect_generic_candidates(
         kl_lock = locks.get("k_local", VariableLockSpec())
         es_lock = locks.get("express_stops", VariableLockSpec())
         max_tph = working_draft.get("maxTphLimit")
+        # C04: Consume P7 slot_* locks against cyclic ordered departure sequence
+        p7_slot_pins: Dict[int, str] = {}
+        p7_alias = {"E": "express", "L": "local", "快": "express", "慢": "local"}
+        for lk, lv in locks.items():
+            if lk.startswith("slot_") and lv.mode == "pinned" and lv.value is not None:
+                try:
+                    idx = int(lk.split("_", 1)[1])
+                    raw_val = str(lv.value)
+                    p7_slot_pins[idx] = p7_alias.get(raw_val, raw_val)
+                except ValueError:
+                    pass
         for s in res.all_candidates:
             if not s.feasible:
                 continue
@@ -940,6 +1056,16 @@ def _collect_generic_candidates(
                 continue
             if es_lock.mode == "pinned" and isinstance(es_lock.value, (list, tuple)):
                 if tuple(s.express_stops) != tuple(es_lock.value):
+                    continue
+            if p7_slot_pins:
+                T_s = float(s.cycle_period)
+                ordered_ev = sorted(
+                    [(float(d) % T_s, "local") for d in s.local_departures]
+                    + [((float(s.express_offset) + i * T_s / max(1, s.k_express)) % T_s, "express") for i in range(s.k_express)],
+                    key=lambda x: (x[0], 0 if x[1] == "express" else 1),
+                )
+                ordered_cls = [c for _, c in ordered_ev]
+                if any(i >= len(ordered_cls) or ordered_cls[i] != val for i, val in p7_slot_pins.items()):
                     continue
             tph = float(60 * (s.k_express + s.k_local) / s.cycle_period)
             if max_tph is not None and tph > float(max_tph) + 1e-6:
@@ -1073,6 +1199,8 @@ def solve_v2(
     profile = ObjectiveProfile.from_raw(request.get("objective_profile"))
     source_variant_id = str(request.get("source_variant_id") or "var_active")
     source_revision = int(request.get("source_revision") or 0)
+    source_scenario_id = str(raw_scen.get("meta", {}).get("id") or "")
+    source_workspace_id = str(request.get("source_workspace_id") or "")
 
     if progress_cb:
         progress_cb(1, 4, "校验约束锁与目标配置档…", None)
@@ -1105,6 +1233,8 @@ def solve_v2(
             "status": "infeasible_proven",
             "solve_mode": solve_mode,
             "scope": scope,
+            "source_workspace_id": source_workspace_id,
+            "source_scenario_id": source_scenario_id,
             "source_variant_id": source_variant_id,
             "source_revision": source_revision,
             "locks_applied": {k: v.to_dict() for k, v in eff_locks.items()},
@@ -1167,6 +1297,8 @@ def solve_v2(
         "status": "optimal",
         "solve_mode": solve_mode,
         "scope": scope,
+        "source_workspace_id": source_workspace_id,
+        "source_scenario_id": source_scenario_id,
         "source_variant_id": source_variant_id,
         "source_revision": source_revision,
         "locks_applied": {k: v.to_dict() for k, v in eff_locks.items()},
@@ -1237,14 +1369,52 @@ def run_eval_v2(
         metrics = {"primary_value": round(mw, 4), "mean_generalized": round(mw, 4), "fleet_active": res.fleet_used, "cv_fwd": 0.0, "cv_bwd": 0.0, "worst_group_wait": round(mw, 3)}
         groups = [{"name": "全线乘客", "share": 1.0, "mean_generalized": round(mw, 4)}]
     elif pt == "P2":
+        pat = scen.service_plan.patterns[0]
+        st_map = scen.infrastructure.station_map()
+        min_tb_start = st_map[pat.stops[0]].min_turnback or Fraction(3)
+        ext_base_h = {l.id: l.baseline_headway for l in scen.infrastructure.external_lines}
+        ext_base_phi = {l.id: l.baseline_phase for l in scen.infrastructure.external_lines}
         h = parse_time(draft.get("mainHeadway", 10))
         phi = parse_time(draft.get("mainPhase", 0))
         lay = parse_time(draft.get("layoverEnd", 4))
         supps = {k: parse_time(v) for k, v in (draft.get("runSupplements") or {}).items()}
-        res = evaluate_p2_solution(scen, main_headway=h, main_phase=phi, layover_end=lay, run_supplements=supps)
+        res = evaluate_p2_solution(
+            scen,
+            main_headway=h,
+            main_phase=phi,
+            external_headways=ext_base_h,
+            external_phases=ext_base_phi,
+            layover_end=lay,
+            layover_start=min_tb_start,
+            run_supplements=supps,
+        )
         feasible = res.feasible
-        metrics = {"primary_value": round(float(res.total_objective), 3), "mean_generalized": round(float(res.total_objective), 3), "fleet_active": res.fleet_main, "cv_fwd": 0.0, "cv_bwd": 0.0}
-        groups = [{"name": f"{f.hub} {f.from_line}{f.from_dir}→{f.to_line}{f.to_dir}", "share": 0.25, "mean_generalized": round(float(f.mean_wait), 3)} for f in res.flow_breakdown]
+        if not feasible:
+            if scen.service_plan.fleet.max_trains is not None and res.fleet_main > scen.service_plan.fleet.max_trains:
+                violations.append(f"需要车底 {res.fleet_main} 列，超过上限 {scen.service_plan.fleet.max_trains} 列")
+            else:
+                violations.append("当前相位、折返或附加时分组合违反 P2 物理约束")
+        tot_w = max(1.0, sum(float(x.weight) for x in res.flow_breakdown))
+        transfer_cost = float(res.total_objective - res.entry_wait_cost - res.through_ride_penalty)
+        metrics = {
+            "primary_value": round(float(res.total_objective), 3),
+            "mean_generalized": round(float(res.total_objective), 3),
+            "fleet_active": res.fleet_main,
+            "max_tph": round(60.0 / max(1.0, float(h)), 2),
+            "cv_fwd": 0.0,
+            "cv_bwd": 0.0,
+            "transfer_cost": round(transfer_cost, 2),
+            "entry_cost": round(float(res.entry_wait_cost), 2),
+            "supplement_cost": round(float(res.through_ride_penalty), 2),
+        }
+        groups = [
+            {
+                "name": f"{f.hub} {f.from_line}{f.from_dir}→{f.to_line}{f.to_dir}",
+                "share": round(float(f.weight) / tot_w, 4),
+                "mean_generalized": round(float(f.mean_wait), 3),
+            }
+            for f in res.flow_breakdown
+        ]
     elif pt == "P3":
         full_pat = next(p for p in scen.service_plan.patterns if p.service_class == "full")
         short_pats = [p for p in scen.service_plan.patterns if p.service_class == "short_turn"]
@@ -1265,13 +1435,104 @@ def run_eval_v2(
             short_phase_shift=parse_time(draft.get("p3CoreShift", 0)),
         )
         feasible = res.feasible
+        if not feasible and scen.service_plan.fleet.max_trains is not None and res.fleet.active_fleet > scen.service_plan.fleet.max_trains:
+            violations.append(f"需要车底 {res.fleet.active_fleet} 列，超过上限 {scen.service_plan.fleet.max_trains} 列")
         groups = [{"name": g.group_name, "share": round(g.demand_share, 4), "mean_generalized": round(float(g.mean_generalized), 4), "p90_wait": round(float(g.p90_wait), 3)} for g in res.groups]
         metrics = {
             "primary_value": round(float(res.mean_generalized), 4),
             "mean_generalized": round(float(res.mean_generalized), 4),
             "fleet_active": res.fleet.active_fleet,
+            "max_tph": round(float(res.overlap_tph), 2),
             "cv_fwd": round(res.overlap_cv_fwd, 4),
             "cv_bwd": round(res.overlap_cv_bwd, 4),
+            "worst_group_wait": max((g["p90_wait"] for g in groups), default=0.0),
+        }
+    elif pt == "P4":
+        # C02: Exact P4 evaluation instead of hardcoded placeholder!
+        topo = parse_y_topology(scen)
+        patterns_by_role = legal_y_patterns(topo)
+        cyc = parse_time(draft.get("cyclePeriod", 20))
+        raw_trips = draft.get("p4PatternTrips") or {}
+        pid_to_role = {p.id: r for r, p in patterns_by_role.items()}
+        for p in scen.service_plan.patterns:
+            if p.service_class in patterns_by_role:
+                pid_to_role[p.id] = p.service_class
+        role_counts: Dict[str, int] = {}
+        for k, v in raw_trips.items():
+            cnt = int(v or 0)
+            if cnt > 0:
+                role = pid_to_role.get(str(k), str(k))
+                if role in patterns_by_role:
+                    role_counts[role] = cnt
+        if not role_counts:
+            role_counts = {"branch_primary": 1, "branch_secondary": 1}
+
+        raw_deps = draft.get("p4PatternDepartures") or {}
+        trunk_roles = [r for r in ("branch_primary", "branch_secondary", "trunk_core_short", "junction_turnback") if role_counts.get(r, 0) > 0]
+        trunk_events: List[Tuple[Fraction, str]] = []
+        used_explicit_deps = False
+        for r in trunk_roles:
+            pid = patterns_by_role[r].id
+            dlist = raw_deps.get(pid) or raw_deps.get(r)
+            if isinstance(dlist, list) and len(dlist) == role_counts[r]:
+                used_explicit_deps = True
+                for dv in dlist:
+                    trunk_events.append((parse_time(dv) % cyc, r))
+            else:
+                step = cyc / role_counts[r]
+                for i in range(role_counts[r]):
+                    trunk_events.append(((i * step) % cyc, r))
+        if used_explicit_deps:
+            trunk_events.sort(key=lambda x: x[0])
+            trunk_interleaving = [r for _, r in trunk_events]
+            trunk_departures = [t for t, _ in trunk_events]
+        else:
+            trunk_interleaving = list(_spread_interleaving(role_counts, trunk_roles))
+            m_tr = max(1, len(trunk_interleaving))
+            trunk_departures = [i * cyc / m_tr for i in range(len(trunk_interleaving))]
+
+        sh_phase = Fraction(0)
+        if role_counts.get("branch_shuttle", 0) > 0:
+            sh_pid = patterns_by_role["branch_shuttle"].id
+            sh_d = raw_deps.get(sh_pid) or raw_deps.get("branch_shuttle")
+            if isinstance(sh_d, list) and sh_d:
+                sh_phase = parse_time(sh_d[0]) % cyc
+
+        raw_lays = draft.get("p4BranchLayovers") or {}
+        branch_lays = {pid_to_role.get(str(k), str(k)): parse_time(v) for k, v in raw_lays.items()}
+
+        res = evaluate_p4_plan(
+            scen,
+            topo,
+            patterns_by_role,
+            cycle_period=cyc,
+            role_counts=role_counts,
+            trunk_interleaving=trunk_interleaving,
+            trunk_departures=trunk_departures,
+            shuttle_phase=sh_phase,
+            branch_layovers=branch_lays,
+        )
+        feasible = res.feasible
+        max_tph = draft.get("maxTphLimit")
+        if max_tph is not None and float(res.trunk_core_tph) > float(max_tph) + 1e-6:
+            feasible = False
+            violations.append(f"干线最高频率 {float(res.trunk_core_tph):.1f} 列/h 超过上限 {float(max_tph):g} 列/h")
+        if scen.service_plan.fleet.max_trains is not None and res.fleet.active_fleet > scen.service_plan.fleet.max_trains:
+            feasible = False
+            violations.append(f"需要车底 {res.fleet.active_fleet} 列，超过上限 {scen.service_plan.fleet.max_trains} 列")
+        if not feasible and not violations:
+            violations.append("当前 Y 形线交路配比、相位或安全间隔违反运行约束")
+        groups = [
+            {"name": g.group_name, "share": round(g.demand_share, 4), "mean_generalized": round(float(g.mean_generalized), 4), "p90_wait": round(float(g.p90_wait), 3)}
+            for g in res.groups
+        ]
+        metrics = {
+            "primary_value": round(float(res.mean_generalized), 4),
+            "mean_generalized": round(float(res.mean_generalized), 4),
+            "fleet_active": res.fleet.active_fleet,
+            "max_tph": round(float(res.trunk_core_tph), 2),
+            "cv_fwd": round(res.trunk_core_cv_fwd, 4),
+            "cv_bwd": 0.0,
             "worst_group_wait": max((g["p90_wait"] for g in groups), default=0.0),
         }
     elif pt == "P5":
@@ -1287,21 +1548,103 @@ def run_eval_v2(
             curfew_override=curfew,
         )
         feasible = res.feasible
-        metrics = {"primary_value": round(float(res.net_score), 2), "mean_generalized": round(float(res.net_score), 2), "fleet_active": 2, "cv_fwd": 0.0, "cv_bwd": 0.0}
+        if not feasible:
+            violations.append(f"末班车终到时刻超过维修天窗截止 +{float(curfew):g}m")
+        metrics = {"primary_value": round(float(res.net_score), 2), "mean_generalized": round(float(res.net_score), 2), "fleet_active": 2, "max_tph": 4.0, "cv_fwd": 0.0, "cv_bwd": 0.0}
         groups = [{"name": f"{f.hub} {f.from_line}{f.from_dir}→{f.to_line}{f.to_dir}", "share": round(float(f.weight) / max(1.0, float(res.total_weight)), 4), "mean_generalized": 0.0 if f.connected else 30.0} for f in res.flow_results]
     elif pt == "P6":
         res = evaluate_p6_policy(scen, phase=parse_time(draft.get("plannedPhase", 2)), hold_cap=parse_time(draft.get("holdCap", 2)))
-        metrics = {"primary_value": round(float(res.expected_total_cost), 4), "mean_generalized": round(float(res.expected_total_cost), 4), "fleet_active": 1, "cv_fwd": 0.0, "cv_bwd": 0.0}
+        tot_cost = max(1e-6, float(res.expected_total_cost))
+        tr_c = float(res.expected_transfer_cost)
+        ob_c = float(res.expected_onboard_cost)
+        ds_c = float(res.expected_downstream_cost)
+        metrics = {
+            "primary_value": round(float(res.expected_total_cost), 4),
+            "mean_generalized": round(float(res.expected_total_cost), 4),
+            "fleet_active": 1,
+            "max_tph": round(60.0 / max(1.0, float(parse_time(scen.timetable.perturbation.get("headway", 10)))), 2),
+            "cv_fwd": 0.0,
+            "cv_bwd": 0.0,
+            "catch_probability": round(float(res.catch_probability), 4),
+            "transfer_cost": round(tr_c, 2),
+            "onboard_cost": round(ob_c, 2),
+            "downstream_cost": round(ds_c, 2),
+        }
         groups = [
-            {"name": "换乘候车成本", "share": 0.5, "mean_generalized": round(float(res.expected_transfer_cost), 2)},
-            {"name": "车上与下游延误", "share": 0.5, "mean_generalized": round(float(res.expected_onboard_cost + res.expected_downstream_cost), 2)},
+            {"name": "换乘候车代价", "share": round(tr_c / tot_cost, 4), "mean_generalized": round(tr_c, 2)},
+            {"name": "车上乘客延误代价", "share": round(ob_c / tot_cost, 4), "mean_generalized": round(ob_c, 2)},
+            {"name": "下游折返传导代价", "share": round(ds_c / tot_cost, 4), "mean_generalized": round(ds_c, 2)},
         ]
+    elif pt == "P7":
+        # C02: Exact P7 evaluation instead of hardcoded placeholder!
+        loc_pat = next(p for p in scen.service_plan.patterns if p.service_class == "local")
+        exp_pat = next((p for p in scen.service_plan.patterns if p.service_class == "express"), None)
+        full_stops = tuple(loc_pat.stops)
+        exp_stops_raw = draft.get("expressStops")
+        exp_stops = tuple(exp_stops_raw) if isinstance(exp_stops_raw, list) and exp_stops_raw else (tuple(exp_pat.stops) if exp_pat else full_stops)
+        cyc = parse_time(draft.get("cyclePeriod", 20))
+        kl = max(0, int(draft.get("kLocal", 2)))
+        ke = max(0, int(draft.get("kExpress", 1)))
+        exp_off = parse_time(draft.get("expressOffset", 0))
+        ov_dwell = {str(k): parse_time(v) for k, v in (draft.get("overtakeDwell") or {}).items()}
+        loc_deps_raw = draft.get("localDepartures")
+        loc_deps = [parse_time(d) for d in loc_deps_raw] if isinstance(loc_deps_raw, list) and len(loc_deps_raw) == kl else None
+        bi = bool(draft.get("p7Bidirectional", False))
+        exp_tb_ex = parse_time(draft.get("p7ExpTurnbackExtra", 0))
+        loc_tb_ex = parse_time(draft.get("p7LocTurnbackExtra", 0))
+        res = evaluate_p7_plan(
+            scen,
+            full_stops=full_stops,
+            express_stops=exp_stops,
+            cycle_period=cyc,
+            k_express=ke,
+            k_local=kl,
+            express_offset=exp_off,
+            local_extra_dwell=ov_dwell,
+            local_departures=loc_deps,
+            bidirectional=bi,
+            exp_turnback_extra=exp_tb_ex,
+            loc_turnback_extra=loc_tb_ex,
+        )
+        feasible = res.feasible
+        tph = float(60 * (ke + kl) / cyc) if cyc > 0 else 0.0
+        max_tph = draft.get("maxTphLimit")
+        if max_tph is not None and tph > float(max_tph) + 1e-6:
+            feasible = False
+            violations.append(f"总开行频率 {tph:.1f} 列/h 超过上限 {float(max_tph):g} 列/h")
+        if scen.service_plan.fleet.max_trains is not None and res.fleet.active_fleet > scen.service_plan.fleet.max_trains:
+            feasible = False
+            violations.append(f"需要车底 {res.fleet.active_fleet} 列，超过上限 {scen.service_plan.fleet.max_trains} 列")
+        if res.violations:
+            violations.extend(list(res.violations))
+        if not feasible and not violations:
+            violations.append("当前快慢车组合违反追踪间隔、越行待避或小站最大间隔约束")
+        groups = [
+            {"name": g.group_name, "share": round(g.demand_share, 4), "mean_generalized": round(float(g.mean_generalized), 4)}
+            for g in res.groups
+        ]
+        metrics = {
+            "primary_value": round(float(res.mean_generalized), 4),
+            "mean_generalized": round(float(res.mean_generalized), 4),
+            "fleet_active": res.fleet.active_fleet,
+            "max_tph": round(tph, 2),
+            "cv_fwd": 0.0,
+            "cv_bwd": 0.0,
+            "worst_group_wait": round(float(res.max_local_gap), 2),
+        }
     else:
-        # P4 / P7 summary fallback
-        metrics = {"primary_value": 0.0, "mean_generalized": 0.0, "fleet_active": 0, "cv_fwd": 0.0, "cv_bwd": 0.0}
+        return {
+            "problem_type": pt,
+            "evaluated": False,
+            "feasible": False,
+            "violations": [f"未实现场景类型 {pt} 的后台评价"],
+            "metrics": {},
+            "groups": [],
+        }
 
     return {
         "problem_type": pt,
+        "evaluated": True,
         "feasible": feasible,
         "violations": violations,
         "metrics": metrics,
