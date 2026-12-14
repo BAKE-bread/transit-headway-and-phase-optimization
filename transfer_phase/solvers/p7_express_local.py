@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..eval.corridor_headways import ServiceOption, evaluate_headway_stats, evaluate_od_with_choice
 from ..eval.physics import FleetSummary, compute_pattern_kinematics, compute_periodic_fleet
@@ -571,7 +571,13 @@ def evaluate_p7_plan(
     )
 
 
-def optimize_p7(scenario: OperatingScenario, *, bidirectional: bool = False) -> P7OptimizationResult:
+def optimize_p7(
+    scenario: OperatingScenario,
+    *,
+    bidirectional: bool = False,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> P7OptimizationResult:
     """Optimize express stopping set, express/local ratio, offset, and overtaking dwell."""
     infra = scenario.infrastructure
     st_map = infra.station_map()
@@ -606,10 +612,16 @@ def optimize_p7(scenario: OperatingScenario, *, bidirectional: bool = False) -> 
     )
 
     candidates: List[P7Solution] = []
+    total_combos = sum(len(stop_sets) * (2 if c >= 60 else 4) for c in cycles)
+    done_combos = 0
     for cycle in cycles:
+        if cancel_check and cancel_check():
+            break
         # 1. All-local options
         kl_range = (6, 8, 9, 10) if cycle >= 60 else (1, 2, 3, 4)
         for kl in kl_range:
+            if cancel_check and cancel_check():
+                break
             sol = evaluate_p7_plan(
                 scenario,
                 full_stops=full_stops,
@@ -627,6 +639,15 @@ def optimize_p7(scenario: OperatingScenario, *, bidirectional: bool = False) -> 
         ratios = ((4, 4), (4, 6)) if cycle >= 60 else ((1, 1), (1, 2), (2, 2), (1, 3))
         for exp_stops in stop_sets:
             for ke, kl in ratios:
+                if cancel_check and cancel_check():
+                    break
+                done_combos += 1
+                if progress_cb:
+                    progress_cb(
+                        done_combos,
+                        max(1, total_combos),
+                        f"搜索 P7 周期 T={float(cycle):g}m · {ke}快{kl}慢 ({done_combos}/{max(1, total_combos)})…",
+                    )
                 step = Fraction(1) if cycle >= 60 else Fraction(1, 2)
                 period_sym = cycle / ke
                 # Overtaking dwell candidates (0 = no overtake; 4/5/6 = clean >= 2+0.5+2=4.5m total dwell)

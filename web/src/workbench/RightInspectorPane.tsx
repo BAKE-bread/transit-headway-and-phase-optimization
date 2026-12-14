@@ -76,20 +76,37 @@ const DIFF_VAR_LABELS: Record<string, string> = {
   localDepartures: "慢车时刻",
   depFwd: "上行末班",
   depBwd: "下行末班",
+  p5Symmetric: "双向对称发车",
+  extraHoldsFwd: "上行枢纽加停",
+  extraHoldsBwd: "下行枢纽加停",
+  departures: "发车时刻表",
   plannedPhase: "计划发车相位",
   holdCap: "等待上限",
   fleetMaxOverride: "最大车底",
+  maxTphLimit: "干线频率上限",
+  maxLocalWait: "小站最大候车",
+  p7Bidirectional: "双向耦合运行",
+  p7ExpTurnbackExtra: "快车折返附加",
+  p7LocTurnbackExtra: "慢车折返附加",
+  expressStops: "快车停站集合",
 };
 
 const DIFF_GROUP_LABELS: Record<string, string> = {
   overlap: "重叠核心段",
   outer: "外围区段",
   trunk_local: "干线核心段",
+  trunk_core: "干线核心段",
+  trunk_outer: "干线外围段",
   branch_primary: "主支线",
+  primary_branch: "主支线",
   branch_secondary: "辅支线",
+  secondary_branch: "辅支线",
   cross_branch: "跨支线",
+  branch_to_branch: "跨支线换乘",
   express_od: "大站直达",
+  express_served: "快车直达",
   local_od: "站站停",
+  local_only: "站站停小站",
   mixed_od: "越行混乘",
 };
 
@@ -209,7 +226,23 @@ export const RightInspectorPane: React.FC<Props> = ({
   const [openObjBox, setOpenObjBox] = useState(false);
   const [openBehBox, setOpenBehBox] = useState(false);
   const [adoptMsg, setAdoptMsg] = useState<{ text: string; isErr?: boolean } | null>(null);
+  const [liveElapsedSec, setLiveElapsedSec] = useState<number>(0);
+  const taskStartRef = useRef<number>(0);
   const paretoChartRef = useRef<HTMLDivElement | null>(null);
+
+  // Smooth live elapsed-seconds ticker while any background solve task is active (never frozen at 0.0s!)
+  useEffect(() => {
+    if (!activeTask) {
+      setLiveElapsedSec(0);
+      return;
+    }
+    taskStartRef.current = Date.now() - activeTask.elapsedMs;
+    setLiveElapsedSec(activeTask.elapsedMs / 1000);
+    const id = window.setInterval(() => {
+      setLiveElapsedSec(Math.max(0, (Date.now() - taskStartRef.current) / 1000));
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [activeTask?.taskId]);
 
   const lockItems = LOCK_ITEMS_BY_PT[pt] ?? [];
 
@@ -361,15 +394,18 @@ export const RightInspectorPane: React.FC<Props> = ({
         ))}
       </div>
 
-      {/* Persistent 5-layer semantic lock badges (uniform Lucide icons, zero emoji mismatch!) */}
-      <div className="flex items-center justify-between gap-1 border-b border-[#e5ece8] bg-[#fafcfb] px-2.5 py-1.5">
+      {/* Persistent 5-layer semantic lock badges (uniform Lucide icons, clear cursor affordance) */}
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[#e5ece8] bg-[#fafcfb] px-2.5 py-1.5 leading-normal">
+        <span className="text-[10px] font-semibold text-[#64748b]" title="点击任意维度标签进入「约束锁」设置自由/锁定状态">
+          自由度:
+        </span>
         {layerStatus.map((ls) => (
           <button
             key={ls.layer}
             type="button"
             onClick={() => onTabChange("locks")}
-            title={`${ls.layer}：${ls.state === "pinned" ? "已锁定" : ls.state === "bounded" ? "范围约束" : "自由优化"}`}
-            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+            title={`${ls.layer}：${ls.state === "pinned" ? "已锁定" : ls.state === "bounded" ? "范围约束" : "自由优化"}（点击配置约束锁）`}
+            className={`inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-semibold leading-normal transition hover:opacity-85 ${
               ls.state === "pinned"
                 ? "border border-[#172822] bg-[#e5ece8] text-[#172822]"
                 : ls.state === "bounded"
@@ -803,12 +839,14 @@ export const RightInspectorPane: React.FC<Props> = ({
               </div>
               {activeTask && (
                 <div className="space-y-1 pt-1">
-                  <div className="flex justify-between text-[10.5px] text-[#1d5e8a]">
-                    <span className="truncate">{activeTask.message}</span>
-                    <span className="font-mono">{(activeTask.elapsedMs / 1000).toFixed(1)}s</span>
+                  <div className="flex justify-between gap-2 text-[10.5px] text-[#1d5e8a]">
+                    <span className="truncate" title={activeTask.message}>{activeTask.message}</span>
+                    <span className="shrink-0 font-mono tabular-nums">
+                      {Math.max(liveElapsedSec, activeTask.elapsedMs / 1000).toFixed(1)}s
+                    </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#dbe9f3]">
-                    <div className="h-full bg-[#1d5e8a]" style={{ width: `${Math.min(100, activeTask.pct)}%` }} />
+                    <div className="h-full bg-[#1d5e8a] transition-all" style={{ width: `${Math.min(100, activeTask.pct)}%` }} />
                   </div>
                 </div>
               )}
@@ -817,7 +855,7 @@ export const RightInspectorPane: React.FC<Props> = ({
             {(taskError || adoptMsg || lastSolveNotice) && (
               <div
                 role={taskError || adoptMsg?.isErr ? "alert" : "status"}
-                className={`rounded border px-2 py-1.5 text-[11px] ${
+                className={`break-words rounded border px-2.5 py-2 text-xs leading-relaxed ${
                   taskError || adoptMsg?.isErr
                     ? "border-red-300 bg-red-50 text-red-900"
                     : "border-[#cce2d6] bg-[#f2f9f5] text-[#124f40]"
@@ -1012,7 +1050,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                                     仅采纳时刻不可用：{timingCompat.reason}
                                   </div>
                                 )}
-                                <div className="grid grid-cols-3 gap-1 pt-1">
+                                <div className="flex flex-wrap gap-1 pt-1">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1023,13 +1061,13 @@ export const RightInspectorPane: React.FC<Props> = ({
                                         setAdoptMsg(r.warning ? { text: r.warning } : null);
                                       }
                                     }}
-                                    className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
+                                    className={`inline-flex min-w-[78px] flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-semibold leading-normal ${
                                       crosses
                                         ? "border border-[#ccd8d1] bg-white text-[#172822] hover:bg-[#f4f6f4]"
                                         : "bg-[#124f40] text-white hover:bg-[#0d3c30]"
                                     }`}
                                   >
-                                    <Check className="h-3 w-3" /> 采纳全部
+                                    <Check className="h-3 w-3 shrink-0" /> 采纳全部
                                   </button>
                                   <button
                                     type="button"
@@ -1039,7 +1077,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                                       const r = onAdoptTiming(cand.candidate_id);
                                       setAdoptMsg(r.ok ? null : { text: r.error ?? "不兼容", isErr: true });
                                     }}
-                                    className="rounded border border-[#ccd8d1] bg-white py-1 text-[10.5px] font-semibold text-[#172822] hover:bg-[#f4f6f4] disabled:cursor-not-allowed disabled:opacity-45"
+                                    className="min-w-[76px] flex-1 whitespace-nowrap rounded border border-[#ccd8d1] bg-white px-1.5 py-1 text-[11px] font-semibold leading-normal text-[#172822] hover:bg-[#f4f6f4] disabled:cursor-not-allowed disabled:opacity-45"
                                   >
                                     仅采纳时刻
                                   </button>
@@ -1049,13 +1087,13 @@ export const RightInspectorPane: React.FC<Props> = ({
                                       onSaveAsVariant(cand.candidate_id);
                                       setAdoptMsg(null);
                                     }}
-                                    className={`inline-flex items-center justify-center gap-0.5 rounded py-1 text-[10.5px] font-semibold ${
+                                    className={`inline-flex min-w-[78px] flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-semibold leading-normal ${
                                       crosses
                                         ? "bg-[#1d5e8a] text-white hover:bg-[#16496b]"
                                         : "border border-[#1d5e8a] bg-[#eef5fa] text-[#1d5e8a] hover:bg-[#dfedf7]"
                                     }`}
                                   >
-                                    <GitBranch className="h-3 w-3" /> 另存变体
+                                    <GitBranch className="h-3 w-3 shrink-0" /> 另存变体
                                   </button>
                                 </div>
                               </>

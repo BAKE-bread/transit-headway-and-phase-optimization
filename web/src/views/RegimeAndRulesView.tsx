@@ -229,7 +229,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({
     }
     chart.setOption({
       animation: false,
-      grid: { left: 60, right: 16, top: 34, bottom: 76 },
+      grid: { left: 60, right: 16, top: 30, bottom: 44 },
       tooltip: {
         formatter: (p: any) => {
           const [xi, yi, ri] = p.value;
@@ -252,13 +252,7 @@ export const RegimeAndRulesView: React.FC<Props> = ({
       },
       visualMap: {
         type: "piecewise",
-        orient: "horizontal",
-        bottom: 2,
-        left: "center",
-        itemWidth: 12,
-        itemHeight: 10,
-        itemGap: 8,
-        textStyle: { fontSize: 10.5 },
+        show: false,
         pieces: regimes.map((rg, i) => ({
           value: i,
           label: REGIME_META[rg]?.label ?? rg,
@@ -469,13 +463,24 @@ export const RegimeAndRulesView: React.FC<Props> = ({
               <p className="mb-2 text-xs text-[#4b6158]">
                 点击色块可将对应策略的代表控制参数套用到当前场景（当前场景客流不变），并高亮下方规则。
               </p>
-              <div ref={regimeRef} className="h-72 w-full" />
+              <div ref={regimeRef} className="h-64 w-full" />
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] leading-normal text-[#2f453c]">
+                {Array.from(new Set(analysis.regime_grid)).map((rg) => (
+                  <span key={rg} className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <span
+                      className="inline-block h-2.5 w-3 shrink-0 rounded-sm"
+                      style={{ backgroundColor: REGIME_META[rg]?.color ?? "#124f40" }}
+                    />
+                    <span>{REGIME_META[rg]?.label ?? rg}</span>
+                  </span>
+                ))}
+              </div>
             </div>
 
             <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
               <h3 className="mb-1 text-sm font-semibold text-[#172822]">主导变量影响力排序</h3>
               <p className="mb-2 text-xs text-[#4b6158]">
-                深色条为单参数独立影响，浅色条为与其他参数叠加后的总影响
+                墨绿条为单参数独立影响，橙棕条为与其他参数叠加后的总影响
               </p>
               <div ref={sobolRef} className="h-72 w-full" />
             </div>

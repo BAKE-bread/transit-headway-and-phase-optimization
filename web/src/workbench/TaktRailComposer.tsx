@@ -511,12 +511,12 @@ export const TaktRailComposer: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dce6e0] bg-[#f8faf9] px-3 py-1.5 leading-normal">
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-            <span className="shrink-0 text-[11px] leading-normal text-[#4b6158]">排班方式</span>
+            <span className="shrink-0 text-xs leading-normal text-[#4b6158]">排班方式</span>
             <select
               aria-label="排班方式"
               value={paradigm}
               onChange={(e) => handleParadigmSwitch(e.target.value as ParadigmId)}
-              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 text-[11px] font-semibold leading-normal text-[#124f40]"
+              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 text-xs font-semibold leading-normal text-[#124f40]"
             >
               {PARADIGMS.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -527,12 +527,12 @@ export const TaktRailComposer: React.FC<Props> = ({
           </label>
 
           <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-            <span className="shrink-0 text-[11px] leading-normal text-[#4b6158]">观测站</span>
+            <span className="shrink-0 text-xs leading-normal text-[#4b6158]">观测站</span>
             <select
               aria-label="观测站"
               value={effAnchor}
               onChange={(e) => setAnchor(e.target.value)}
-              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 font-mono text-[11px] font-semibold leading-normal"
+              className="rounded border border-[#ccd8d1] bg-white px-2 py-1 font-mono text-xs font-semibold leading-normal"
             >
               {commonAnchors.map((st) => (
                 <option key={st} value={st}>
@@ -543,7 +543,7 @@ export const TaktRailComposer: React.FC<Props> = ({
           </label>
 
           {/* 3-way linked T / h0 / TPH */}
-          <div className="flex items-center gap-1 rounded border border-[#dce6e0] bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+          <div className="flex items-center gap-1.5 rounded border border-[#dce6e0] bg-white px-2 py-0.5 font-mono text-xs leading-normal tabular-nums">
             <span className="text-[#4b6158]">T</span>
             <input
               aria-label="节拍周期 T"
@@ -553,9 +553,11 @@ export const TaktRailComposer: React.FC<Props> = ({
               step={0.5}
               value={Number(T.toFixed(2))}
               onChange={(e) => handleCycleChange(Number(e.target.value))}
-              className="w-11 rounded border border-[#e5ece8] px-1 text-right font-semibold text-[#124f40]"
+              className="w-14 rounded border border-[#e5ece8] px-1 py-0.5 text-right font-semibold leading-normal text-[#124f40]"
             />
-            <span className="text-[#4b6158]">m ⇄ h₀</span>
+            <span className="text-[#4b6158]">
+              m ⇄ h<sub className="text-[9px]">0</sub>
+            </span>
             <input
               aria-label="核心平均步长 h0"
               type="number"
@@ -564,7 +566,7 @@ export const TaktRailComposer: React.FC<Props> = ({
               step={0.25}
               value={Number(h0.toFixed(2))}
               onChange={(e) => handleCycleChange(Math.round(Number(e.target.value) * totalSlots * 4) / 4)}
-              className="w-11 rounded border border-[#e5ece8] px-1 text-right font-semibold text-[#1d5e8a]"
+              className="w-14 rounded border border-[#e5ece8] px-1 py-0.5 text-right font-semibold leading-normal text-[#1d5e8a]"
             />
             <span className="text-[#4b6158]">m ⇄</span>
             <span className="font-semibold text-[#172822]">{totalTph.toFixed(1)} 列/h</span>
@@ -686,9 +688,9 @@ export const TaktRailComposer: React.FC<Props> = ({
       )}
 
       {/* Responsive 3-Column Wide Horizontal Body (generous widths so CJK labels never clip!) */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5ece8] overflow-y-auto lg:grid-cols-[226px_minmax(0,1fr)_212px] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#e5ece8] overflow-y-auto lg:grid-cols-[240px_minmax(0,1fr)_226px] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
         {/* Col 1: Active Patterns & Ratios */}
-        <div className="overflow-y-auto p-2 space-y-1.5">
+        <div className="space-y-1 overflow-y-auto p-2 leading-normal">
           <div className="flex items-center justify-between gap-1 text-[11px] font-semibold leading-normal text-[#4b6158]">
             <span className="whitespace-nowrap">交路配比（{slots.length}班/周期）</span>
             {pt === "P3" && draft.p3InterleavingMode === "core_uniform" && (
@@ -746,20 +748,20 @@ export const TaktRailComposer: React.FC<Props> = ({
                     type="button"
                     aria-label={`减少 ${code} 班次`}
                     onClick={() => changeTrips(-1)}
-                    className="h-4 w-4 rounded border border-[#ccd8d1] bg-white text-center text-[10px] leading-none hover:bg-[#f4f6f4]"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#ccd8d1] bg-white text-xs leading-none hover:bg-[#f4f6f4]"
                   >
                     -
                   </button>
-                  <span className="w-3.5 text-center font-mono text-[11px] font-bold">{cnt}</span>
+                  <span className="w-4 text-center font-mono text-xs font-bold">{cnt}</span>
                   <button
                     type="button"
                     aria-label={`增加 ${code} 班次`}
                     onClick={() => changeTrips(1)}
-                    className="h-4 w-4 rounded border border-[#ccd8d1] bg-white text-center text-[10px] leading-none hover:bg-[#f4f6f4]"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#ccd8d1] bg-white text-xs leading-none hover:bg-[#f4f6f4]"
                   >
                     +
                   </button>
-                  <span className="w-8 text-right font-mono text-[10px] text-[#4b6158]">{tph.toFixed(0)}/h</span>
+                  <span className="w-9 text-right font-mono text-[10.5px] text-[#4b6158]">{tph.toFixed(0)}/h</span>
                 </div>
               </div>
             );
@@ -780,18 +782,18 @@ export const TaktRailComposer: React.FC<Props> = ({
                       const nextT = { ...(draft.p4PatternTrips ?? {}), [shuttlePattern.id]: Math.max(0, shuttleTrips - 1) };
                       onUpdateDraft({ p4PatternTrips: nextT });
                     }}
-                    className="h-4 w-4 rounded border border-red-200 bg-white text-[10px]"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded border border-red-200 bg-white text-xs leading-none hover:bg-red-50"
                   >
                     -
                   </button>
-                  <span className="w-3.5 text-center font-mono text-[11px] font-bold">{shuttleTrips}</span>
+                  <span className="w-4 text-center font-mono text-xs font-bold">{shuttleTrips}</span>
                   <button
                     type="button"
                     onClick={() => {
                       const nextT = { ...(draft.p4PatternTrips ?? {}), [shuttlePattern.id]: Math.min(6, shuttleTrips + 1) };
                       onUpdateDraft({ p4PatternTrips: nextT });
                     }}
-                    className="h-4 w-4 rounded border border-red-200 bg-white text-[10px]"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded border border-red-200 bg-white text-xs leading-none hover:bg-red-50"
                   >
                     +
                   </button>
@@ -889,9 +891,16 @@ export const TaktRailComposer: React.FC<Props> = ({
                             <span>{sl.code}</span>
                             {isPinned ? <Lock className="h-2.5 w-2.5" /> : null}
                           </button>
-                          <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[9.5px] text-[#4b6158] tabular-nums">
-                            {fmtMmSs(sl.time)}
-                            {sl.tag && <span className="ml-0.5 font-semibold text-[#b45309]">{sl.tag}</span>}
+                          <div
+                            className="mt-0.5 flex flex-col items-center whitespace-nowrap text-center font-mono text-[9.5px] leading-tight text-[#4b6158] tabular-nums"
+                            title={sl.tag ? `${fmtMmSs(sl.time)} · ${sl.tag}` : fmtMmSs(sl.time)}
+                          >
+                            <span>{fmtMmSs(sl.time)}</span>
+                            {sl.tag && (
+                              <span className="max-w-[68px] truncate font-sans text-[9px] font-semibold text-[#b45309]">
+                                {sl.tag.startsWith("∥") ? "待避" : sl.tag}
+                              </span>
+                            )}
                           </div>
                           <div className="sr-only">间隔 {gap.toFixed(1)}m</div>
                         </div>
@@ -1077,7 +1086,7 @@ export const TaktRailComposer: React.FC<Props> = ({
         </div>
 
         {/* Col 3: Corridor Compliance Lights */}
-        <div className="overflow-y-auto p-2 space-y-1.5">
+        <div className="space-y-1 overflow-y-auto p-2 leading-normal">
           <div className="flex items-center gap-1 text-[11px] font-semibold leading-normal text-[#4b6158]">
             <SlidersHorizontal className="h-3 w-3 shrink-0" />
             <span className="whitespace-nowrap">区段间隔 ({corridorLights.length})</span>

@@ -213,9 +213,20 @@ export const ParametricLabView: React.FC<Props> = ({
       });
     }
 
-    const onResize = () => chart.resize();
+    let rafResize = 0;
+    const onResize = () => {
+      if (rafResize) return;
+      rafResize = requestAnimationFrame(() => {
+        rafResize = 0;
+        chart.resize();
+      });
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    if (chartRef.current) ro?.observe(chartRef.current);
     window.addEventListener("resize", onResize);
     return () => {
+      if (rafResize) cancelAnimationFrame(rafResize);
+      ro?.disconnect();
       window.removeEventListener("resize", onResize);
       chart.dispose();
     };
@@ -479,7 +490,7 @@ export const ParametricLabView: React.FC<Props> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                     <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                      <tr className="h-7 border-b border-[#ccd8d1]">
+                      <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                         <th className="px-2 font-sans">情景名称</th>
                         <th className="px-2 font-sans">实际入算变化</th>
                         <th className="px-2 font-sans">可行</th>
@@ -493,7 +504,7 @@ export const ParametricLabView: React.FC<Props> = ({
                       {labResult.matrix_rows.map((r, i) => {
                         const fullPt = labResult.points[i];
                         return (
-                          <tr key={i} className="h-8 hover:bg-[#fafcfb]">
+                          <tr key={i} className="leading-normal hover:bg-[#fafcfb] [&>td]:py-1.5">
                             <td className="whitespace-nowrap px-2 font-sans font-semibold">{r.case_name}</td>
                             <td className="px-2 font-sans text-[10px] text-[#4b6158]">{fmtParams(r.effective_params ?? r.params)}</td>
                             <td className={`whitespace-nowrap px-2 font-sans ${r.feasible ? "text-[#15803d]" : "text-[#b91c1c]"}`}>
@@ -548,7 +559,7 @@ export const ParametricLabView: React.FC<Props> = ({
               </div>
             ) : (
               <>
-                <div ref={chartRef} className="h-72 w-full rounded-lg border border-[#e5ece8]" />
+                <div ref={chartRef} className="h-[clamp(280px,46vh,540px)] min-h-[280px] w-full rounded-lg border border-[#e5ece8]" />
 
                 {/* Keyboard-accessible Sample Data Table synchronized with 1D/2D charts (C09/C10 + a11y!) */}
                 {(labResult.experiment_type === "sweep_1d" || labResult.experiment_type === "sweep_2d") &&
@@ -560,7 +571,7 @@ export const ParametricLabView: React.FC<Props> = ({
                       <div className="max-h-48 overflow-auto rounded border border-[#dce6e0]">
                         <table className="w-full border-collapse text-left font-mono text-[10.5px] tabular-nums">
                           <thead className="sticky top-0 bg-[#f4f6f4] text-[#4b6158]">
-                            <tr className="h-7 border-b border-[#ccd8d1]">
+                            <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                               <th className="px-2 font-sans">实际入算参数</th>
                               <th className="px-2 font-sans">覆盖说明</th>
                               <th className="px-2 font-sans">可行</th>
@@ -576,7 +587,7 @@ export const ParametricLabView: React.FC<Props> = ({
                                 tabIndex={0}
                                 onFocus={() => setSelectedIdx(idx)}
                                 onClick={() => setSelectedIdx(idx)}
-                                className={`h-7 cursor-pointer ${selectedIdx === idx ? "bg-[#eef5fa]" : "hover:bg-[#fafcfb]"}`}
+                                className={`cursor-pointer leading-normal [&>td]:py-1.5 ${selectedIdx === idx ? "bg-[#eef5fa]" : "hover:bg-[#fafcfb]"}`}
                               >
                                 <td className="px-2 font-sans font-medium">{fmtParams(ptRow.effective_params ?? ptRow.params)}</td>
                                 <td className="px-2 font-sans text-[10px] text-[#4b6158]">
@@ -631,7 +642,7 @@ export const ParametricLabView: React.FC<Props> = ({
                 <div className="font-bold text-[#172822]">重拟合规则卡与外样本遗憾值审计 ({labResult.rule_cards.length})</div>
                 <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                   <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                    <tr className="h-7 border-b border-[#ccd8d1]">
+                    <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                       <th className="px-2">规则</th>
                       <th className="px-2">推荐结构</th>
                       <th className="px-2 text-right">覆盖率</th>
@@ -642,7 +653,7 @@ export const ParametricLabView: React.FC<Props> = ({
                   </thead>
                   <tbody className="divide-y divide-[#eef2f0]">
                     {labResult.rule_cards.map((rc: any) => (
-                      <tr key={rc.rule_id} className="h-7">
+                      <tr key={rc.rule_id} className="leading-normal [&>td]:py-1.5">
                         <td className="px-2 font-sans">{rc.conditions.map((c: any) => `${c.param} ${c.op} ${c.value}`).join(" ∧ ") || "全局"}</td>
                         <td className="px-2 font-bold text-[#124f40]">{rc.recommended_regime}</td>
                         <td className="px-2 text-right">{(rc.validation.coverage * 100).toFixed(1)}%</td>

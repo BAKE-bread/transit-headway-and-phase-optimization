@@ -73,9 +73,9 @@ def main() -> int:
     shutil.copy2(singlefile_src, web_artifact)
     artifacts = [web_artifact]
 
-    # 2. Optional Python source & wheel packages
+    # 2. Optional Python source & wheel packages (-P avoids shadowing by local PyInstaller build/ dir)
     if args.with_wheel:
-        _run([sys.executable, "-m", "build", "--outdir", str(OUT_DIR)])
+        _run([sys.executable, "-P", "-m", "build", str(ROOT), "--outdir", str(OUT_DIR)])
         artifacts.extend(sorted(OUT_DIR.glob(f"*{version}*.whl")))
         artifacts.extend(sorted(OUT_DIR.glob(f"*{version}*.tar.gz")))
 

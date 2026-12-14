@@ -1656,7 +1656,7 @@ function evaluateP4(scenario: OperatingScenario, draft: DraftControls): EvalOutp
   }
 
   const maxTphP4 = (60 * coreDeps.length) / T;
-  if (draft.maxTphLimit !== undefined && maxTphP4 > draft.maxTphLimit + EPS) {
+  if (typeof draft.maxTphLimit === "number" && Number.isFinite(draft.maxTphLimit) && maxTphP4 > draft.maxTphLimit + EPS) {
     feasible = false;
     infeasibilityReasons.push(`干线核心开行频率 ${maxTphP4.toFixed(1)} 列/h 超过上限 ${draft.maxTphLimit} 列/h`);
   }
@@ -2290,7 +2290,7 @@ function evaluateP7(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     infeasibilityReasons.push(`需要车底 ${activeFl} 列，超过上限 ${maxFl} 列`);
   }
   const maxTphP7 = (60 * (kLoc + kExp)) / T;
-  if (draft.maxTphLimit !== undefined && maxTphP7 > draft.maxTphLimit + EPS) {
+  if (typeof draft.maxTphLimit === "number" && Number.isFinite(draft.maxTphLimit) && maxTphP7 > draft.maxTphLimit + EPS) {
     feasible = false;
     infeasibilityReasons.push(`断面开行频率 ${maxTphP7.toFixed(1)} 列/h 超过上限 ${draft.maxTphLimit} 列/h`);
   }

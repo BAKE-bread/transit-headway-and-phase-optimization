@@ -10,7 +10,7 @@ import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import uuid
 
-from ..dispatch import DispatchProblem
+from ..dispatch import DispatchProblem, evaluate_dispatch
 from ..eval.cyclic_template import canonical_necklace
 from ..schema import OperatingScenario, format_time, parse_time
 from ..solvers.p0_dispatch import solve_p0_dispatch
@@ -684,12 +684,13 @@ def _deduplicate_and_rank(
         thresh = best_sc * (1.0 + rel_gap_pct / 100.0) if best_sc > 0 else best_sc + abs(best_sc) * (rel_gap_pct / 100.0) + 5.0
         filtered = [c for c in unique if c["score"] <= thresh + 1e-6]
         final_list = (filtered if filtered else unique)[:top_k]
-        # Ensure Pareto frontier members are also represented
+        # Ensure Pareto frontier members are also represented, then restore strict objective ordering
         existing_dks = {c["diversity_key"] for c in final_list}
         for pc in pareto_list:
             if pc["diversity_key"] not in existing_dks and len(final_list) < top_k:
                 final_list.append(pc)
                 existing_dks.add(pc["diversity_key"])
+        final_list.sort(key=lambda x: (x["score"], x["metrics"]["fleet_active"]))
 
     out_cands: List[Dict[str, Any]] = []
     pareto_ids: List[str] = []
@@ -722,6 +723,9 @@ def _collect_generic_candidates(
     working_draft: Mapping[str, Any],
     locks: Mapping[str, VariableLockSpec],
     profile: ObjectiveProfile,
+    *,
+    progress_cb: Optional[Callable[[int, int, str, Optional[float]], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> List[Dict[str, Any]]:
     """Collect lock-filtered candidates for P0, P1, P2, P4, P5, P6, P7."""
     pt = scen.meta.problem_type
@@ -936,23 +940,34 @@ def _collect_generic_candidates(
             sc = _score_candidate(float(s.mean_generalized), lower_is_better=True, fleet_active=s.fleet.active_fleet, cv_fwd=s.trunk_core_cv_fwd, cv_bwd=0.0, worst_group_wait=worst_w, profile=profile, groups=groups)
             neck = canonical_necklace(s.trunk_interleaving)
             trips_sig = ",".join(f"{k}:{v}" for k, v in sorted(s.pattern_trips.items()) if v > 0)
+            p4_regime_zh = {
+                "even_branches": "主辅均衡",
+                "asym_branches": "主辅差异",
+                "core_short_turn": "核心加密",
+                "branch_shuttle": "辅支穿梭",
+                "junction_turnback": "分叉折返",
+                "trunk_core_short": "核心小交路",
+            }.get(str(s.regime_label), str(s.regime_label))
+            p4_draft: Dict[str, Any] = {
+                **base_flags,
+                "cyclePeriod": float(s.cycle_period),
+                "p4PatternTrips": dict(s.pattern_trips),
+                "p4PatternDepartures": {k: [float(v) for v in vs] for k, vs in s.pattern_departures.items()},
+                "p4BranchLayovers": {k: float(v) for k, v in s.branch_layovers.items()},
+            }
+            if working_draft.get("fleetMaxOverride") is not None:
+                p4_draft["fleetMaxOverride"] = working_draft.get("fleetMaxOverride")
+            if working_draft.get("maxTphLimit") is not None:
+                p4_draft["maxTphLimit"] = working_draft.get("maxTphLimit")
             out.append(
                 {
                     "diversity_key": f"P4|T={float(s.cycle_period):g}|{trips_sig}|{','.join(neck)}|N={s.fleet.active_fleet}",
                     "regime_label": s.regime_label,
-                    "label": f"T={float(s.cycle_period):g}m · {s.regime_label} · {s.fleet.active_fleet}列",
+                    "label": f"T={float(s.cycle_period):g}m · {p4_regime_zh} · {s.fleet.active_fleet}列",
                     "score": sc,
                     "primary_value": round(float(s.mean_generalized), 4),
                     "lower_is_better": True,
-                    "draft": {
-                        **base_flags,
-                        "cyclePeriod": float(s.cycle_period),
-                        "p4PatternTrips": dict(s.pattern_trips),
-                        "p4PatternDepartures": {k: [float(v) for v in vs] for k, vs in s.pattern_departures.items()},
-                        "p4BranchLayovers": {k: float(v) for k, v in s.branch_layovers.items()},
-                        "fleetMaxOverride": working_draft.get("fleetMaxOverride"),
-                        "maxTphLimit": working_draft.get("maxTphLimit"),
-                    },
+                    "draft": p4_draft,
                     "metrics": {"objective_score": sc, "primary_value": round(float(s.mean_generalized), 4), "mean_generalized": round(float(s.mean_generalized), 4), "fleet_active": s.fleet.active_fleet, "max_tph": round(float(s.trunk_core_tph), 2), "cv_fwd": round(s.trunk_core_cv_fwd, 4), "cv_bwd": 0.0, "worst_group_wait": round(worst_w, 3)},
                     "groups": groups,
                 }
@@ -1029,8 +1044,14 @@ def _collect_generic_candidates(
     elif pt == "P7":
         bi_lock = locks.get("bidirectional", VariableLockSpec())
         bi = bool(bi_lock.value) if bi_lock.mode == "pinned" and bi_lock.value is not None else bool(working_draft.get("p7Bidirectional", False))
-        # Fixed bug from Stage 4 worker: optimize_p7 takes ONLY (scenario, bidirectional=...)!
-        res = optimize_p7(scen, bidirectional=bi)
+        # Fixed bug from Stage 4 worker: optimize_p7 takes (scenario, bidirectional=..., progress_cb=..., cancel_check=...)
+        def _p7_prog(done: int, total: int, msg: str) -> None:
+            if progress_cb:
+                # Map inner P7 search into [25%, 85%] range so UI progresses smoothly
+                mapped_done = 25 + int(60 * done / max(1, total))
+                progress_cb(mapped_done, 100, msg, None)
+
+        res = optimize_p7(scen, bidirectional=bi, progress_cb=_p7_prog, cancel_check=cancel_check)
         c_lock = locks.get("cycle_period", VariableLockSpec())
         ke_lock = locks.get("k_express", VariableLockSpec())
         kl_lock = locks.get("k_local", VariableLockSpec())
@@ -1076,6 +1097,25 @@ def _collect_generic_candidates(
             ]
             sc = _score_candidate(float(s.mean_generalized), lower_is_better=True, fleet_active=s.fleet.active_fleet, cv_fwd=0.0, cv_bwd=0.0, worst_group_wait=float(s.max_local_gap), profile=profile, groups=groups)
             ov_sig = ",".join(f"{k}:{v}" for k, v in s.overtake_counts)
+            p7_draft: Dict[str, Any] = {
+                **base_flags,
+                "cyclePeriod": float(s.cycle_period),
+                "kExpress": s.k_express,
+                "kLocal": s.k_local,
+                "expressStops": list(s.express_stops),
+                "expressOffset": float(s.express_offset),
+                "overtakeDwell": {k: float(v) for k, v in s.local_overtake_dwell.items()},
+                "localDepartures": [float(d) for d in s.local_departures],
+                "p7Bidirectional": bi,
+                "p7ExpTurnbackExtra": float(s.exp_turnback_extra),
+                "p7LocTurnbackExtra": float(s.loc_turnback_extra),
+            }
+            if working_draft.get("fleetMaxOverride") is not None:
+                p7_draft["fleetMaxOverride"] = working_draft.get("fleetMaxOverride")
+            if working_draft.get("maxTphLimit") is not None:
+                p7_draft["maxTphLimit"] = working_draft.get("maxTphLimit")
+            if working_draft.get("maxLocalWait") is not None:
+                p7_draft["maxLocalWait"] = working_draft.get("maxLocalWait")
             out.append(
                 {
                     "diversity_key": f"P7|T={float(s.cycle_period):g}|e={s.k_express}|l={s.k_local}|ov={ov_sig}|N={s.fleet.active_fleet}|bi={int(bi)}",
@@ -1084,22 +1124,7 @@ def _collect_generic_candidates(
                     "score": sc,
                     "primary_value": round(float(s.mean_generalized), 4),
                     "lower_is_better": True,
-                    "draft": {
-                        **base_flags,
-                        "cyclePeriod": float(s.cycle_period),
-                        "kExpress": s.k_express,
-                        "kLocal": s.k_local,
-                        "expressStops": list(s.express_stops),
-                        "expressOffset": float(s.express_offset),
-                        "overtakeDwell": {k: float(v) for k, v in s.local_overtake_dwell.items()},
-                        "localDepartures": [float(d) for d in s.local_departures],
-                        "p7Bidirectional": bi,
-                        "p7ExpTurnbackExtra": float(s.exp_turnback_extra),
-                        "p7LocTurnbackExtra": float(s.loc_turnback_extra),
-                        "fleetMaxOverride": working_draft.get("fleetMaxOverride"),
-                        "maxTphLimit": working_draft.get("maxTphLimit"),
-                        "maxLocalWait": working_draft.get("maxLocalWait"),
-                    },
+                    "draft": p7_draft,
                     "metrics": {"objective_score": sc, "primary_value": round(float(s.mean_generalized), 4), "mean_generalized": round(float(s.mean_generalized), 4), "fleet_active": s.fleet.active_fleet, "max_tph": round(tph, 2), "cv_fwd": 0.0, "cv_bwd": 0.0, "worst_group_wait": round(float(s.max_local_gap), 2)},
                     "groups": groups,
                 }
@@ -1182,6 +1207,7 @@ def diagnose_1lock_relaxation(
 def solve_v2(
     request: Mapping[str, Any],
     progress_cb: Optional[Callable[[int, int, str, Optional[float]], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Execute a lock-aware, multi-mode, non-destructive SolveRequestV2."""
     t0 = time.perf_counter()
@@ -1223,7 +1249,9 @@ def solve_v2(
     raw_cands = (
         _collect_p3_candidates(scen, working_draft, eff_locks, profile)
         if pt == "P3"
-        else _collect_generic_candidates(scen, working_draft, eff_locks, profile)
+        else _collect_generic_candidates(
+            scen, working_draft, eff_locks, profile, progress_cb=progress_cb, cancel_check=cancel_check
+        )
     )
 
     if progress_cb:
@@ -1358,7 +1386,7 @@ def run_eval_v2(
             }
         )
         try:
-            res = prob.evaluate(deps)
+            res = evaluate_dispatch(prob, deps)
             feasible = True
             mw = float(res.mean_wait)
         except Exception as exc:

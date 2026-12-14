@@ -102,9 +102,11 @@ export const ProWorkbenchShell: React.FC = () => {
   const [splitSecondary, setSplitSecondary] = useState<Exclude<MainMode, "diagram" | "cube3d">>("table");
   const [splitMode, setSplitMode] = useState<boolean>(false);
   const [showSchematic, setShowSchematic] = useState<boolean>(false);
+  const [schematicHeight, setSchematicHeight] = useState<number>(216);
+  const [rightPaneWidthCustom, setRightPaneWidthCustom] = useState<number | null>(null);
   const [bottomOpen, setBottomOpen] = useState<boolean>(supportsTakt);
   const [bottomMax, setBottomMax] = useState<boolean>(false);
-  const [bottomHeight, setBottomHeight] = useState<number>(244);
+  const [bottomHeight, setBottomHeight] = useState<number>(272);
   const [bottomTab, setBottomTab] = useState<BottomTab>(supportsTakt ? "takt" : "audit");
   const [cursorCoord, setCursorCoord] = useState<{ station: string; timeMin: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -114,6 +116,7 @@ export const ProWorkbenchShell: React.FC = () => {
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [mainStageWidth, setMainStageWidth] = useState<number>(960);
+  const [mainStageHeight, setMainStageHeight] = useState<number>(780);
 
   // Track window width and auto-collapse left drawer on narrow windows (< 1240px)
   useEffect(() => {
@@ -126,32 +129,42 @@ export const ProWorkbenchShell: React.FC = () => {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Measure actual main stage width for width-driven split screen
+  // Measure actual main stage width & height for responsive split screen and proportional dock clamping
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         setMainStageWidth(entry.contentRect.width);
+        setMainStageHeight(entry.contentRect.height);
       }
     });
     ro.observe(el);
-    setMainStageWidth(el.getBoundingClientRect().width);
+    const rect = el.getBoundingClientRect();
+    setMainStageWidth(rect.width);
+    setMainStageHeight(rect.height);
     return () => ro.disconnect();
   }, []);
 
-  const canSplit = mainStageWidth >= 1040;
+  const canSplit = mainStageWidth >= 900;
   const activeSplit = splitMode && canSplit;
 
-  // Smart Split toggle: if mainStageWidth is too narrow because sidebars are open, auto-collapse sidebars in 1 click!
+  // Smart Split toggle: auto-collapse sidebars so default 1440×920 enters 50/50 split cleanly in 1 click!
   const handleToggleSplit = () => {
     if (splitMode) {
       setSplitMode(false);
       return;
     }
+    if (viewportW < 960) {
+      window.alert("当前窗口宽度不足 960px，请先拉宽或最大化窗口后再启用左右分屏。");
+      return;
+    }
     if (!canSplit) {
       setLeftOpen(false);
-      if (viewportW < 1380) setRightOpen(false);
+      const widthAfterLeftCollapse = viewportW - 48 - (rightOpen ? rightPaneWidth : 0);
+      if (widthAfterLeftCollapse < 900) {
+        setRightOpen(false);
+      }
     }
     setSplitMode(true);
   };
@@ -358,18 +371,55 @@ export const ProWorkbenchShell: React.FC = () => {
 
   const activeVariant = st.variants.find((v) => v.id === st.activeVariantId);
   const aliveVariants = st.variants.filter((v) => !v.archived);
-  const rightPaneWidth = viewportW < 1180 ? 278 : viewportW < 1360 ? 310 : 340;
+  const defaultRightPaneWidth = viewportW < 1180 ? 290 : viewportW < 1360 ? 320 : 352;
+  const rightPaneWidth = rightPaneWidthCustom !== null
+    ? Math.max(276, Math.min(Math.max(360, Math.floor(viewportW * 0.36)), rightPaneWidthCustom))
+    : defaultRightPaneWidth;
   const conflictCount = st.evalOutput.infeasibilityReasons.length;
+
+  // Dynamic proportional clamping so maximizing/restoring never lets schematic or bottom dock starve the main canvas!
+  const maxSchematicH = Math.max(150, Math.min(360, Math.floor(mainStageHeight * (bottomOpen ? 0.28 : 0.42))));
+  const effSchematicH = Math.max(132, Math.min(maxSchematicH, schematicHeight));
+  const reservedForTop = pt !== "P6" ? (showSchematic ? effSchematicH + 34 : 30) : 0;
+  const minCenterCanvasH = Math.min(340, Math.floor(mainStageHeight * (showSchematic ? 0.4 : 0.36)));
+  const maxBottomH = Math.max(176, Math.min(Math.floor(mainStageHeight * 0.56), mainStageHeight - reservedForTop - minCenterCanvasH));
+  const effBottomH = Math.max(156, Math.min(maxBottomH, bottomHeight));
+
+  // Schematic strip vertical resize drag handler (rAF-throttled)
+  const startSchematicResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = effSchematicH;
+    let rafId = 0;
+    let pendingH = startH;
+    const onMove = (ev: PointerEvent) => {
+      pendingH = Math.max(136, Math.min(maxSchematicH, startH + (ev.clientY - startY)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          setSchematicHeight(pendingH);
+        });
+      }
+    };
+    const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      setSchematicHeight(pendingH);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   // Bottom dock vertical resize drag handler (rAF-throttled to prevent resize flicker)
   const startBottomResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const startY = e.clientY;
-    const startH = bottomHeight;
+    const startH = effBottomH;
     let rafId = 0;
     let pendingH = startH;
     const onMove = (ev: PointerEvent) => {
-      pendingH = Math.max(150, Math.min(520, startH + (startY - ev.clientY)));
+      pendingH = Math.max(156, Math.min(maxBottomH, startH + (startY - ev.clientY)));
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
           rafId = 0;
@@ -380,6 +430,33 @@ export const ProWorkbenchShell: React.FC = () => {
     const onUp = () => {
       if (rafId) cancelAnimationFrame(rafId);
       setBottomHeight(pendingH);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  // Right inspector horizontal resize drag handler (rAF-throttled)
+  const startRightResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = rightPaneWidth;
+    const maxW = Math.max(360, Math.floor(viewportW * 0.36));
+    let rafId = 0;
+    let pendingW = startW;
+    const onMove = (ev: PointerEvent) => {
+      pendingW = Math.max(276, Math.min(maxW, startW + (startX - ev.clientX)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          setRightPaneWidthCustom(pendingW);
+        });
+      }
+    };
+    const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      setRightPaneWidthCustom(pendingW);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
@@ -409,9 +486,9 @@ export const ProWorkbenchShell: React.FC = () => {
       );
     }
     return (
-      <div className="relative h-full overflow-auto p-2">
+      <div className="relative flex h-full min-h-0 flex-col overflow-auto p-2">
         {/* Compact Workbench Diagram Overlay Controls */}
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]">
+        <div className="mb-1.5 flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] leading-normal">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -552,9 +629,9 @@ export const ProWorkbenchShell: React.FC = () => {
     }
     if (mode === "cube3d" && supports3D) {
       return (
-        <div className="h-full overflow-auto p-3">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden p-2.5">
           <Suspense fallback={<div className="p-6 text-center text-xs text-[#4b6158]">加载三维时空图...</div>}>
-            <LazySpaceTimeCube scenario={st.scenario} evalOut={st.evalOutput} />
+            <LazySpaceTimeCube scenario={st.scenario} evalOut={st.evalOutput} fillHeight={true} />
           </Suspense>
         </div>
       );
@@ -736,20 +813,35 @@ export const ProWorkbenchShell: React.FC = () => {
           </button>
 
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (!st.playing && pt !== "P6" && mainMode === "diagram") {
-                  setShowSchematic(true);
-                }
-                st.togglePlaying();
-              }}
-              title="播放 / 暂停实时运行模拟 (Space)"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[11px] font-medium leading-normal hover:bg-white/20"
-            >
-              {st.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              <span>{st.speed}×</span>
-            </button>
+            <div className="inline-flex items-center overflow-hidden rounded border border-white/25 bg-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!st.playing && pt !== "P6" && mainMode === "diagram") {
+                    setShowSchematic(true);
+                  }
+                  st.togglePlaying();
+                }}
+                title="播放 / 暂停实时运行模拟 (Space)"
+                className="inline-flex items-center gap-1 whitespace-nowrap px-1.5 py-0.5 text-[11px] font-medium leading-normal hover:bg-white/20"
+              >
+                {st.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                <span>{st.playing ? "暂停" : "播放"}</span>
+              </button>
+              <select
+                aria-label="播放倍速"
+                title="切换实时播放倍速"
+                value={st.speed}
+                onChange={(e) => st.setSpeed(Number(e.target.value))}
+                className="cursor-pointer border-l border-white/20 bg-[#12372e] px-1 py-0.5 font-mono text-[10.5px] font-semibold leading-normal text-white outline-none hover:bg-white/15"
+              >
+                {[1, 3, 6, 12, 20].map((sp) => (
+                  <option key={sp} value={sp} className="bg-[#12372e] text-white">
+                    {sp}×
+                  </option>
+                ))}
+              </select>
+            </div>
             <span className="h-3.5 w-px bg-white/20" aria-hidden="true" />
             <button
               type="button"
@@ -860,7 +952,7 @@ export const ProWorkbenchShell: React.FC = () => {
             }`}
           >
             <GitBranch className="h-3.5 w-3.5" />
-            <span className="mt-0.5 text-[9px] font-semibold leading-none">变体</span>
+            <span className="mt-0.5 text-[10px] font-semibold leading-tight">变体</span>
           </button>
           <button
             type="button"
@@ -873,14 +965,14 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="内置场景库 (P0–P7)"
             aria-label="内置场景库"
-            className={`flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
+            className={`flex w-10 flex-col items-center justify-center rounded-md py-1.5 transition ${
               leftOpen && railSection === "scenarios"
                 ? "bg-[#124f40] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span className="mt-0.5 text-[9px] font-semibold leading-none">算例</span>
+            <span className="mt-0.5 text-[10px] font-semibold leading-tight">算例</span>
           </button>
           <button
             type="button"
@@ -893,14 +985,14 @@ export const ProWorkbenchShell: React.FC = () => {
             }}
             title="工程持久化与交付导出"
             aria-label="工程与导出"
-            className={`flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
+            className={`flex w-10 flex-col items-center justify-center rounded-md py-1.5 transition ${
               leftOpen && railSection === "export"
                 ? "bg-[#124f40] text-white"
                 : "text-[#4b6158] hover:bg-white/80"
             }`}
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="mt-0.5 text-[9px] font-semibold leading-none">导出</span>
+            <span className="mt-0.5 text-[10px] font-semibold leading-tight">导出</span>
           </button>
         </aside>
 
@@ -982,7 +1074,7 @@ export const ProWorkbenchShell: React.FC = () => {
                               type="button"
                               onClick={() => st.setBaselineVariant(v.id)}
                               title="设为基准参照 Δ"
-                              className={`rounded px-1 py-0.2 text-[10px] font-semibold ${
+                              className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold leading-normal ${
                                 isBase ? "bg-[#1d5e8a] text-white" : "bg-[#eef2f0] text-[#4b6158] hover:bg-[#dce6e0]"
                               }`}
                             >
@@ -1121,10 +1213,10 @@ export const ProWorkbenchShell: React.FC = () => {
 
         {/* 2C. Center Main Stage (Schematic Strip + Canvas/Split + Resizable Bottom Dock) */}
         <main ref={stageRef} className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f4f6f4]">
-          {/* Collapsible Schematic Strip (26px header, S key toggles) */}
+          {/* Collapsible & Resizable Schematic Strip (S key toggles, drag bottom border to resize!) */}
           {pt !== "P6" && (
             <div className="shrink-0 border-b border-[#ccd8d1] bg-white">
-              <div className="flex h-[26px] items-center justify-between px-2.5 text-[11px]">
+              <div className="flex min-h-7 items-center justify-between px-2.5 py-1 text-[11.5px] leading-normal">
                 <button
                   type="button"
                   onClick={() => setShowSchematic((v) => !v)}
@@ -1133,20 +1225,39 @@ export const ProWorkbenchShell: React.FC = () => {
                   {showSchematic ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   线路拓扑实时示意 (S)
                 </button>
-                <span className="font-mono text-[10.5px] text-[#4b6158] tabular-nums">
-                  t = {st.simTime.toFixed(1)} / {st.evalOutput.playbackWindow.toFixed(0)}m
-                </span>
+                <div className="flex items-center gap-2">
+                  {showSchematic && (
+                    <span className="hidden text-[10.5px] text-[#64748b] sm:inline">拖底边调高</span>
+                  )}
+                  <span className="font-mono text-[11px] text-[#4b6158] tabular-nums">
+                    t = {st.simTime.toFixed(1)} / {st.evalOutput.playbackWindow.toFixed(0)}m
+                  </span>
+                </div>
               </div>
               {showSchematic && (
-                <div className="border-t border-[#e5ece8] p-2">
-                  <SchematicView
-                    scenario={st.scenario}
-                    evalOut={st.evalOutput}
-                    simTime={st.simTime}
-                    onSeekTime={st.setSimTime}
-                    onPauseForScrub={() => st.setPlaying(false)}
-                  />
-                </div>
+                <>
+                  <div
+                    style={{ height: `${effSchematicH}px` }}
+                    className="min-h-0 overflow-hidden border-t border-[#e5ece8] p-1.5"
+                  >
+                    <SchematicView
+                      scenario={st.scenario}
+                      evalOut={st.evalOutput}
+                      simTime={st.simTime}
+                      onSeekTime={st.setSimTime}
+                      onPauseForScrub={() => st.setPlaying(false)}
+                      fillHeight={true}
+                    />
+                  </div>
+                  <div
+                    onPointerDown={startSchematicResize}
+                    onDoubleClick={() => setSchematicHeight(216)}
+                    title="拖动调整线路实时运行面板高度（双击还原默认）"
+                    className="group flex h-1.5 cursor-row-resize items-center justify-center bg-[#f4f6f4] transition hover:bg-[#124f40]/20"
+                  >
+                    <span className="h-0.5 w-10 rounded-full bg-[#b9ccc1] transition group-hover:bg-[#124f40]" />
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -1212,17 +1323,20 @@ export const ProWorkbenchShell: React.FC = () => {
             )}
           </div>
 
-          {/* Resizable Bottom Dock (Expand mode keeps 45% diagram visible above so edits stay verifiable!) */}
+          {/* Resizable Bottom Dock (Expand mode keeps center workspace clearly visible above so edits stay verifiable!) */}
           <section
-            style={bottomOpen ? (bottomMax ? { height: "54%" } : { height: `${bottomHeight}px` }) : { height: "28px" }}
+            style={bottomOpen ? (bottomMax ? { height: "54%" } : { height: `${effBottomH}px` }) : { height: "32px" }}
             className="flex shrink-0 flex-col border-t border-[#b9ccc1] bg-white"
           >
             {bottomOpen && !bottomMax && (
               <div
                 onPointerDown={startBottomResize}
-                title="拖动调整底部面板高度"
-                className="h-1 cursor-row-resize bg-transparent transition hover:bg-[#124f40]/35"
-              />
+                onDoubleClick={() => setBottomHeight(272)}
+                title="拖动调整底部面板高度（双击还原默认）"
+                className="group flex h-1.5 cursor-row-resize items-center justify-center bg-[#f4f6f4] transition hover:bg-[#124f40]/20"
+              >
+                <span className="h-0.5 w-10 rounded-full bg-[#b9ccc1] transition group-hover:bg-[#124f40]" />
+              </div>
             )}
             <div className="flex min-h-8 shrink-0 items-center justify-between border-b border-[#e5ece8] bg-[#f7faf8] px-2 py-1 text-[11px] leading-normal">
               <div className="flex items-center gap-1">
@@ -1378,6 +1492,7 @@ export const ProWorkbenchShell: React.FC = () => {
                       onPauseForScrub={() => st.setPlaying(false)}
                       onDraftChange={st.updateDraft}
                       onCommitHistory={st.commitHistorySnapshot}
+                      compact={true}
                     />
                   </div>
                 )}
@@ -1432,7 +1547,7 @@ export const ProWorkbenchShell: React.FC = () => {
                             >
                               <td className="px-2 py-1">
                                 <span
-                                  className={`rounded px-1.5 py-0.2 font-semibold ${
+                                  className={`rounded px-1.5 py-0.5 font-semibold leading-normal ${
                                     row.severity === "error"
                                       ? "bg-red-100 text-red-800"
                                       : "bg-amber-100 text-amber-900"
@@ -1515,22 +1630,24 @@ export const ProWorkbenchShell: React.FC = () => {
                 )}
 
                 {bottomTab === "tasks" && (
-                  <div className="space-y-2 p-2.5 text-[11px] tabular-nums">
-                    <div className="flex items-center justify-between rounded border border-[#dce6e0] bg-[#f8faf9] px-2.5 py-1.5">
+                  <div className="space-y-2 p-2.5 text-xs leading-normal tabular-nums">
+                    <div className="flex items-center justify-between gap-2 rounded border border-[#dce6e0] bg-[#f8faf9] px-2.5 py-1.5">
                       <span className="font-semibold text-[#172822]">
                         {st.activeTask ? `运行中：${st.activeTask.message}` : "本地求解引擎就绪（空闲）"}
                       </span>
                       {st.activeTask && (
-                        <span className="font-mono text-[#1d5e8a]">
+                        <span className="shrink-0 font-mono text-[#1d5e8a]">
                           {st.activeTask.pct.toFixed(0)}% · {(st.activeTask.elapsedMs / 1000).toFixed(1)}s
                         </span>
                       )}
                     </div>
                     {st.taskError && (
-                      <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-red-800">{st.taskError}</div>
+                      <div className="break-words rounded border border-red-200 bg-red-50 px-2.5 py-2 leading-relaxed text-red-800">
+                        {st.taskError}
+                      </div>
                     )}
                     {st.lastSolveNotice && (
-                      <div className="rounded border border-[#cce2d6] bg-[#f2f9f5] px-2.5 py-1.5 text-[#124f40]">
+                      <div className="break-words rounded border border-[#cce2d6] bg-[#f2f9f5] px-2.5 py-2 leading-relaxed text-[#124f40]">
                         {st.lastSolveNotice}
                       </div>
                     )}
@@ -1560,12 +1677,19 @@ export const ProWorkbenchShell: React.FC = () => {
           </section>
         </main>
 
-        {/* 2D. Right Inspector & Solver Staging Pane (340px / 310px @1280px) */}
+        {/* 2D. Resizable Right Inspector & Solver Staging Pane */}
         {rightOpen && (
-          <aside
-            style={{ width: `${rightPaneWidth}px` }}
-            className="flex shrink-0 flex-col overflow-hidden border-l border-[#ccd8d1] bg-white"
-          >
+          <>
+            <div
+              onPointerDown={startRightResize}
+              onDoubleClick={() => setRightPaneWidthCustom(null)}
+              title="拖动调整右侧检查器宽度（双击还原默认）"
+              className="w-1 shrink-0 cursor-col-resize bg-transparent transition hover:bg-[#124f40]/30"
+            />
+            <aside
+              style={{ width: `${rightPaneWidth}px` }}
+              className="flex shrink-0 flex-col overflow-hidden border-l border-[#ccd8d1] bg-white"
+            >
             <RightInspectorPane
               scenario={st.scenario}
               draft={st.draft}
@@ -1607,6 +1731,7 @@ export const ProWorkbenchShell: React.FC = () => {
               highlightBoundary={highlightBoundary}
             />
           </aside>
+          </>
         )}
       </div>
 

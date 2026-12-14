@@ -20,6 +20,7 @@ interface Props {
   simTime: number;
   onSeekTime: (t: number) => void;
   onPauseForScrub: () => void;
+  fillHeight?: boolean;
 }
 
 /** Exact piecewise integral of arrival rate over [tFrom, tTo] (strictly non-decreasing, conserves passengers). */
@@ -38,7 +39,14 @@ function integrateArrivals(
   return sum;
 }
 
-export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onSeekTime, onPauseForScrub }) => {
+export const SchematicView: React.FC<Props> = ({
+  scenario,
+  evalOut,
+  simTime,
+  onSeekTime,
+  onPauseForScrub,
+  fillHeight = false,
+}) => {
   const infra = scenario.infrastructure;
   const pt = scenario.meta.problem_type;
   const W = 820;
@@ -236,8 +244,14 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
     simTime > Math.max(...Object.values(evalOut.lastTrainCutoffByStation)) + 0.1;
 
   return (
-    <div className="rounded-xl border border-[#ccd8d1] bg-white p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={
+        fillHeight
+          ? "flex h-full min-h-0 flex-col rounded-lg border border-[#ccd8d1] bg-white px-3 py-2"
+          : "rounded-xl border border-[#ccd8d1] bg-white p-3"
+      }
+    >
+      <div className={`${fillHeight ? "mb-1.5 shrink-0" : "mb-2"} flex flex-wrap items-center justify-between gap-2 leading-normal`}>
         <div className="flex flex-wrap items-center gap-2.5">
           <h3 className="text-sm font-semibold text-[#172822]">线路实时运行</h3>
           <span className="rounded bg-[#f4f6f4] px-2 py-0.5 font-mono text-xs font-semibold text-[#124f40] tabular-nums">
@@ -300,7 +314,7 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
       </div>
 
       {/* Scrubbable playback bar (auto-pauses on drag so pointer never fights RAF) */}
-      <div className="mb-2 flex items-center gap-2">
+      <div className={`${fillHeight ? "mb-1 shrink-0" : "mb-2"} flex items-center gap-2`}>
         <input
           type="range"
           aria-label="播放时刻进度"
@@ -315,12 +329,14 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
         />
       </div>
 
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full"
-        role="img"
-        aria-label="线路实时运行示意图"
-      >
+      <div className={fillHeight ? "flex min-h-0 flex-1 items-center justify-center overflow-hidden" : "w-full"}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="xMidYMid meet"
+          className={fillHeight ? "h-full w-full" : "mx-auto block h-auto max-h-[260px] w-full"}
+          role="img"
+          aria-label="线路实时运行示意图"
+        >
         {/* Track segments */}
         {infra.segments.map((seg) => {
           const p1 = coords.get(seg.from);
@@ -524,6 +540,7 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
           </g>
         ))}
       </svg>
+      </div>
     </div>
   );
 };

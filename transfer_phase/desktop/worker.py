@@ -57,7 +57,7 @@ def _worker_entry(task_id: str, kind: str, params: Dict[str, Any], event_queue: 
                     payload["best_objective"] = best_obj
                 event_queue.put(make_event("task.progress", payload))
 
-            res = solve_v2(params, progress_cb=_solve_prog)
+            res = solve_v2(params, progress_cb=_solve_prog, cancel_check=cancel_event.is_set)
             # Attach backward-compatible `bundle.optimal` alias if legacy callers inspect it
             if res.get("candidates"):
                 res["bundle"] = {"optimal": res["candidates"][0]["draft"], "scenario": params.get("scenario")}

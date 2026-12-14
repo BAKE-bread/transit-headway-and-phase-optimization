@@ -1098,6 +1098,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       history: [...st.history.slice(-24), st.draft],
       evalOutput: out,
       personalBests: nextBests,
+      // Sync solveResult revision when adopting into the active variant so no contradictory stale warning flashes!
+      solveResult: sr ? { ...sr, source_variant_id: st.activeVariantId, source_revision: nextRev } : null,
       // Clear ghost overlay & pinned preview upon successful adoption so diagram shows clean committed state!
       previewCandidateId: null,
       pinnedCandidateId: null,
@@ -1579,6 +1581,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Clicking the already-active built-in scenario keeps current edits, history & snapshot intact!
     if (!st.isCustomScenario && id === st.scenarioId) return;
 
+    // Cancel any running background task from the previous scenario so it never blocks Lab/Solver in the new scenario!
+    if (st.activeTask) {
+      void bridge.cancelTask(st.activeTask.taskId).catch(() => {});
+    }
+
     const nextSaved = saveBuiltInDraft(st);
 
     const b = bridge.loadBundle(id);
@@ -1624,6 +1631,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       showCompareModal: false,
       selectedRuleId: null,
       liveBundleOverride: null,
+      activeTask: null,
       lastSolveNotice: null,
       taskError: null,
       lastEditSummary: null,

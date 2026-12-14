@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transit-headway-and-phase-optimization"
-version = "1.0.0"
+version = "1.0.1"
 description = "Exact single-line transit operating-plan optimization, timetable workbench, and interactive visualization"
 readme = "README.md"
 license = "GPL-3.0-only"

@@ -18,6 +18,7 @@ interface Props {
   onPauseForScrub: () => void;
   onDraftChange: (patch: Partial<DraftControls>, record?: boolean) => void;
   onCommitHistory?: (prevDraft: DraftControls) => void;
+  compact?: boolean;
 }
 
 interface DialDragState {
@@ -88,6 +89,7 @@ export const ClockAndStripView: React.FC<Props> = ({
   onPauseForScrub,
   onDraftChange,
   onCommitHistory,
+  compact = false,
 }) => {
   const dialRef = useRef<SVGSVGElement | null>(null);
   const [dragState, setDragState] = useState<DialDragState | null>(null);
@@ -326,9 +328,9 @@ export const ClockAndStripView: React.FC<Props> = ({
         />
       )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className={`grid grid-cols-1 gap-4 ${pt === "P6" ? "2xl:grid-cols-2" : "xl:grid-cols-2"}`}>
         {/* Interactive Dual-Axis Clock Dial */}
-        <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
+        <div className={`min-w-0 rounded-xl border border-[#ccd8d1] bg-white ${compact ? "p-3" : "p-4"}`}>
           <div className="mb-1 flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-[#172822]">
               {pt === "P6" ? "晚点到达与等候窗口盘" : "周期相位时钟盘"}
@@ -337,13 +339,13 @@ export const ClockAndStripView: React.FC<Props> = ({
               {pt === "P6" ? `B 线每 ${T} min 一班` : `周期 ${T} min`}
             </span>
           </div>
-          <p className="mb-3 text-xs text-[#4b6158]">{dialHint}</p>
+          <p className={`${compact ? "mb-2" : "mb-3"} text-xs text-[#4b6158]`}>{dialHint}</p>
 
-          <div className="flex flex-col items-center gap-3">
+          <div className={`flex ${compact ? "flex-row flex-wrap items-center justify-center" : "flex-col items-center"} gap-3`}>
             <svg
               ref={dialRef}
               viewBox="0 0 280 280"
-              className={`h-60 w-60 shrink-0 touch-none ${dragState ? "select-none" : ""}`}
+              className={`${compact ? "h-44 w-44" : "h-60 w-60"} shrink-0 touch-none ${dragState ? "select-none" : ""}`}
               onPointerMove={handleDialMove}
               onPointerUp={() => endDialDrag(false)}
               onPointerCancel={() => endDialDrag(true)}
@@ -526,7 +528,7 @@ export const ClockAndStripView: React.FC<Props> = ({
         </div>
 
         {/* Right Card: Bidirectional Headway Uniformity (hidden on P6!) + Transfer Catch Table & Fleet Step */}
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           {pt !== "P6" && evalOut.headwayStrip.length > 0 && (
             <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
               <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -591,9 +593,9 @@ export const ClockAndStripView: React.FC<Props> = ({
                 <table className="w-full text-left text-xs tabular-nums">
                   <thead>
                     <tr className="border-b border-[#ccd8d1] text-[#4b6158]">
-                      <th className="whitespace-nowrap py-1.5 pr-2">{pt === "P6" ? "A 车到达情景" : "换乘方向"}</th>
-                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">{pt === "P6" ? "换乘等车 / B1 晚发" : "平均候车"}</th>
-                      <th className="whitespace-nowrap py-1.5 text-right">接续结果</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2">{pt === "P6" ? "A 车情景" : "换乘方向"}</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">{pt === "P6" ? "候车 / B1 晚发" : "平均候车"}</th>
+                      <th className="whitespace-nowrap py-1.5 text-right">接续</th>
                     </tr>
                   </thead>
                   <tbody>

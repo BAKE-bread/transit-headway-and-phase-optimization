@@ -100,7 +100,7 @@ export const RotationInspectorView: React.FC<Props> = ({
             {vehicles.map((veh) => (
               <div key={veh.vehicle_id} className="grid grid-cols-[64px_minmax(0,1fr)_120px] items-center gap-2">
                 <span className="font-mono text-[11px] font-bold text-[#124f40]">{veh.vehicle_id}</span>
-                <div className="relative h-6 w-full rounded bg-[#f4f6f4] border border-[#e5ece8]">
+                <div className="relative h-7 w-full rounded border border-[#e5ece8] bg-[#f4f6f4]">
                   {veh.legs.map((leg, li) => {
                     const leftF = (leg.fwd_start / maxTime) * 100;
                     const wF = Math.max(1.5, ((leg.fwd_end - leg.fwd_start) / maxTime) * 100);
@@ -115,7 +115,7 @@ export const RotationInspectorView: React.FC<Props> = ({
                         <div
                           style={{ left: `${leftF}%`, width: `${wF}%` }}
                           title={`正向 ${leg.pattern_id} (${leg.origin}→${leg.terminus}) ${leg.fwd_start}–${leg.fwd_end}m`}
-                          className="absolute top-0.5 bottom-0.5 rounded-l bg-[#124f40] px-1 text-[9px] leading-5 text-white truncate"
+                          className="absolute top-0.5 bottom-0.5 flex items-center truncate rounded-l bg-[#124f40] px-1 text-[10px] leading-normal text-white"
                         >
                           {leg.origin}→{leg.terminus}
                         </div>
@@ -124,7 +124,7 @@ export const RotationInspectorView: React.FC<Props> = ({
                           onClick={() => onJumpToStation(leg.terminus, leg.fwd_end, `折返 ${leg.tb_end_duration}m`)}
                           style={{ left: `${leftTb}%`, width: `${wTb}%` }}
                           title={`终点 ${leg.terminus} 折返 ${leg.tb_end_duration}m（最小 ${leg.tb_end_min}m，余量 ${leg.tb_end_buffer}m）`}
-                          className={`absolute top-0.5 bottom-0.5 border text-[8.5px] font-mono font-bold ${
+                          className={`absolute top-0.5 bottom-0.5 flex items-center justify-center border font-mono text-[9.5px] font-bold leading-none ${
                             tbErr
                               ? "border-[#b91c1c] bg-red-200 text-red-900"
                               : tbTight
@@ -137,7 +137,7 @@ export const RotationInspectorView: React.FC<Props> = ({
                         <div
                           style={{ left: `${leftB}%`, width: `${wB}%` }}
                           title={`返程 ${leg.pattern_id} (${leg.terminus}→${leg.origin}) ${leg.bwd_start}–${leg.bwd_end}m`}
-                          className="absolute top-0.5 bottom-0.5 rounded-r bg-[#3b8272] px-1 text-[9px] leading-5 text-white truncate"
+                          className="absolute top-0.5 bottom-0.5 flex items-center truncate rounded-r bg-[#3b8272] px-1 text-[10px] leading-normal text-white"
                         >
                           {leg.terminus}→{leg.origin}
                         </div>

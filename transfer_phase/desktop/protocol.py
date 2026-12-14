@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 PROTOCOL_VERSION = "2.0"
 
 DESKTOP_CAPABILITIES: Dict[str, Any] = {

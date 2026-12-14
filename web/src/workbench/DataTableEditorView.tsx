@@ -120,17 +120,17 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
           {effTable === "stations" && (
             <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
               <thead className="sticky top-0 bg-[#f4f6f4] text-[#4b6158]">
-                <tr className="h-7 border-b border-[#ccd8d1]">
+                <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                   <th className="px-2">站号</th>
                   <th className="px-2">角色标记</th>
-                  <th className="px-2 text-right">停站 min_dwell (m)</th>
+                  <th className="px-2 text-right">最小停站 (m)</th>
                   <th className="px-2 text-right">最小折返 (m)</th>
                   <th className="px-2 text-right">折返上限 (列/h)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eef2f0]">
                 {scenario.infrastructure.stations.map((st, idx) => (
-                  <tr key={st.id} className="h-7 hover:bg-[#fafcfb]">
+                  <tr key={st.id} className="leading-normal hover:bg-[#fafcfb] [&>td]:py-1">
                     <td className="px-2 font-bold text-[#124f40]">{st.id}</td>
                     <td className="px-2">
                       <div className="flex flex-wrap gap-1">
@@ -211,7 +211,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
           {effTable === "segments" && (
             <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
               <thead className="sticky top-0 bg-[#f4f6f4] text-[#4b6158]">
-                <tr className="h-7 border-b border-[#ccd8d1]">
+                <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                   <th className="px-2">区间</th>
                   <th className="px-2 text-right">正向运时 (m)</th>
                   <th className="px-2 text-right">反向运时 (m)</th>
@@ -222,7 +222,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
               </thead>
               <tbody className="divide-y divide-[#eef2f0]">
                 {scenario.infrastructure.segments.map((seg, idx) => (
-                  <tr key={`${seg.from}-${seg.to}`} className="h-7 hover:bg-[#fafcfb]">
+                  <tr key={`${seg.from}-${seg.to}`} className="leading-normal hover:bg-[#fafcfb] [&>td]:py-1">
                     <td className="px-2 font-bold text-[#172822]">
                       {seg.from} → {seg.to}
                     </td>
@@ -333,7 +333,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
                   <div className="mb-1 text-[11px] font-bold text-[#172822]">换乘客流表</div>
                   <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                     <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                      <tr className="h-7 border-b border-[#ccd8d1]">
+                      <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                         <th className="px-2">ID</th>
                         <th className="px-2">枢纽</th>
                         <th className="px-2">方向流向</th>
@@ -375,7 +375,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
                   <div className="mb-1 text-[11px] font-bold text-[#172822]">换乘通道步行时间</div>
                   <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                     <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                      <tr className="h-7 border-b border-[#ccd8d1]">
+                      <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                         <th className="px-2">枢纽</th>
                         <th className="px-2">通道</th>
                         <th className="px-2 text-right">步行时间 (m)</th>
@@ -417,7 +417,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
           {effTable === "demand" && (
             <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
               <thead className="sticky top-0 bg-[#f4f6f4] text-[#4b6158]">
-                <tr className="h-7 border-b border-[#ccd8d1]">
+                <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                   <th className="px-2">起点</th>
                   <th className="px-2">讫点</th>
                   <th className="px-2 text-right">起始 (m)</th>
@@ -427,7 +427,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
               </thead>
               <tbody className="divide-y divide-[#eef2f0]">
                 {(scenario.demand.od_blocks ?? []).map((blk, idx) => (
-                  <tr key={idx} className="h-7 hover:bg-[#fafcfb]">
+                  <tr key={idx} className="leading-normal hover:bg-[#fafcfb] [&>td]:py-1">
                     <td className="px-2 font-bold text-[#124f40]">{blk.origin}</td>
                     <td className="px-2">{blk.dest}</td>
                     <td className="px-2 text-right">{parseTime(blk.t_start, 0)}</td>
@@ -475,7 +475,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
                   </div>
                   <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                     <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                      <tr className="h-7 border-b border-[#ccd8d1]">
+                      <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                         <th className="px-2">情景 #</th>
                         <th className="px-2 text-right">晚点时长 (m)</th>
                         <th className="px-2 text-right">发生概率</th>
@@ -523,7 +523,7 @@ export const DataTableEditorView: React.FC<Props> = ({ scenario, draft, onUpdate
               {(pt === "P0" || pt === "P1") && (
                 <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
                   <thead className="bg-[#f4f6f4] text-[#4b6158]">
-                    <tr className="h-7 border-b border-[#ccd8d1]">
+                    <tr className="border-b border-[#ccd8d1] leading-normal [&>th]:py-1.5">
                       <th className="px-2">班次</th>
                       <th className="px-2 text-right">始发时刻 (m)</th>
                       <th className="px-2 text-right">与前班间隔 (m)</th>

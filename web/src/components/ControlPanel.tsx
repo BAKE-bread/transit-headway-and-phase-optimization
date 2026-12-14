@@ -1179,8 +1179,8 @@ export const ControlPanel: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Live Metrics */}
-      <div id="results-section" className="rounded-xl border border-[#ccd8d1] bg-white p-3.5">
+      {/* Live Metrics — placed at top of right column so KPI stays visible above the fold on P4/P7! */}
+      <div id="results-section" className="order-first rounded-xl border border-[#ccd8d1] bg-white p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-bold text-[#172822]">{t("metrics.title")}</h2>
           <span

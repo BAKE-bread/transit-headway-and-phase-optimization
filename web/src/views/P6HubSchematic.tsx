@@ -385,7 +385,7 @@ export const P6HubSchematic: React.FC<Props> = ({
       </div>
 
       {/* Pure Spatial T-Junction Live Hub Schematic */}
-      <svg viewBox="0 0 820 206" className="h-auto w-full" role="img" aria-label="S1 枢纽晚点等车实时推演图">
+      <svg viewBox="0 0 820 206" preserveAspectRatio="xMidYMid meet" className="mx-auto block h-auto max-h-[250px] w-full" role="img" aria-label="S1 枢纽晚点等车实时推演图">
         {/* Feeder Line A (pure spatial track, zero time ticks!) */}
         <line x1={xALeft} y1={yA} x2={xS1} y2={yA} stroke="#1d5e8a" strokeWidth={3.6} strokeDasharray="7 4" opacity={0.85} />
         <text x={xALeft} y={24} fontSize={10} fontWeight={700} fill="#1d5e8a">

@@ -7,6 +7,7 @@ import { CLASS_STYLE } from "./SchematicView";
 interface Props {
   scenario: OperatingScenario;
   evalOut: EvalOutput;
+  fillHeight?: boolean;
 }
 
 function makeTextSprite(text: string, color = "#172822", bg = "rgba(255,255,255,0.85)"): THREE.Sprite {
@@ -31,38 +32,51 @@ function makeTextSprite(text: string, color = "#172822", bg = "rgba(255,255,255,
   return sp;
 }
 
-const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
+const DEFAULT_CAM = { yaw: 0.62, pitch: 0.45, radius: 24.5 };
+
+const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut, fillHeight = false }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const resetCamRef = useRef<(() => void) | null>(null);
+  const camStateRef = useRef({ ...DEFAULT_CAM });
+  const prevScenarioIdRef = useRef<string>(scenario.meta.id);
+
+  if (prevScenarioIdRef.current !== scenario.meta.id) {
+    prevScenarioIdRef.current = scenario.meta.id;
+    camStateRef.current = { ...DEFAULT_CAM };
+  }
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const width = container.clientWidth || 780;
-    const height = 410;
+    const getSize = () => ({
+      width: Math.max(240, Math.floor(container.clientWidth) || 780),
+      height: Math.max(240, Math.floor(container.clientHeight) || 460),
+    });
+    const initSize = getSize();
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#f7faf8");
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
-    let yaw = 0.65;
-    let pitch = 0.48;
-    let radius = 26.5;
+    const camera = new THREE.PerspectiveCamera(40, initSize.width / initSize.height, 0.1, 200);
 
     const updateCam = () => {
+      const { yaw, pitch, radius } = camStateRef.current;
       camera.position.set(
         radius * Math.cos(pitch) * Math.sin(yaw),
-        radius * Math.sin(pitch) + 3.8,
-        radius * Math.cos(pitch) * Math.cos(yaw),
+        radius * Math.sin(pitch) + 3.6,
+        radius * Math.cos(pitch) * Math.cos(yaw) + 0.5,
       );
-      camera.lookAt(0, 3.8, 0);
+      camera.lookAt(0, 3.6, 0.5);
     };
     updateCam();
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
+    renderer.setSize(initSize.width, initSize.height);
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
@@ -181,9 +195,7 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
     render();
 
     resetCamRef.current = () => {
-      yaw = 0.65;
-      pitch = 0.48;
-      radius = 26.5;
+      camStateRef.current = { ...DEFAULT_CAM };
       updateCam();
       render();
     };
@@ -200,8 +212,8 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
     };
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
-      yaw -= (e.clientX - lastX) * 0.008;
-      pitch = Math.max(0.08, Math.min(1.4, pitch + (e.clientY - lastY) * 0.008));
+      camStateRef.current.yaw -= (e.clientX - lastX) * 0.008;
+      camStateRef.current.pitch = Math.max(0.08, Math.min(1.4, camStateRef.current.pitch + (e.clientY - lastY) * 0.008));
       lastX = e.clientX;
       lastY = e.clientY;
       updateCam();
@@ -212,7 +224,7 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      radius = Math.max(11, Math.min(40, radius + e.deltaY * 0.015));
+      camStateRef.current.radius = Math.max(10, Math.min(40, camStateRef.current.radius + e.deltaY * 0.015));
       updateCam();
       render();
     };
@@ -222,7 +234,27 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
     dom.addEventListener("pointerup", onUp);
     dom.addEventListener("wheel", onWheel, { passive: false });
 
+    let rafResize = 0;
+    const handleResize = () => {
+      if (rafResize) return;
+      rafResize = requestAnimationFrame(() => {
+        rafResize = 0;
+        const { width: w, height: h } = getSize();
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(w, h);
+        render();
+      });
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(handleResize) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", handleResize);
+
     return () => {
+      if (rafResize) cancelAnimationFrame(rafResize);
+      ro?.disconnect();
+      window.removeEventListener("resize", handleResize);
       dom.removeEventListener("pointerdown", onDown);
       dom.removeEventListener("pointermove", onMove);
       dom.removeEventListener("pointerup", onUp);
@@ -234,8 +266,14 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
   const usedClasses = Array.from(new Set(evalOut.trainRuns.map((r) => r.serviceClass)));
 
   return (
-    <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={
+        fillHeight
+          ? "flex h-full min-h-0 flex-col rounded-xl border border-[#ccd8d1] bg-white p-3"
+          : "rounded-xl border border-[#ccd8d1] bg-white p-4"
+      }
+    >
+      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 leading-normal">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-sm font-semibold text-[#172822]">三维时空图</h3>
           <span className="text-xs text-[#4b6158]">底面为线路车站，竖轴为时间，拖拽旋转、滚轮缩放</span>
@@ -253,14 +291,21 @@ const SpaceTimeCubeView: React.FC<Props> = ({ scenario, evalOut }) => {
           <button
             type="button"
             onClick={() => resetCamRef.current?.()}
-            className="inline-flex items-center gap-1 rounded-md border border-[#ccd8d1] px-2 py-1 text-xs font-medium text-[#172822] hover:bg-[#f4f6f4]"
+            className="inline-flex items-center gap-1 rounded-md border border-[#ccd8d1] px-2 py-1 text-xs font-medium leading-normal text-[#172822] hover:bg-[#f4f6f4]"
           >
             <RotateCcw className="h-3 w-3" />
             重置视角
           </button>
         </div>
       </div>
-      <div ref={mountRef} className="h-[410px] w-full cursor-grab overflow-hidden rounded-lg border border-[#dce6e0] active:cursor-grabbing" />
+      <div
+        ref={mountRef}
+        className={
+          fillHeight
+            ? "min-h-[260px] w-full flex-1 cursor-grab overflow-hidden rounded-lg border border-[#dce6e0] active:cursor-grabbing"
+            : "h-[clamp(420px,62vh,640px)] w-full cursor-grab overflow-hidden rounded-lg border border-[#dce6e0] active:cursor-grabbing"
+        }
+      />
     </div>
   );
 };

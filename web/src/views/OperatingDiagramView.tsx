@@ -255,36 +255,52 @@ export const OperatingDiagramView: React.FC<Props> = ({
     });
   };
 
+  const clientToSvg = (clientX: number, clientY: number): { x: number; y: number; scaleX: number } | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const ctm = svg.getScreenCTM();
+    if (ctm && Math.abs(ctm.a) > 1e-6) {
+      const inv = ctm.inverse();
+      const ptSvg = svg.createSVGPoint();
+      ptSvg.x = clientX;
+      ptSvg.y = clientY;
+      const mapped = ptSvg.matrixTransform(inv);
+      return { x: mapped.x, y: mapped.y, scaleX: ctm.a };
+    }
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * W,
+      y: ((clientY - rect.top) / rect.height) * H,
+      scaleX: rect.width / W,
+    };
+  };
+
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (svgRef.current && onCursorMove) {
-      const rect = svgRef.current.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const svgX = ((e.clientX - rect.left) / rect.width) * W;
-        const svgY = ((e.clientY - rect.top) / rect.height) * H;
-        const timeMin = xScale.invert(svgX);
-        if (timeMin >= 0 && timeMin <= maxTime) {
-          const allPts = [
-            ...upperStations.map((st) => ({ st, y: yUpper(st) ?? 0 })),
-            ...(yLower ? lowerStations.map((st) => ({ st, y: yLower(st) ?? 0 })) : []),
-          ];
-          let nearest = allPts[0]?.st ?? "";
-          let bestDist = Infinity;
-          for (const item of allPts) {
-            const d = Math.abs(item.y - svgY);
-            if (d < bestDist) {
-              bestDist = d;
-              nearest = item.st;
-            }
+    const mapped = clientToSvg(e.clientX, e.clientY);
+    if (mapped && onCursorMove) {
+      const timeMin = xScale.invert(mapped.x);
+      if (timeMin >= 0 && timeMin <= maxTime) {
+        const allPts = [
+          ...upperStations.map((st) => ({ st, y: yUpper(st) ?? 0 })),
+          ...(yLower ? lowerStations.map((st) => ({ st, y: yLower(st) ?? 0 })) : []),
+        ];
+        let nearest = allPts[0]?.st ?? "";
+        let bestDist = Infinity;
+        for (const item of allPts) {
+          const d = Math.abs(item.y - mapped.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = item.st;
           }
-          onCursorMove({ station: nearest, timeMin: Math.round(timeMin * 4) / 4 });
-        } else {
-          onCursorMove(null);
         }
+        onCursorMove({ station: nearest, timeMin: Math.round(timeMin * 4) / 4 });
+      } else {
+        onCursorMove(null);
       }
     }
-    if (!dragInfo || !svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const pxPerMin = ((W - pad.left - pad.right) / maxTime) * (rect.width / W);
+    if (!dragInfo || !mapped) return;
+    const pxPerMin = ((W - pad.left - pad.right) / maxTime) * mapped.scaleX;
     const deltaMin = (e.clientX - dragInfo.startX) / Math.max(1, pxPerMin);
     const snapQ = (v: number) => Math.round(v * 4) / 4;
     const snapH = (v: number) => Math.round(v * 2) / 2;
@@ -534,27 +550,33 @@ export const OperatingDiagramView: React.FC<Props> = ({
   const maxDemandRate = evalOut.demandProfile ? Math.max(1, ...evalOut.demandProfile.map((b) => b.rate)) : 1;
 
   return (
-    <div className="rounded-xl border border-[#ccd8d1] bg-white p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={
+        workbenchMode
+          ? "flex min-h-[300px] flex-1 flex-col rounded-xl border border-[#ccd8d1] bg-white p-3"
+          : "rounded-xl border border-[#ccd8d1] bg-white p-3"
+      }
+    >
+      <div className={`${workbenchMode ? "mb-2 shrink-0" : "mb-2"} flex flex-wrap items-center justify-between gap-2`}>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold leading-normal text-[#172822]">列车运行图</h3>
           <span className="text-xs leading-normal text-[#4b6158]">{DRAG_HINT_BY_PT[pt] ?? ""}</span>
         </div>
-        {/* Live real-time telemetry synced with simTime (drag needle or press Play) */}
+        {/* Live real-time telemetry synced with simTime (stable width so playback never wraps/jumps!) */}
         <div
-          className="inline-flex flex-wrap items-center gap-2 rounded-md border border-[#cfe0d7] bg-[#f4f9f6] px-2 py-0.5 font-mono text-[11px] leading-normal text-[#124f40] tabular-nums"
+          className="inline-flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-[#cfe0d7] bg-[#f4f9f6] px-2.5 py-0.5 font-mono text-[11px] leading-normal text-[#124f40] tabular-nums"
           title="拖动运行图中的绿色时刻线可查看任意时刻的在途列车与站台候车情况"
         >
-          <span className="font-bold">时刻 {liveTelemetry.timeText}</span>
+          <span className="min-w-[66px] font-bold">时刻 {liveTelemetry.timeText}</span>
           <span className="text-[#9cb5a8]">|</span>
           <span>
             在途 <b>{liveTelemetry.activeTotal}</b> {pt === "P0" ? "班" : "列"}
             {hasBwd && ` (+${liveTelemetry.activeFwd}/-${liveTelemetry.activeBwd})`}
           </span>
           <span className="text-[#9cb5a8]">|</span>
-          <span>
+          <span className="min-w-[138px]">
             站台候车 <b>{liveTelemetry.totalWaiting}</b> 人
-            {liveTelemetry.busiestSt && liveTelemetry.busiestCnt > 0 && ` · 峰值 ${liveTelemetry.busiestSt}(${liveTelemetry.busiestCnt})`}
+            {liveTelemetry.busiestSt && liveTelemetry.busiestCnt > 0 ? ` · 峰值 ${liveTelemetry.busiestSt}(${liveTelemetry.busiestCnt})` : " · 畅通"}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-[#4b6158]">
@@ -601,17 +623,19 @@ export const OperatingDiagramView: React.FC<Props> = ({
         </div>
       </div>
 
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${W} ${H}`}
-        className={`h-auto w-full touch-none ${dragInfo ? "select-none" : ""}`}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={() => onCursorMove?.(null)}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        role="img"
-        aria-label="列车运行图"
-      >
+      <div className={workbenchMode ? "flex min-h-0 flex-1 items-center justify-center overflow-hidden" : "w-full"}>
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="xMidYMid meet"
+          className={`${workbenchMode ? "h-full w-full" : "h-auto w-full"} touch-none ${dragInfo ? "select-none" : ""}`}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={() => onCursorMove?.(null)}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          role="img"
+          aria-label="列车运行图"
+        >
         <defs>
           <clipPath id="diagram-plot-clip">
             <rect x={pad.left - 8} y={pad.top - 10} width={W - pad.left - pad.right + 16} height={H - pad.top - pad.bottom + 20} />
@@ -666,10 +690,12 @@ export const OperatingDiagramView: React.FC<Props> = ({
         {isY && yLower && (
           <g>
             <line x1={pad.left} y1={splitY} x2={W - pad.right} y2={splitY} stroke="#124f40" strokeWidth={1} strokeDasharray="4 4" opacity={0.4} />
+            <rect x={pad.left + 2} y={splitY - 14} width={118} height={13} rx={3} fill="#ffffff" opacity={0.88} />
             <text x={pad.left + 6} y={splitY - 4} fontSize={9.5} fontWeight={600} fill="#124f40">
               干线与主支（S0–S15）
             </text>
-            <text x={pad.left + 6} y={splitY + 11} fontSize={9.5} fontWeight={600} fill="#1d5e8a">
+            <rect x={pad.left + 2} y={splitY + 2} width={96} height={13} rx={3} fill="#ffffff" opacity={0.88} />
+            <text x={pad.left + 6} y={splitY + 11.5} fontSize={9.5} fontWeight={600} fill="#1d5e8a">
               辅支线（S10–S20）
             </text>
             {lowerStations.map((st, idx) => {
@@ -748,10 +774,9 @@ export const OperatingDiagramView: React.FC<Props> = ({
             fill="transparent"
             className="cursor-ew-resize"
             onPointerDown={(e) => {
-              if (!svgRef.current) return;
-              const rect = svgRef.current.getBoundingClientRect();
-              const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
-              startTimeScrub(e, xScale.invert(svgX));
+              const mapped = clientToSvg(e.clientX, e.clientY);
+              if (!mapped) return;
+              startTimeScrub(e, xScale.invert(mapped.x));
             }}
           >
             <title>点击或左右拖动时间轴查看任意时刻的运行状态</title>
@@ -964,6 +989,7 @@ export const OperatingDiagramView: React.FC<Props> = ({
           </g>
         )}
       </svg>
+      </div>
     </div>
   );
 };
