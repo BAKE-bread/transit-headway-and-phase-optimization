@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
+import sys
 from typing import Optional
 
 from PySide6.QtCore import QBuffer, QIODevice, QUrl
@@ -47,11 +48,17 @@ def register_app_scheme() -> None:
 
 
 def resolve_dist_dir(explicit_dir: Optional[Path] = None) -> Path:
-    """Locate the built frontend static directory (web/dist preferred, docs/app_dist fallback)."""
+    """Locate the built frontend static directory (frozen bundle, web/dist, or docs/app_dist)."""
     if explicit_dir is not None:
         return explicit_dir.resolve()
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "web" / "dist")
+        candidates.append(Path(meipass) / "docs" / "app_dist")
     repo_root = Path(__file__).resolve().parents[2]
-    for cand in (repo_root / "web" / "dist", repo_root / "docs" / "app_dist"):
+    candidates.extend([repo_root / "web" / "dist", repo_root / "docs" / "app_dist"])
+    for cand in candidates:
         if (cand / "index.html").is_file():
             return cand.resolve()
     return (repo_root / "web" / "dist").resolve()

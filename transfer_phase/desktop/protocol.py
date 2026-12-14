@@ -1,23 +1,21 @@
-"""JSON-RPC 2.0 protocol helpers and capability descriptors for the Stage 4.5 desktop workbench (CR-011)."""
+"""JSON-RPC 2.0 protocol helpers and capability descriptors for the desktop workbench."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2.0"
 
 DESKTOP_CAPABILITIES: Dict[str, Any] = {
     "runtime": "desktop",
     "protocol_version": PROTOCOL_VERSION,
     "features": {
-        # Legacy Stage 4 keys retained for backward compatibility
         "live_milp": True,
         "custom_sweep": True,
         "project_dir": True,
         "native_dialogs": True,
         "advanced_interleaving": True,
-        # Stage 4.5 Pro Workbench v2.0 capabilities
         "workbench_layout": True,
         "schema_editors": True,
         "unified_cyclic_composer": True,

@@ -1,4 +1,4 @@
-"""CLI entry point for launching the Stage 4 PySide6 desktop workbench."""
+"""CLI entry point for launching the PySide6 desktop workbench."""
 
 from __future__ import annotations
 

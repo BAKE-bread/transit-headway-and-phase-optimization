@@ -1,4 +1,4 @@
-"""Stage 4 Desktop Shell (PySide6 + QtWebEngine + QWebChannel + Python Worker)."""
+"""Desktop workbench package (PySide6 + QtWebEngine + local Python solver process)."""
 
 from __future__ import annotations
 

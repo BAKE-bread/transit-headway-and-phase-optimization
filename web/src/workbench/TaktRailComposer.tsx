@@ -29,12 +29,12 @@ type ParadigmId =
   | "free_slots";
 
 const PARADIGMS: { id: ParadigmId; label: string }[] = [
-  { id: "core_uniform", label: "M1 核心严格等距" },
-  { id: "pattern_uniform", label: "M2 各交路独立等距" },
-  { id: "compromise_balanced", label: "M3 核心–外围折中" },
-  { id: "anchor_and_fill", label: "M4 主干锚定填缝" },
-  { id: "corridor_spec_enum", label: "M5 区段标准枚举" },
-  { id: "free_slots", label: "M6 全自由单槽" },
+  { id: "core_uniform", label: "核心严格等距" },
+  { id: "pattern_uniform", label: "各交路独立等距" },
+  { id: "compromise_balanced", label: "核心–外围折中" },
+  { id: "anchor_and_fill", label: "主干锚定填缝" },
+  { id: "corridor_spec_enum", label: "区段标准枚举" },
+  { id: "free_slots", label: "全自由单槽" },
 ];
 
 const P3_TEMPLATES: { label: string; seq: ("full" | "short")[] }[] = [
@@ -451,13 +451,13 @@ export const TaktRailComposer: React.FC<Props> = ({
       const b2Stat = calcCyclicGaps("S10", ["branch_secondary", "branch_shuttle"]);
       const kSh = shuttlePattern ? (draft.p4PatternTrips?.[shuttlePattern.id] ?? 0) : 0;
       rows.push({
-        name: "主支线 (S10+)",
+        name: "主支线 (S10–S15)",
         stats: b1Stat ? `${b1Stat.minG.toFixed(1)}/${b1Stat.avgG.toFixed(1)}/${b1Stat.maxG.toFixed(1)}m` : "停开",
         sub: b1Stat ? `${b1Stat.tph.toFixed(1)} 列/h` : undefined,
         status: !b1Stat ? "error" : b1Stat.minG < 2 - 1e-4 ? "error" : "ok",
       });
       rows.push({
-        name: kSh > 0 ? "辅支含穿梭 (S10+)" : "辅支线 (S10+)",
+        name: kSh > 0 ? "辅支含穿梭 (S10–S20)" : "辅支线 (S10–S20)",
         stats: b2Stat ? `${b2Stat.minG.toFixed(1)}/${b2Stat.avgG.toFixed(1)}/${b2Stat.maxG.toFixed(1)}m` : "停开",
         sub: b2Stat ? `最长 ${b2Stat.maxG.toFixed(1)}m · ${b2Stat.tph.toFixed(1)} 列/h` : undefined,
         status: !b2Stat ? "error" : b2Stat.minG < 2 - 1e-4 ? "error" : b2Stat.maxG > b2Stat.avgG * 1.35 ? "warn" : "ok",
@@ -647,19 +647,20 @@ export const TaktRailComposer: React.FC<Props> = ({
             type="button"
             disabled={busy}
             onClick={handleRunM5}
+            title="按核心段与支线频率上下限穷举可行周期序列"
             className="inline-flex items-center gap-1 rounded border border-[#1d5e8a] bg-[#eef5fa] px-2 py-0.5 text-[11px] font-semibold text-[#1d5e8a] hover:bg-[#dfedf7] disabled:opacity-45"
           >
             <Sparkles className="h-3 w-3" />
-            M5 枚举
+            区段标准枚举
           </button>
         </div>
       </div>
 
-      {/* M5 Enumeration compact result ribbon (if present) */}
+      {/* Corridor enumeration compact result ribbon (if present) */}
       {corridorEnumResult && corridorEnumResult.plans.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#dbe9f3] bg-[#f4f9fc] px-3 py-1 text-[11px]">
           <span className="shrink-0 font-semibold text-[#1d5e8a]">
-            M5 可行序列 ({corridorEnumResult.total_feasible})：
+            可行周期序列 ({corridorEnumResult.total_feasible})：
           </span>
           {corridorEnumResult.plans.slice(0, 6).map((plan, idx) => (
             <button
@@ -688,7 +689,7 @@ export const TaktRailComposer: React.FC<Props> = ({
         {/* Col 1: Active Patterns & Ratios */}
         <div className="overflow-y-auto p-2 space-y-1.5">
           <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#4b6158]">
-            <span>交路配比 ({trunkPatterns.length}/4)</span>
+            <span>交路配比（共 {slots.length} 班/周期）</span>
             {pt === "P3" && draft.p3InterleavingMode === "core_uniform" && (
               <button
                 type="button"
@@ -734,12 +735,10 @@ export const TaktRailComposer: React.FC<Props> = ({
             };
             return (
               <div key={p.id} className="flex items-center justify-between gap-1 rounded border border-[#e5ece8] bg-[#fafcfb] px-1.5 py-1">
-                <div className="flex min-w-0 items-center gap-1">
+                <div className="flex min-w-0 items-center gap-1" title={`${st.label} (${code}) ${p.stops[0]}-${p.stops[p.stops.length - 1]}`}>
                   <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: st.color }} />
-                  <span className="font-mono text-[10.5px] font-bold">{code}</span>
-                  <span className="truncate font-mono text-[10px] text-[#4b6158]">
-                    {p.stops[0]}-{p.stops[p.stops.length - 1]}
-                  </span>
+                  <span className="shrink-0 text-[10.5px] font-bold text-[#172822]">{st.label.replace("站站停", "").replace("跨站", "").replace("干线核心小交路", "核心")}</span>
+                  <span className="font-mono text-[9.5px] text-[#4b6158]">({code})</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1 tabular-nums">
                   <button
@@ -827,7 +826,8 @@ export const TaktRailComposer: React.FC<Props> = ({
                 ))}
               </div>
               {(() => {
-                const pcts = slots.map((sl) => Math.max(4, Math.min(94, (sl.time / Math.max(0.5, T)) * 100)));
+                // Keep 00:00 and late-cycle pills strictly inside container bounds (prevents left/right clipping!)
+                const pcts = slots.map((sl) => Math.max(8, Math.min(92, (sl.time / Math.max(0.5, T)) * 100)));
                 const lanes: number[] = [];
                 const lastPctPerLane = [-100, -100];
                 for (let idx = 0; idx < pcts.length; idx++) {

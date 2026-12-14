@@ -1,4 +1,4 @@
-"""Thin PySide6 + QtWebEngine desktop shell (Web-first architecture, zero Qt business charts)."""
+"""Desktop workbench shell powered by PySide6 and QtWebEngine."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def launch_desktop(
     register_app_scheme()
 
     from PySide6.QtCore import QTimer, QUrl
-    from PySide6.QtGui import QAction
+    from PySide6.QtGui import QAction, QIcon
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -109,8 +109,17 @@ def launch_desktop(
         qt_args.append("--disable-gpu")
 
     app = QApplication(qt_args)
-    app.setApplicationName("轨道交通发车间隔与相位优化实验台")
+    app.setApplicationName("轨道交通发车间隔与相位优化工作台")
     app.setApplicationVersion(APP_VERSION)
+
+    icon_candidates = [
+        Path(__file__).resolve().parents[2] / "assets" / "icons" / "app-icon.svg",
+        Path(getattr(sys, "_MEIPASS", "")) / "assets" / "icons" / "app-icon.svg",
+    ]
+    for icon_path in icon_candidates:
+        if icon_path.is_file():
+            app.setWindowIcon(QIcon(str(icon_path)))
+            break
 
     resolved_dist = resolve_dist_dir(dist_dir)
     if not dev_url and not (resolved_dist / "index.html").is_file():
@@ -120,7 +129,7 @@ def launch_desktop(
     class WorkbenchWindow(QMainWindow):
         def __init__(self) -> None:
             super().__init__()
-            self.setWindowTitle(f"轨道交通发车间隔与相位优化实验台 · 本地计算版 v{APP_VERSION}")
+            self.setWindowTitle(f"轨道交通发车间隔与相位优化工作台 v{APP_VERSION}")
             self.resize(1440, 920)
             self.setMinimumSize(1024, 680)
 
@@ -161,25 +170,27 @@ def launch_desktop(
             mb = self.menuBar()
             m_file = mb.addMenu("文件(&F)")
 
-            act_open = QAction("打开方案 JSON / .topt…", self)
+            act_open = QAction("打开单方案 (.json)…", self)
             act_open.setShortcut("Ctrl+O")
             act_open.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-open'))"))
             m_file.addAction(act_open)
 
-            act_open_dir = QAction("打开工程目录 (.topt)…", self)
+            act_open_dir = QAction("打开多变体工程 (.topt)…", self)
             act_open_dir.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-open-dir'))"))
             m_file.addAction(act_open_dir)
+
+            m_file.addSeparator()
 
             act_save = QAction("保存当前方案 / 工程…", self)
             act_save.setShortcut("Ctrl+S")
             act_save.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-save'))"))
             m_file.addAction(act_save)
 
-            act_save_dir = QAction("另存为工程目录 (.topt)…", self)
+            act_save_dir = QAction("另存为多变体工程 (.topt)…", self)
             act_save_dir.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-save-dir'))"))
             m_file.addAction(act_save_dir)
 
-            act_export = QAction("导出工程交付物 (CSV/报告)…", self)
+            act_export = QAction("导出工程交付物 (CSV / 报告)…", self)
             act_export.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-export'))"))
             m_file.addAction(act_export)
 
@@ -190,30 +201,64 @@ def launch_desktop(
             m_file.addAction(act_quit)
 
             m_view = mb.addMenu("视图(&V)")
-            act_reload = QAction("重新加载界面", self)
-            act_reload.setShortcut("F5")
-            act_reload.triggered.connect(self.view.reload)
-            m_view.addAction(act_reload)
+            act_left = QAction("切换左侧导航栏 (Ctrl+B)", self)
+            act_left.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-toggle-left'))"))
+            m_view.addAction(act_left)
 
-            act_reset_zoom = QAction("重置缩放 (100%)", self)
+            act_bottom = QAction("切换底部工作台 (Ctrl+J)", self)
+            act_bottom.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-toggle-bottom'))"))
+            m_view.addAction(act_bottom)
+
+            act_right = QAction("切换右侧检查器 (Ctrl+I)", self)
+            act_right.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-toggle-right'))"))
+            m_view.addAction(act_right)
+
+            act_schem = QAction("切换线路拓扑示意 (S)", self)
+            act_schem.triggered.connect(lambda: self.page.runJavaScript("window.dispatchEvent(new CustomEvent('desktop-menu-toggle-schematic'))"))
+            m_view.addAction(act_schem)
+
+            m_view.addSeparator()
+            act_reset_zoom = QAction("重置界面缩放 (100%)", self)
             act_reset_zoom.setShortcut("Ctrl+0")
             act_reset_zoom.triggered.connect(lambda: self.view.setZoomFactor(1.0))
             m_view.addAction(act_reset_zoom)
 
+            act_reload = QAction("重新加载工作台", self)
+            act_reload.triggered.connect(self._confirm_reload)
+            m_view.addAction(act_reload)
+
             m_help = mb.addMenu("帮助(&H)")
-            act_about = QAction("关于本地计算版", self)
+            act_about = QAction("关于本软件", self)
             act_about.triggered.connect(self._show_about)
             m_help.addAction(act_about)
 
+        def _confirm_reload(self) -> None:
+            box = QMessageBox(self)
+            box.setWindowTitle("重新加载工作台")
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText("重新加载将恢复初始工作区状态，未保存的草稿改动将会丢失。确定继续吗？")
+            btn_ok = box.addButton("重新加载", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() == btn_ok:
+                self.view.reload()
+
         def _show_about(self) -> None:
-            QMessageBox.information(
-                self,
-                "关于本地计算版",
-                f"轨道交通发车间隔与相位优化实验台 v{APP_VERSION}\n\n"
-                "架构：Web-first (React + TypeScript + D3 + ECharts)\n"
-                "桌面外壳：PySide6 + QtWebEngine + QWebChannel\n"
-                "后台求解：独立 Python Worker 进程（支持实时精确求解、参数扫描与中途取消）",
+            box = QMessageBox(self)
+            box.setWindowTitle("关于本软件")
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(f"轨道交通发车间隔与相位优化工作台 v{APP_VERSION}")
+            box.setInformativeText(
+                "面向轨道交通运营排班与运筹建模的离线本地计算软件。\n\n"
+                "主要能力：\n"
+                "• 覆盖单站与全线高峰排班、双换乘站同步、大小交路、Y 形分叉线、末班车天窗、晚点等车权衡与快慢车越行等 8 类场景；\n"
+                "• 支持实时运行图交互、周期交路编排、变量锁定下的多候选优化、车底周转链核查与多维参数实验；\n"
+                "• 全部计算与工程文件（.json / .topt / CSV）均在本地离线完成，不上传外部数据。\n\n"
+                "常用快捷键：空格播放/暂停 · Ctrl+Z 撤销 · Ctrl+S 保存 · Ctrl+B/J/I 切换面板\n"
+                "开源许可：GNU General Public License v3.0 (GPLv3)"
             )
+            box.addButton("确定", QMessageBox.ButtonRole.AcceptRole)
+            box.exec()
 
         def closeEvent(self, event) -> None:  # noqa: N802
             self.bridge.shutdown()

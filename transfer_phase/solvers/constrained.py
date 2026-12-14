@@ -1212,7 +1212,13 @@ def solve_v2(
     eff_locks, suspended_locks = _normalize_scope_locks(pt, scope, request.get("locks") or {}, working_draft)
 
     if progress_cb:
-        progress_cb(2, 4, f"正在按 {solve_mode} 模式求解 {pt}…", None)
+        mode_zh = {
+            "local_polish": "局部精调",
+            "diverse_topk": "多样候选",
+            "pareto_frontier": "帕累托前沿",
+            "global_explore": "全局探索",
+        }.get(solve_mode, solve_mode)
+        progress_cb(2, 4, f"正在按「{mode_zh}」模式求解 {pt}…", None)
 
     raw_cands = (
         _collect_p3_candidates(scen, working_draft, eff_locks, profile)

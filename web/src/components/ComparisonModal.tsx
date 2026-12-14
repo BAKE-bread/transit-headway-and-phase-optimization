@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { X, Sparkles, ArrowRight } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
+import type { PinnedSnapshot } from "../store/useAppStore";
 import { formatClockTime } from "../evaluator/core";
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
   optimalDraft: DraftControls;
   evalOut: EvalOutput;
   optimalOut: EvalOutput;
+  snapshot?: PinnedSnapshot | null;
   hasValidReferenceOptimal: boolean;
   onApplyOptimal: () => void;
   onOpenAnalysis: () => void;
@@ -90,6 +92,7 @@ export const ComparisonModal: React.FC<Props> = ({
   optimalDraft,
   evalOut,
   optimalOut,
+  snapshot,
   hasValidReferenceOptimal,
   onApplyOptimal,
   onOpenAnalysis,
@@ -161,7 +164,7 @@ export const ComparisonModal: React.FC<Props> = ({
       <div ref={dialogRef} className="w-full max-w-lg rounded-xl border border-[#ccd8d1] bg-white p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <h3 id="compare-modal-title" className="text-base font-bold text-[#172822]">
-            当前方案与预计算参考对比
+            {snapshot ? "方案对照（当前 / 已记录 / 参考）" : "当前方案与预计算参考对比"}
           </h3>
           <button
             ref={closeBtnRef}
@@ -174,14 +177,23 @@ export const ComparisonModal: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 rounded-lg bg-[#f4f6f4] p-3 text-xs tabular-nums">
+        <div className={`grid gap-3 rounded-lg bg-[#f4f6f4] p-3 text-xs tabular-nums ${snapshot ? "grid-cols-3" : "grid-cols-2"}`}>
           <div>
-            <div className="text-[#4b6158]">当前方案（{evalOut.primaryMetricLabel}）</div>
+            <div className="text-[#4b6158]">当前方案 · {evalOut.primaryMetricLabel}</div>
             <div className="mt-0.5 text-lg font-bold text-[#172822]">{evalOut.primaryMetricValue.toFixed(2)}</div>
             <div className="text-[#4b6158]">
               {fleetLabel} {evalOut.fleetActive} {unit} · {evalOut.feasible ? "可行" : "有冲突"}
             </div>
           </div>
+          {snapshot && (
+            <div className="border-l border-[#dce6e0] pl-3">
+              <div className="text-[#1d5e8a]">已记录方案</div>
+              <div className="mt-0.5 text-lg font-bold text-[#1d5e8a]">{snapshot.output.primaryMetricValue.toFixed(2)}</div>
+              <div className="text-[#4b6158]">
+                {fleetLabel} {snapshot.output.fleetActive} {unit} · {snapshot.output.feasible ? "可行" : "有冲突"}
+              </div>
+            </div>
+          )}
           <div className="border-l border-[#dce6e0] pl-3">
             <div className="text-[#124f40]">预计算参考</div>
             {hasValidReferenceOptimal ? (

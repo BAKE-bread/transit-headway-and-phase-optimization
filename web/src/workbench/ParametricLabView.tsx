@@ -420,7 +420,7 @@ export const ParametricLabView: React.FC<Props> = ({
       <div className="flex min-h-0 flex-col overflow-auto p-3">
         {!labResult ? (
           <div className="flex h-full items-center justify-center text-[#4b6158]">
-            在左侧选择实验类型与扫描轴，点击「启动实验」在独立 Python 进程中计算。
+            在左侧选择实验类型与扫描轴，点击「启动实验」在本地求解引擎中计算。
           </div>
         ) : (
           <div className="space-y-3">

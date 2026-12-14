@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
-import { Lock, Unlock, Play, Square, Eye, Check, GitBranch, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
+import { Lock, Unlock, Play, Square, Eye, Check, GitBranch, AlertTriangle, ChevronDown, ChevronRight, SlidersHorizontal, Sparkles, CircleDot, ArrowLeftRight } from "lucide-react";
 import type { DraftControls, EvalOutput, OperatingScenario } from "../evaluator/types";
 import {
   DEFAULT_OBJECTIVE_PROFILE,
@@ -256,12 +256,12 @@ export const RightInspectorPane: React.FC<Props> = ({
     }));
     chart.setOption({
       animation: false,
-      grid: { left: 40, right: 12, top: 14, bottom: 24 },
+      grid: { left: 42, right: 28, top: 14, bottom: 26 },
       tooltip: {
         trigger: "item",
         formatter: (p: any) => `${p.data.name}<br/>车底 ${p.data.value[0]} · 指标 ${Number(p.data.value[1]).toFixed(2)}`,
       },
-      xAxis: { type: "value", name: "列", nameGap: 4, scale: true, minInterval: 1, axisLabel: { fontSize: 9.5 } },
+      xAxis: { type: "value", name: "车底(列)", nameLocation: "middle", nameGap: 16, scale: true, minInterval: 1, axisLabel: { fontSize: 9.5 }, nameTextStyle: { fontSize: 9.5 } },
       yAxis: { type: "value", scale: true, axisLabel: { fontSize: 9.5 } },
       series: [
         {
@@ -298,31 +298,32 @@ export const RightInspectorPane: React.FC<Props> = ({
 
   return (
     <aside className="flex h-full flex-col border-l border-[#ccd8d1] bg-white text-xs text-[#172822]">
-      {/* 3 mutually exclusive tabs */}
+      {/* 3 mutually exclusive tabs with crisp scanning icons */}
       <div className="grid grid-cols-3 border-b border-[#ccd8d1] bg-[#f8faf9] text-[11.5px] font-semibold">
         {(
           [
-            ["props", "属性"],
-            ["locks", "约束锁"],
-            ["solver", `求解${solveResult?.candidates.length ? ` (${solveResult.candidates.length})` : ""}`],
+            ["props", "属性", SlidersHorizontal],
+            ["locks", "约束锁", Lock],
+            ["solver", `求解${solveResult?.candidates.length ? ` (${solveResult.candidates.length})` : ""}`, Sparkles],
           ] as const
-        ).map(([key, lbl]) => (
+        ).map(([key, lbl, Icon]) => (
           <button
             key={key}
             type="button"
             onClick={() => onTabChange(key)}
-            className={`border-b-2 py-2 transition ${
+            className={`inline-flex items-center justify-center gap-1 border-b-2 py-2 transition ${
               activeTab === key
                 ? "border-[#124f40] bg-white text-[#124f40]"
                 : "border-transparent text-[#4b6158] hover:bg-[#eff4f1]"
             }`}
           >
-            {lbl}
+            <Icon className="h-3 w-3 shrink-0" />
+            <span>{lbl}</span>
           </button>
         ))}
       </div>
 
-      {/* Persistent 5-layer semantic lock badges (review-5.md: no L1-L3 clash!) */}
+      {/* Persistent 5-layer semantic lock badges (uniform Lucide icons, zero emoji mismatch!) */}
       <div className="flex items-center justify-between gap-1 border-b border-[#e5ece8] bg-[#fafcfb] px-2.5 py-1.5">
         {layerStatus.map((ls) => (
           <button
@@ -330,7 +331,7 @@ export const RightInspectorPane: React.FC<Props> = ({
             type="button"
             onClick={() => onTabChange("locks")}
             title={`${ls.layer}：${ls.state === "pinned" ? "已锁定" : ls.state === "bounded" ? "范围约束" : "自由优化"}`}
-            className={`flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
               ls.state === "pinned"
                 ? "border border-[#172822] bg-[#e5ece8] text-[#172822]"
                 : ls.state === "bounded"
@@ -339,7 +340,13 @@ export const RightInspectorPane: React.FC<Props> = ({
             }`}
           >
             <span>{ls.layer}</span>
-            <span>{ls.state === "pinned" ? "🔒" : ls.state === "bounded" ? "⇿" : "○"}</span>
+            {ls.state === "pinned" ? (
+              <Lock className="h-2.5 w-2.5 shrink-0" />
+            ) : ls.state === "bounded" ? (
+              <ArrowLeftRight className="h-2.5 w-2.5 shrink-0" />
+            ) : (
+              <CircleDot className="h-2.5 w-2.5 shrink-0 opacity-60" />
+            )}
           </button>
         ))}
       </div>
@@ -467,8 +474,18 @@ export const RightInspectorPane: React.FC<Props> = ({
                 </>
               )}
               {(pt === "P0" || pt === "P1") && (
-                <div className="text-[11px] text-[#4b6158]">
-                  共 {(draft.departures ?? []).length} 班（{evalOut.cycleOrHorizon} 分钟窗口，平均 {evalOut.maxTph.toFixed(1)} 班/h）；可在运行图拖动单班圆点，或在「数据表」逐班编辑。
+                <div className="space-y-2 text-[11px] text-[#4b6158]">
+                  <div>
+                    共 {(draft.departures ?? []).length} 班（{evalOut.cycleOrHorizon} 分钟窗口，平均 {evalOut.maxTph.toFixed(1)} 班/h）；可在运行图拖动单班圆点，或在「数据表」逐班编辑。
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onTabChange("solver")}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded border border-[#124f40]/40 bg-[#edf6f1] px-2 py-1 text-[11px] font-semibold text-[#124f40] hover:bg-[#dff0e7]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    去求解器自动优化排班 →
+                  </button>
                 </div>
               )}
             </div>
@@ -516,7 +533,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                     </select>
                   </label>
                   <NumRow
-                    label="候车权重 α_w"
+                    label="候车时间权重（相对乘车）"
                     value={objectiveProfile.weights.wait}
                     min={0.5}
                     max={4.0}
@@ -524,7 +541,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                     onChange={(v) => onUpdateObjectiveProfile({ id: "custom", weights: { ...objectiveProfile.weights, wait: v } })}
                   />
                   <NumRow
-                    label="换乘惩罚 π_xfer (m)"
+                    label="换乘附加惩罚 (min)"
                     value={objectiveProfile.weights.transfer_penalty}
                     min={0}
                     max={8}
@@ -532,7 +549,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                     onChange={(v) => onUpdateObjectiveProfile({ id: "custom", weights: { ...objectiveProfile.weights, transfer_penalty: v } })}
                   />
                   <NumRow
-                    label="车底影子成本 μ_fleet"
+                    label="车底边际成本权重"
                     value={objectiveProfile.penalties.fleet_shadow_cost}
                     min={0}
                     max={1.0}
@@ -540,7 +557,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                     onChange={(v) => onUpdateObjectiveProfile({ id: "custom", penalties: { ...objectiveProfile.penalties, fleet_shadow_cost: v } })}
                   />
                   <NumRow
-                    label="均匀度惩罚 μ_cv"
+                    label="发车不均惩罚系数"
                     value={objectiveProfile.penalties.cv_uniformity_penalty}
                     min={0}
                     max={5.0}
@@ -558,7 +575,7 @@ export const RightInspectorPane: React.FC<Props> = ({
                 onClick={() => setOpenBehBox((v) => !v)}
                 className="flex w-full items-center justify-between px-2.5 py-2 text-[11px] font-bold text-[#172822]"
               >
-                <span>行为层 B 与车底规则</span>
+                <span>乘客行为与车底套跑规则</span>
                 {openBehBox ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
               </button>
               {openBehBox && (
@@ -639,7 +656,15 @@ export const RightInspectorPane: React.FC<Props> = ({
                                 ? valDisp
                                   ? "开启（对称）"
                                   : "关闭（独立）"
-                                : fmtDiffVal(valDisp)}
+                                : it.key === "p7_bidirectional"
+                                  ? valDisp
+                                    ? "双向协同耦合"
+                                    : "仅单向优化"
+                                  : typeof valDisp === "boolean"
+                                    ? valDisp
+                                      ? "已开启"
+                                      : "未开启"
+                                    : fmtDiffVal(valDisp)}
                         </div>
                       )}
                     </div>

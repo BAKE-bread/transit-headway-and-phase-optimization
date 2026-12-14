@@ -23,6 +23,16 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  Activity,
+  Table2,
+  GitCompare,
+  Repeat,
+  FlaskConical,
+  Box,
+  Clock,
+  Compass,
+  ShieldCheck,
+  Users,
 } from "lucide-react";
 import { bridge } from "../bridge/client";
 import { useAppStore } from "../store/useAppStore";
@@ -158,12 +168,22 @@ export const ProWorkbenchShell: React.FC = () => {
     if (mainMode === "cube3d" && !supports3D) setMainMode("diagram");
   }, [st.scenarioId, pt]);
 
-  // Fetch lab parameters when entering Lab mode
+  // Fetch lab parameters when entering Lab mode; auto-collapse schematic strip to maximize Lab canvas
   useEffect(() => {
     if (mainMode === "lab" || (activeSplit && splitSecondary === "lab")) {
       st.fetchLabParameters();
     }
+    if (mainMode === "lab" && !activeSplit) {
+      setShowSchematic(false);
+    }
   }, [mainMode, activeSplit, splitSecondary, st.scenarioId]);
+
+  // Auto-populate rotation chain when entering 周转链 view (no empty click-to-load screen!)
+  useEffect(() => {
+    if ((mainMode === "rotation" || (activeSplit && splitSecondary === "rotation")) && !st.rotationResult) {
+      st.refreshRotations();
+    }
+  }, [mainMode, activeSplit, splitSecondary, st.scenarioId, st.draftRevision]);
 
   // Auto-switch right inspector to Solver tab when a solve completes
   useEffect(() => {
@@ -214,18 +234,33 @@ export const ProWorkbenchShell: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [st.showLawsModal, st.showCompareModal]);
 
-  // Listen to additional desktop menu events (open .topt dir / export deliverables)
+  // Listen to native desktop menu events (file I/O + view panel toggles)
   useEffect(() => {
     const onOpenDir = () => useAppStore.getState().openNativeProject({ mode: "dir" });
     const onSaveDir = () => useAppStore.getState().saveNativeProject({ mode: "dir" });
     const onExport = () => useAppStore.getState().exportDeliverables(exportFormats);
+    const onToggleLeft = () => setLeftOpen((v) => !v);
+    const onToggleBottom = () => {
+      setBottomMax(false);
+      setBottomOpen((v) => !v);
+    };
+    const onToggleRight = () => setRightOpen((v) => !v);
+    const onToggleSchematic = () => setShowSchematic((v) => !v);
     window.addEventListener("desktop-menu-open-dir", onOpenDir);
     window.addEventListener("desktop-menu-save-dir", onSaveDir);
     window.addEventListener("desktop-menu-export", onExport);
+    window.addEventListener("desktop-menu-toggle-left", onToggleLeft);
+    window.addEventListener("desktop-menu-toggle-bottom", onToggleBottom);
+    window.addEventListener("desktop-menu-toggle-right", onToggleRight);
+    window.addEventListener("desktop-menu-toggle-schematic", onToggleSchematic);
     return () => {
       window.removeEventListener("desktop-menu-open-dir", onOpenDir);
       window.removeEventListener("desktop-menu-save-dir", onSaveDir);
       window.removeEventListener("desktop-menu-export", onExport);
+      window.removeEventListener("desktop-menu-toggle-left", onToggleLeft);
+      window.removeEventListener("desktop-menu-toggle-bottom", onToggleBottom);
+      window.removeEventListener("desktop-menu-toggle-right", onToggleRight);
+      window.removeEventListener("desktop-menu-toggle-schematic", onToggleSchematic);
     };
   }, [exportFormats]);
 
@@ -239,7 +274,8 @@ export const ProWorkbenchShell: React.FC = () => {
         const cand = st.solveResult.candidates.find((c) => c.candidate_id === targetId);
         if (cand) {
           ghostDraft = { ...st.draft, ...cand.draft };
-          label = `候选 ${cand.candidate_id}`;
+          const cIdx = st.solveResult.candidates.findIndex((c) => c.candidate_id === targetId) + 1;
+          label = `候选 #${cIdx > 0 ? cIdx : cand.candidate_id}`;
         }
       }
     }
@@ -304,8 +340,8 @@ export const ProWorkbenchShell: React.FC = () => {
           : `${st.evalOutput.fleetActive}${flMax ? ` / ${flMax}` : ""} 列`,
     });
     items.push({
-      name: "最高开行频率上限",
-      status: `${st.evalOutput.maxTph.toFixed(1)} 列/h${st.draft.maxTphLimit ? ` (≤ ${st.draft.maxTphLimit})` : ""}`,
+      name: pt === "P0" ? "发车频率与最大间隔" : "最高开行频率上限",
+      status: `${st.evalOutput.maxTph.toFixed(1)} ${pt === "P0" ? "班/h" : "列/h"}${st.draft.maxTphLimit ? ` (≤ ${st.draft.maxTphLimit})` : ""}`,
     });
     if (["P2", "P3", "P4", "P7"].includes(pt)) {
       items.push({ name: "同向追踪安全最小间隔", status: "≥ 2.0m（全断面通过）" });
@@ -411,8 +447,11 @@ export const ProWorkbenchShell: React.FC = () => {
               </span>
             )}
           </div>
-          <span className="text-[11px] text-[#4b6158] tabular-nums">
-            {SCENARIO_META[st.scenarioId]?.title ?? st.scenario.meta.id}
+          <span
+            title={SCENARIO_META[st.scenarioId]?.goal ?? ""}
+            className="hidden min-w-0 max-w-[460px] truncate text-[11px] text-[#4b6158] xl:inline"
+          >
+            {SCENARIO_META[st.scenarioId]?.goal ?? SCENARIO_META[st.scenarioId]?.title ?? st.scenario.meta.id}
           </span>
         </div>
 
@@ -512,13 +551,25 @@ export const ProWorkbenchShell: React.FC = () => {
     return renderDiagramPane();
   };
 
-      const modeTabs: { id: MainMode; label: string; visible: boolean }[] = [
-    { id: "diagram", label: pt === "P6" ? "枢纽推演" : "运行图", visible: true },
-    { id: "table", label: "数据表", visible: true },
-    { id: "compare", label: "变体比选", visible: true },
-    { id: "rotation", label: "周转链", visible: true },
-    { id: "lab", label: "实验台", visible: true },
-    { id: "cube3d", label: "3D", visible: supports3D },
+  const shortMetricLabel =
+    pt === "P0" || pt === "P1"
+      ? "平均候车"
+      : pt === "P2"
+        ? "换乘总耗时"
+        : pt === "P5"
+          ? "综合得分"
+          : pt === "P6"
+            ? "期望代价"
+            : "人均耗时";
+  const metricUnit = pt === "P2" || pt === "P6" ? "人·m" : pt === "P5" ? "" : "m";
+
+  const modeTabs: { id: MainMode; label: string; icon: React.ComponentType<{ className?: string }>; visible: boolean }[] = [
+    { id: "diagram", label: pt === "P6" ? "枢纽推演" : "运行图", icon: Activity, visible: true },
+    { id: "table", label: "数据表", icon: Table2, visible: true },
+    { id: "compare", label: "变体比选", icon: GitCompare, visible: true },
+    { id: "rotation", label: "周转链", icon: Repeat, visible: true },
+    { id: "lab", label: "实验台", icon: FlaskConical, visible: true },
+    { id: "cube3d", label: "3D", icon: Box, visible: supports3D },
   ];
 
   return (
@@ -593,12 +644,13 @@ export const ProWorkbenchShell: React.FC = () => {
           </div>
         </div>
 
-        {/* Center: Primary View Mode Switcher (strict whitespace-nowrap so 1051px never wraps!) */}
+        {/* Center: Primary View Mode Switcher (crisp icon + short label, zero wrapping!) */}
         <nav aria-label="工作台视图模式" className="flex shrink-0 items-center gap-0.5 rounded-md bg-black/20 p-0.5">
           {modeTabs
             .filter((m) => m.visible)
             .map((m) => {
               const active = activeSplit ? m.id === "diagram" || m.id === splitSecondary : mainMode === m.id;
+              const Icon = m.icon;
               return (
                 <button
                   key={m.id}
@@ -610,11 +662,12 @@ export const ProWorkbenchShell: React.FC = () => {
                       setMainMode(m.id);
                     }
                   }}
-                  className={`whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold transition ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold transition ${
                     active ? "bg-white text-[#12372e]" : "text-white/85 hover:bg-white/10"
                   }`}
                 >
-                  {m.label}
+                  <Icon className="h-3 w-3 shrink-0" />
+                  <span>{m.label}</span>
                 </button>
               );
             })}
@@ -628,18 +681,19 @@ export const ProWorkbenchShell: React.FC = () => {
               setBottomOpen(true);
               setBottomTab("groups");
             }}
-            title={`点击查看「${pt === "P6" ? "成本构成" : "分群明细"}」`}
+            title={`${st.evalOutput.primaryMetricLabel}：${st.evalOutput.primaryMetricValue.toFixed(2)} · 点击查看「${pt === "P6" ? "成本构成" : "分群明细"}」`}
             className="hidden items-center gap-1.5 rounded border-r border-white/20 px-1.5 py-0.5 text-[11px] hover:bg-white/10 lg:flex"
           >
-            <span className="hidden max-w-[96px] truncate text-white/80 xl:inline">{st.evalOutput.primaryMetricLabel}</span>
+            <span className="hidden whitespace-nowrap text-white/80 xl:inline">{shortMetricLabel}</span>
             <span className="font-mono text-xs font-bold text-emerald-200">
               {st.evalOutput.primaryMetricValue.toFixed(2)}
+              {metricUnit && <span className="ml-0.5 text-[10px] font-normal text-emerald-100/80">{metricUnit}</span>}
             </span>
-            <span className="text-white/75">
+            <span className="whitespace-nowrap text-white/75">
               {st.evalOutput.fleetActive}{pt === "P0" ? "班" : "列"}
               {st.evalOutput.fleetMax ? `/${st.evalOutput.fleetMax}` : ""}
             </span>
-            <span className="hidden text-white/70 xl:inline">
+            <span className="hidden whitespace-nowrap text-white/70 2xl:inline">
               实测 {st.evalOutput.maxTph.toFixed(1)}{pt === "P0" ? "班/h" : "列/h"}
             </span>
           </button>
@@ -670,7 +724,7 @@ export const ProWorkbenchShell: React.FC = () => {
             )}
           </button>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={st.togglePlaying}
@@ -680,6 +734,7 @@ export const ProWorkbenchShell: React.FC = () => {
               {st.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
               <span>{st.speed}×</span>
             </button>
+            <span className="h-3.5 w-px bg-white/20" aria-hidden="true" />
             <button
               type="button"
               onClick={handleToggleSplit}
@@ -690,22 +745,25 @@ export const ProWorkbenchShell: React.FC = () => {
                     ? "左右 50/50 分屏（运行图 + 辅助视图）"
                     : "自动收起侧栏并进入左右分屏"
               }
-              className={`rounded p-1 transition ${
-                activeSplit ? "bg-white text-[#12372e]" : "text-white/85 hover:bg-white/15"
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                activeSplit ? "bg-white font-semibold text-[#12372e]" : "text-white/85 hover:bg-white/15"
               }`}
               aria-label="切换左右分屏"
             >
-              <Columns2 className="h-3.5 w-3.5" />
+              <Columns2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">分屏</span>
             </button>
             <button
               type="button"
               onClick={() => st.setShowLawsModal(true)}
-              title="通用调度规律 F1–F6"
-              className="rounded p-1 text-white/85 hover:bg-white/15"
+              title="通用调度规律 (F1–F6)"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-white/85 hover:bg-white/15"
               aria-label="通用调度规律"
             >
-              <BookOpen className="h-3.5 w-3.5" />
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">规律</span>
             </button>
+            <span className="h-3.5 w-px bg-white/20" aria-hidden="true" />
             <button
               type="button"
               onClick={() => setLeftOpen((v) => !v)}
@@ -807,28 +865,6 @@ export const ProWorkbenchShell: React.FC = () => {
           >
             <Layers className="h-3.5 w-3.5" />
             <span className="mt-0.5 text-[9px] font-semibold leading-none">算例</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRightOpen(true);
-              setInspectorTab("solver");
-            }}
-            title="求解器与候选暂存池"
-            aria-label="候选暂存池"
-            className={`relative flex w-10 flex-col items-center justify-center rounded-md py-1 transition ${
-              rightOpen && inspectorTab === "solver"
-                ? "bg-[#1d5e8a] text-white"
-                : "text-[#4b6158] hover:bg-white/80"
-            }`}
-          >
-            <ListChecks className="h-3.5 w-3.5" />
-            <span className="mt-0.5 text-[9px] font-semibold leading-none">求解</span>
-            {(st.solveResult?.candidates.length ?? 0) > 0 && (
-              <span className="absolute right-0.5 top-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#1d5e8a] px-0.5 font-mono text-[9px] font-bold text-white ring-1 ring-white">
-                {st.solveResult!.candidates.length}
-              </span>
-            )}
           </button>
           <button
             type="button"
@@ -995,6 +1031,9 @@ export const ProWorkbenchShell: React.FC = () => {
                           <span className={`font-mono text-[10px] ${active ? "text-emerald-200" : "text-[#4b6158]"}`}>
                             {id.split("_")[0].toUpperCase()}
                           </span>
+                        </div>
+                        <div className={`mt-0.5 truncate text-[10px] ${active ? "text-emerald-100/85" : "text-[#4b6158]"}`}>
+                          {meta.cue}
                         </div>
                       </button>
                     );
@@ -1178,12 +1217,13 @@ export const ProWorkbenchShell: React.FC = () => {
                       setBottomTab("takt");
                       setBottomOpen(true);
                     }}
-                    className={`rounded px-2 py-0.5 font-semibold ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
                       bottomOpen && bottomTab === "takt"
                         ? "bg-[#124f40] text-white"
                         : "text-[#4b6158] hover:bg-[#e9f2ec]"
                     }`}
                   >
+                    <Clock className="h-3 w-3 shrink-0" />
                     周期编排
                   </button>
                 )}
@@ -1194,12 +1234,13 @@ export const ProWorkbenchShell: React.FC = () => {
                       setBottomTab("clock");
                       setBottomOpen(true);
                     }}
-                    className={`rounded px-2 py-0.5 font-semibold ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
                       bottomOpen && bottomTab === "clock"
                         ? "bg-[#124f40] text-white"
                         : "text-[#4b6158] hover:bg-[#e9f2ec]"
                     }`}
                   >
+                    <Compass className="h-3 w-3 shrink-0" />
                     时钟与间隔
                   </button>
                 )}
@@ -1215,6 +1256,7 @@ export const ProWorkbenchShell: React.FC = () => {
                       : "text-[#4b6158] hover:bg-[#e9f2ec]"
                   }`}
                 >
+                  <ShieldCheck className="h-3 w-3 shrink-0" />
                   审计台
                   {auditRows.length > 0 && (
                     <span
@@ -1236,12 +1278,13 @@ export const ProWorkbenchShell: React.FC = () => {
                     setBottomTab("groups");
                     setBottomOpen(true);
                   }}
-                  className={`rounded px-2 py-0.5 font-semibold ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
                     bottomOpen && bottomTab === "groups"
                       ? "bg-[#124f40] text-white"
                       : "text-[#4b6158] hover:bg-[#e9f2ec]"
                   }`}
                 >
+                  <Users className="h-3 w-3 shrink-0" />
                   {pt === "P6" ? `成本构成 (${st.evalOutput.groups.length})` : `分群 (${st.evalOutput.groups.length})`}
                 </button>
                 <button
@@ -1250,12 +1293,13 @@ export const ProWorkbenchShell: React.FC = () => {
                     setBottomTab("tasks");
                     setBottomOpen(true);
                   }}
-                  className={`rounded px-2 py-0.5 font-semibold ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
                     bottomOpen && bottomTab === "tasks"
                       ? "bg-[#124f40] text-white"
                       : "text-[#4b6158] hover:bg-[#e9f2ec]"
                   }`}
                 >
+                  <ListChecks className="h-3 w-3 shrink-0" />
                   任务
                 </button>
               </div>
@@ -1458,7 +1502,7 @@ export const ProWorkbenchShell: React.FC = () => {
                   <div className="space-y-2 p-2.5 text-[11px] tabular-nums">
                     <div className="flex items-center justify-between rounded border border-[#dce6e0] bg-[#f8faf9] px-2.5 py-1.5">
                       <span className="font-semibold text-[#172822]">
-                        {st.activeTask ? `运行中：${st.activeTask.message}` : "Python Worker 就绪（空闲）"}
+                        {st.activeTask ? `运行中：${st.activeTask.message}` : "本地求解引擎就绪（空闲）"}
                       </span>
                       {st.activeTask && (
                         <span className="font-mono text-[#1d5e8a]">
@@ -1480,7 +1524,11 @@ export const ProWorkbenchShell: React.FC = () => {
                         {st.solveHistory.map((h, i) => (
                           <div key={i} className="flex items-center justify-between rounded border border-[#e5ece8] px-2 py-1">
                             <span>
-                              {h.solve_mode} · {h.status} · {h.candidates.length} 候选
+                              {({ local_polish: "局部精调", diverse_topk: "多样候选", pareto_frontier: "帕累托前沿", global_explore: "全局探索" } as Record<string, string>)[h.solve_mode] ?? h.solve_mode}
+                              {" · "}
+                              {h.status === "optimal" ? "已完成" : h.status === "infeasible_proven" ? "无可行解" : h.status}
+                              {" · "}
+                              {h.candidates.length} 候选
                             </span>
                             <span className="font-mono text-[#4b6158]">
                               r{h.source_revision} · {((h.diagnostics?.elapsed_ms ?? 0) / 1000).toFixed(2)}s
@@ -1556,8 +1604,8 @@ export const ProWorkbenchShell: React.FC = () => {
               }`}
             />
             {st.activeTask
-              ? `Python Worker: ${st.activeTask.message} (${st.activeTask.pct.toFixed(0)}%)`
-              : `Python Worker: 就绪 (v${st.capabilities.protocol_version ?? "2.0"})`}
+              ? `求解引擎：${st.activeTask.message} (${st.activeTask.pct.toFixed(0)}%)`
+              : "本地求解引擎：就绪"}
           </span>
           <span className="hidden sm:inline">粒度 0.25m</span>
           <span className="font-mono">
@@ -1566,7 +1614,7 @@ export const ProWorkbenchShell: React.FC = () => {
         </div>
         <div className="flex items-center gap-3 font-mono text-[10px] text-[#4b6158]">
           <span>
-            {activeVariant?.name ?? "V0"} · rev#{st.draftRevision}
+            {activeVariant?.name ?? "V0"} · r{st.draftRevision}
           </span>
           <span className="hidden md:inline">Ctrl+B 侧栏 · Ctrl+J 底部 · Ctrl+I 检查器 · S 拓扑</span>
         </div>

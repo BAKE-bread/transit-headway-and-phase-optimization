@@ -77,7 +77,7 @@ export const ScenarioSidebar: React.FC<Props> = ({ activeId, isCustom, onSelect 
   return (
     <>
       {/* Compact top switcher for tablets & narrow viewports */}
-      <div className="rounded-xl border border-[#ccd8d1] bg-white p-2.5 xl:hidden">
+      <div className="rounded-xl border border-[#ccd8d1] bg-white p-2.5 lg:hidden">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="compact-scenario-select" className="text-xs font-bold text-[#172822]">
             {t("nav.scenarioLibrary")}
@@ -101,7 +101,7 @@ export const ScenarioSidebar: React.FC<Props> = ({ activeId, isCustom, onSelect 
       </div>
 
       {/* Desktop left sidebar */}
-      <aside className="hidden flex-col rounded-xl border border-[#ccd8d1] bg-white p-3 xl:flex" aria-label={t("nav.scenarioLibrary")}>
+      <aside className="hidden flex-col rounded-xl border border-[#ccd8d1] bg-white p-3 lg:flex" aria-label={t("nav.scenarioLibrary")}>
         <h2 className="mb-2 text-sm font-bold text-[#172822]">{t("nav.scenarioLibrary")}</h2>
         <div className="mb-3 flex flex-wrap gap-1">
           {(

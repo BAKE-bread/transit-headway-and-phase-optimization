@@ -17,7 +17,16 @@ import { formatClockTime, getP6PlaybackWindow } from "./evaluator/core";
 const LazySpaceTimeCube = React.lazy(() => import("./views/SpaceTimeCubeView"));
 
 /** Accessible Global Cross-Scenario Laws Modal with full focus-trap, Escape close, and focus restoration. */
-const GlobalLawsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+const LAW_SCENARIO_MAP: Record<string, { id: string; label: string }> = {
+  F1: { id: "p2_dual_hub_sync", label: "P2 双换乘站同步" },
+  F2: { id: "p3_short_turn", label: "P3 单端大小交路" },
+  F3: { id: "p3_diametral_short_turn", label: "P3 中心对称小交路" },
+  F4: { id: "p0_peak_ramp", label: "P0 早高峰单站排班" },
+  F5: { id: "p6_holding_full_cost", label: "P6 晚点等车权衡" },
+  F6: { id: "p4_y_branch_mode2", label: "P4 Y 形分叉线" },
+};
+
+const GlobalLawsModal: React.FC<{ onClose: () => void; onJumpScenario?: (id: string) => void }> = ({ onClose, onJumpScenario }) => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -82,21 +91,40 @@ const GlobalLawsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </button>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {Object.entries(WEB_CATALOG.laws).map(([id, law]) => (
-            <div key={id} className="rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                    law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"
-                  }`}
-                >
-                  {law.verdict === "confirmed" ? "已证实" : "附条件成立"}
-                </span>
+          {Object.entries(WEB_CATALOG.laws).map(([id, law]) => {
+            const linked = LAW_SCENARIO_MAP[id];
+            return (
+              <div key={id} className="flex flex-col justify-between rounded-lg border border-[#dce6e0] bg-[#f9fbfa] p-3 text-xs">
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="font-mono text-sm font-bold text-[#124f40]">{id}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                        law.verdict === "confirmed" ? "bg-[#e9f2ec] text-[#124f40]" : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {law.verdict === "confirmed" ? "普遍适用" : "条件适用"}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
+                </div>
+                {linked && onJumpScenario && (
+                  <div className="mt-2 flex justify-end border-t border-[#e5ece8] pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onJumpScenario(linked.id);
+                        onClose();
+                      }}
+                      className="text-[11px] font-semibold text-[#1d5e8a] hover:underline"
+                    >
+                      打开 {linked.label} →
+                    </button>
+                  </div>
+                )}
               </div>
-              <p className="leading-relaxed text-[#2f453c]">{law.summary}</p>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <div className="mt-4 flex justify-end border-t border-[#e5ece8] pt-3">
           <button
@@ -250,7 +278,12 @@ export const App: React.FC = () => {
     return (
       <>
         <ProWorkbenchShell />
-        {st.showLawsModal && <GlobalLawsModal onClose={() => st.setShowLawsModal(false)} />}
+        {st.showLawsModal && (
+          <GlobalLawsModal
+            onClose={() => st.setShowLawsModal(false)}
+            onJumpScenario={(id) => st.selectScenario(id)}
+          />
+        )}
       </>
     );
   }
@@ -283,8 +316,8 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main 3-column workspace */}
-      <main id="main-workspace" className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 xl:grid-cols-[232px_minmax(0,1fr)_316px]">
+      {/* Main 3-column workspace (stays 3-col down to 1024px so standard laptops never collapse!) */}
+      <main id="main-workspace" className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 lg:grid-cols-[204px_minmax(0,1fr)_286px] xl:grid-cols-[232px_minmax(0,1fr)_316px]">
         <ScenarioSidebar activeId={st.scenarioId} isCustom={st.isCustomScenario} onSelect={st.selectScenario} />
 
         {/* Center: Goal Bar + Zero-Layout-Shift Status Strip + Mobile Quick Strip + Tabs + Views */}
@@ -359,8 +392,8 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Compact above-the-fold KPI + quick jump bar on narrow/mobile screens (< 1280px) */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5ece8] pt-2 text-xs tabular-nums xl:hidden">
+            {/* Compact above-the-fold KPI + quick jump bar on narrow/mobile screens (< 1024px) */}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5ece8] pt-2 text-xs tabular-nums lg:hidden">
               <div className="flex items-center gap-2">
                 <span className="text-[#4b6158]">{st.evalOutput.primaryMetricLabel}</span>
                 <span className={`font-mono text-sm font-bold ${st.evalOutput.feasible ? "text-[#124f40]" : "text-red-700"}`}>
@@ -548,6 +581,7 @@ export const App: React.FC = () => {
           optimalDraft={st.optimalDraft}
           evalOut={st.evalOutput}
           optimalOut={st.optimalOutput}
+          snapshot={st.snapshot}
           hasValidReferenceOptimal={st.hasValidReferenceOptimal}
           onApplyOptimal={st.applyOptimal}
           onOpenAnalysis={() => st.setActiveTab("regimeRules")}
@@ -555,7 +589,12 @@ export const App: React.FC = () => {
         />
       )}
 
-      {st.showLawsModal && <GlobalLawsModal onClose={() => st.setShowLawsModal(false)} />}
+      {st.showLawsModal && (
+        <GlobalLawsModal
+          onClose={() => st.setShowLawsModal(false)}
+          onJumpScenario={(id) => st.selectScenario(id)}
+        />
+      )}
     </div>
   );
 };

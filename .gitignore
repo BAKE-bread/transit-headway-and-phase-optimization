@@ -1,8 +1,22 @@
+# Python caches & packaging
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
+build/
+dist/
+release-dist/
+
+# Web build artifacts & caches
 web/node_modules/
 web/dist/
 web/.vite/
+
+# Local working caches & private notes
 artifacts/
 .cache/
+.history/
+LEGACY/
+prompt/
+docs/audits/
+docs/spec/

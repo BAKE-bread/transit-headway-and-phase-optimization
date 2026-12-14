@@ -1,0 +1,9 @@
+# Pinned compatible version ranges for local CLI / Desktop Workbench setup
+# Usage:
+#   python -m venv .venv
+#   .venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
+#   .venv\Scripts\python.exe -m pip install --no-deps -e .
+
+PySide6>=6.6.0,<6.13.0
+numpy>=1.24.0,<3.0.0
+scipy>=1.11.0,<2.0.0

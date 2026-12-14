@@ -14,11 +14,11 @@
 
 ## 3. 符号说明
 
-沿用 [02-subproblems-spec.md](../spec/02-subproblems-spec.md#1-统一符号表) 统一符号：$t_k$ 为第 $k$ 班车发车时刻，$F(t)=\int_0^t \lambda(u)\,\mathrm{d}u$ 为累计到达量，$G(t)=\int_0^t u\lambda(u)\,\mathrm{d}u$ 为时刻加权累计量，$r_{\text{peak}}=\lambda_{\max}/\bar\lambda$ 为峰均到达率比。
+主要符号：$t_k$ 为第 $k$ 班车发车时刻，$F(t)=\int_0^t \lambda(u)\,\mathrm{d}u$ 为累计到达量，$G(t)=\int_0^t u\lambda(u)\,\mathrm{d}u$ 为时刻加权累计量，$r_{\text{peak}}=\lambda_{\max}/\bar\lambda$ 为峰均到达率比。
 
 ## 4. 合成数据说明
 
-基准算例文件为 [p0_peak_ramp.json](../../scenarios/benchmarks/p0_peak_ramp.json)，兼容回归算例为 [p0_dispatch_migrated.json](../../scenarios/migrated/p0_dispatch_migrated.json)。
+基准算例文件为 [p0_peak_ramp.json](../../scenarios/benchmarks/p0_peak_ramp.json)（另附 6 班小规模对照算例 [p0_dispatch_migrated.json](../../scenarios/migrated/p0_dispatch_migrated.json)）。
 
 | 时段（min） | 到达率 $\lambda(t)$（人/min） | 现实对应 |
 | --- | ---: | --- |
@@ -35,20 +35,20 @@
 1. **任务 1（基准最优）**：建立精确动态规划模型，求 $K = 15$ 班下的全局最优发车时刻序列，并与均匀基线对比平均候车时间与总候车人分钟。
 2. **任务 2（班次边际收益）**：放宽班次预算 $K \in [10, 22]$，绘制“班次数—平均候车时间”帕累托前沿，找出加班收益显著衰减的拐点。
 3. **任务 3（规律检验 F4）**：在无量纲参数空间（峰均比 $r_{\text{peak}}$、上升段比 $L_{\text{ramp}}/\bar h$、间隔弹性比 $h_{\max}/h_{\min}$）对比精确解与 Newell 平方根律 $h(t) \propto \lambda(t)^{-1/2}$ 的平均遗憾值，界定截断失效边界。
-4. **任务 4（行为层 B 敏感度）**：切换至混合到达模型（$q_{\text{aware}} = 0.45$），检验最优发车序列的集中程度如何变化。
+4. **任务 4（乘客到达分布敏感度）**：切换至混合到达模型（$q_{\text{aware}} = 0.45$），检验最优发车序列的集中程度如何变化。
 
 ## 6. 评价口径
 
 - **乘客侧**：全体乘客平均候车时间（min）、高峰段与平峰段分组候车时间及最坏间隔。
 - **运营侧**：时窗总班次数 $K$、最小与最大实际发车间隔。
 
-## 7. 参考解要点（已由求解器实测核验）
+## 7. 参考解要点
 
 - **基准算例 `p0_peak_ramp.json`**（`transfer_phase.solvers.solve_p0_dispatch`）：
   - 均匀基线（15 班，每 6 min 一班）：平均候车 **`2.9787` min**；
   - 精确最优解（15 班）：发车时刻 `[12, 24, 30, 36, 42, 45, 49, 53, 57, 61, 65, 70, 75, 80, 90]`，平均候车降至 **`2.5181` min**（降低 **15.5%**）；
   - 结构观察：平峰段 `[0, 24]` 直接触及 $h_{\max} = 12\text{ min}$ 上界，将省出的班次集中投入 `[42, 65]` 高峰核心（间隔加密至 3–4 min）。
-- **旧算例等价迁移 `p0_dispatch_migrated.json`**：6 班最优 `[18, 27, 32, 38, 49, 60]`，平均候车由 `595/123` 降至 `973/246` min，与 v0.3 测试完全一致。
+- **6 班对照算例 `p0_dispatch_migrated.json`**：最优发车 `[18, 27, 32, 38, 49, 60]`，平均候车由 `595/123` 降至 `973/246` min。
 
 ## 8. 参考文献
 

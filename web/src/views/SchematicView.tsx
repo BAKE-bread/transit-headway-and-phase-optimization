@@ -420,18 +420,18 @@ export const SchematicView: React.FC<Props> = ({ scenario, evalOut, simTime, onS
 
           return (
             <g key={st.id}>
-              {/* 45/135-degree angular passing siding offset BELOW the main track (never overlapping dots!) */}
+              {/* 45/135-degree angular passing siding offset BELOW the main track (neutral slate so never confused with Express orange!) */}
               {isOv && (
                 <g>
                   <polyline
                     points={`${p.x - 24},${p.y} ${p.x - 12},${p.y + 16} ${p.x + 12},${p.y + 16} ${p.x + 24},${p.y}`}
                     fill="none"
-                    stroke="#b45309"
+                    stroke="#475569"
                     strokeWidth={2.2}
                     strokeLinejoin="miter"
                   />
-                  <text x={p.x} y={p.y + 45} textAnchor="middle" fontSize={8.5} fontWeight={600} fill="#b45309">
-                    越行线
+                  <text x={p.x} y={p.y + 45} textAnchor="middle" fontSize={8.5} fontWeight={600} fill="#475569">
+                    慢车待避线
                   </text>
                 </g>
               )}

@@ -473,9 +473,9 @@ export const RegimeAndRulesView: React.FC<Props> = ({
             </div>
 
             <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
-              <h3 className="mb-1 text-sm font-semibold text-[#172822]">主导变量敏感度排序</h3>
+              <h3 className="mb-1 text-sm font-semibold text-[#172822]">主导变量影响力排序</h3>
               <p className="mb-2 text-xs text-[#4b6158]">
-                基于 {analysis.meta.sobol_points} 组样本分解参数影响力，另以 {analysis.meta.holdout_points} 组独立外样本检验误差
+                深色条为单参数独立影响，浅色条为与其他参数叠加后的总影响
               </p>
               <div ref={sobolRef} className="h-72 w-full" />
             </div>
@@ -499,8 +499,8 @@ export const RegimeAndRulesView: React.FC<Props> = ({
                       {isRec ? "推荐规则" : "参考趋势"}
                     </span>
                   </div>
-                  <h4 className="text-sm font-semibold text-[#172822]">{rc.title}</h4>
-                  <p className="mt-1 text-xs leading-relaxed text-[#4b6158]">{rc.action_summary}</p>
+                  <h4 className="text-sm font-semibold text-[#172822]">{rc.title.replace(/（c=0）/g, "")}</h4>
+                  <p className="mt-1 text-xs leading-relaxed text-[#4b6158]">{rc.action_summary.replace(/（c=0）/g, "")}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {rc.conditions.map((c, idx) => (
                       <span key={idx} className="break-words rounded bg-[#f4f6f4] px-2 py-0.5 text-[11px] text-[#172822]">

@@ -4,7 +4,7 @@
 
 考虑换乘枢纽 $S_1$ 的实时晚点处置（“等还是走”）。来车 $A+$ 受上游扰动影响，按已知离散延误分布 $\{(\Delta_m, p_m)\}$ 晚点到达 $S_1$，车上载有 $n_T = 45$ 名需步行 $1.5\text{ min}$ 换乘周期线路 $B+$（间隔 $h_B = 10\text{ min}$）的乘客。
 
-旧版简化模型仅限制 $B+$ 车的平均晚发分钟数，忽略了被压住的 $B+$ 车上既有乘客与下游沿线站台乘客的真实时间损失，导致策略系统性偏向过度等候。本问题补全完整三项乘客代价：
+若简化模型仅限制 $B+$ 车的平均晚发分钟数，会忽略被压住的 $B+$ 车上既有乘客与下游沿线站台乘客的真实时间损失，导致策略系统性偏向过度等候。本问题纳入完整三项乘客代价：
 1. 换乘客流候车代价：$\alpha_w n_T W_{T,m}$；
 2. $B+$ 车上 $n_{\text{on}} = 180$ 名既有乘客的**线性延误代价**：$\alpha_{\text{ride}} n_{\text{on}} w_m$；
 3. 下游沿线随机到达乘客（总到达率 $\Lambda_{\text{down}} = 12\text{ 人/min}$）因前后间隔失衡（$h_B + \tilde w_m$ 与 $h_B - \tilde w_m$）承受的**精确二次等待增项**：$\alpha_w \Lambda_{\text{down}} \tilde w_m^2$，其中 $\tilde w_m = \max(0, w_m - R_{\text{rec}})$ 为扣减下游 $R_{\text{rec}} = 1\text{ min}$ 运行附加时分后的净传播延误。
@@ -17,11 +17,11 @@
 
 ## 3. 符号说明
 
-沿用统一符号表：$n_T$ 为换乘客流，$n_{\text{on}}$ 为车上既有乘客，$\Lambda_{\text{down}}$ 为下游总到达率，$R_{\text{rec}}$ 为下游附加时分恢复能力，$\kappa = n_T / (n_{\text{on}} + h_B \Lambda_{\text{down}})$ 为客流杠杆比。
+主要符号：$n_T$ 为换乘客流，$n_{\text{on}}$ 为车上既有乘客，$\Lambda_{\text{down}}$ 为下游总到达率，$R_{\text{rec}}$ 为下游附加时分恢复能力，$\kappa = n_T / (n_{\text{on}} + h_B \Lambda_{\text{down}})$ 为客流杠杆比。
 
 ## 4. 合成数据说明
 
-基准算例文件为 [p6_holding_full_cost.json](../../scenarios/benchmarks/p6_holding_full_cost.json)（另附与 v0.3 回归对照的旧口径算例 [p6_connection_migrated.json](../../scenarios/migrated/p6_connection_migrated.json)）。
+基准算例文件为 [p6_holding_full_cost.json](../../scenarios/benchmarks/p6_holding_full_cost.json)（另附简化晚发上限对照算例 [p6_connection_migrated.json](../../scenarios/migrated/p6_connection_migrated.json)）。
 
 - $h_B = 10\text{ min}$，步行 $1.5\text{ min}$，$\alpha_w = 1.5, \alpha_{\text{ride}} = 1.0$；
 - 6 个离散延误情景：`(0, 0.40)`, `(1, 0.20)`, `(2, 0.15)`, `(3.5, 0.10)`, `(5, 0.10)`, `(7, 0.05)`；

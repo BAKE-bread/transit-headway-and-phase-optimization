@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - name: Install Python build & test dependencies
+        run: |
+          python -m pip install --upgrade pip build
+          python -m pip install -e ".[milp]"
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build and test Web frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run build:singlefile
+      - name: Package Web singlefile and Python distributions
+        run: python scripts/build_release.py --skip-web-build --with-wheel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-and-python-dist
+          path: |
+            release-dist/*.html
+            release-dist/*.whl
+            release-dist/*.tar.gz
+
+  build-desktop-windows:
+    needs: verify-and-build-web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - name: Install Desktop & PyInstaller dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-desktop.txt
+          python -m pip install -e ".[release]"
+      - name: Build Web frontend for desktop bundle
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          npm run build:singlefile
+      - name: Build portable Windows Desktop archive (--onedir zip)
+        run: python scripts/build_release.py --skip-web-build --with-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-win64-dist
+          path: release-dist/*-win64-*.zip
+
+  publish-release:
+    needs: [verify-and-build-web, build-desktop-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: collected-dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: collected-dist
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body_path: docs/release.md
+          files: collected-dist/*

@@ -1043,10 +1043,12 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
       clockMarkers.push({ label: `${fl.hub} A+`, line: "A", direction: "+", minuteInCycle: posMod(stT.fwd.arrival, hMain), kind: "main_arr" });
       clockMarkers.push({ label: `${fl.hub} A-`, line: "A", direction: "-", minuteInCycle: posMod(stT.bwd.departure, hMain), kind: "main_dep" });
     }
+    const extLine = fl.from_line === "A" ? fl.to_line : fl.from_line;
+    const extDir = fl.from_line === "A" ? fl.to_dir : fl.from_dir;
     clockMarkers.push({
-      label: `${fl.id} ${fl.hub}`,
-      line: fl.from_line === "A" ? fl.to_line : fl.from_line,
-      direction: fl.from_line === "A" ? fl.to_dir : fl.from_dir,
+      label: `${fl.hub} ${extLine}${extDir}`,
+      line: extLine,
+      direction: extDir,
       minuteInCycle: posMod(fl.from_line === "A" ? depOff : arrOff + walk, hMain),
       kind: fl.from_line === "A" ? "ext_dep" : "ext_arr",
     });
@@ -1134,7 +1136,7 @@ function evaluateP2(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     problemType: "P2",
     feasible,
     infeasibilityReasons,
-    primaryMetricLabel: "换乘与出行总耗时",
+    primaryMetricLabel: "换乘与出行总耗时 (人·min)",
     primaryMetricValue: totalObj,
     lowerIsBetter: true,
     meanWait: meanXferW,
@@ -1958,7 +1960,7 @@ function evaluateP6(scenario: OperatingScenario, draft: DraftControls): EvalOutp
     problemType: "P6",
     feasible: true,
     infeasibilityReasons: [],
-    primaryMetricLabel: "期望综合代价",
+    primaryMetricLabel: "期望综合代价 (人·min)",
     primaryMetricValue: expTot,
     lowerIsBetter: true,
     meanWait: expTW,

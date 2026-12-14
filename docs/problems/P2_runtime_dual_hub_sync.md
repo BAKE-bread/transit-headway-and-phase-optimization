@@ -15,11 +15,11 @@
 
 ## 3. 符号说明
 
-沿用统一符号表：$h_A$ 为主线间隔，$\phi_A$ 为主线正向始发相位，$l_{\text{end}}$ 为终点 $S_{10}$ 折返停留，$s_e$ 为区间附加时分，$C_A$ 为单周转时间，$N_A = \lceil C_A / h_A \rceil$ 为所需整数车底数，$\alpha_w = 1.5$、$\alpha_{\text{ride}} = 1.0$ 为广义时间权重。
+主要符号：$h_A$ 为主线间隔，$\phi_A$ 为主线正向始发相位，$l_{\text{end}}$ 为终点 $S_{10}$ 折返停留，$s_e$ 为区间附加时分，$C_A$ 为单周转时间，$N_A = \lceil C_A / h_A \rceil$ 为所需整数车底数，$\alpha_w = 1.5$、$\alpha_{\text{ride}} = 1.0$ 为广义时间权重。
 
 ## 4. 合成数据说明
 
-基准算例文件为 [p2_dual_hub_sync.json](../../scenarios/benchmarks/p2_dual_hub_sync.json)（另附与 v0.3 回归对照的兼容算例 [p2_corridor_legacy_migrated.json](../../scenarios/migrated/p2_corridor_legacy_migrated.json)）。
+基准算例文件为 [p2_dual_hub_sync.json](../../scenarios/benchmarks/p2_dual_hub_sync.json)（另附多站走廊对照算例 [p2_corridor_legacy_migrated.json](../../scenarios/migrated/p2_corridor_legacy_migrated.json)）。
 
 - 站间最小运行时分：两端区间 $2\text{ min}$，枢纽间 $S_3$–$S_7$ 四区间合计 $11.5\text{ min}$（含中间 3 站各 $0.5\text{ min}$ 停站共 $13.0\text{ min}$），构成半周期偏离度 $\rho = 0.8$（接近最难四向兼顾的反对称位置）。
 - 两端最小折返停留 $l_{\min} = 4\text{ min}$，候选主线间隔 $h_A \in \{8, 10, 12, 15\}\text{ min}$，车底上限 $N_{\max} = 8$ 列。

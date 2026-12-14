@@ -561,10 +561,11 @@ export const ClockAndStripView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Transfer Matrix & Fleet Step */}
+          {/* Transfer Matrix & Fleet Step (hidden on P7 where there is no transfer matrix) */}
+          {(pt !== "P7" || fleetLoad !== null) && (
           <div className="rounded-xl border border-[#ccd8d1] bg-white p-4">
             <h3 className="mb-2 text-sm font-semibold text-[#172822]">
-              {pt === "P6" ? "6 种晚点情景结果明细" : "换乘接续与车底占用"}
+              {pt === "P6" ? "6 种晚点情景结果明细" : pt === "P7" ? "车底周转占用" : "换乘接续与车底占用"}
             </h3>
             {fleetLoad !== null && pt !== "P6" && (
               <div className="mb-3 rounded-lg bg-[#f4f6f4] p-2.5 text-xs">
@@ -651,9 +652,10 @@ export const ClockAndStripView: React.FC<Props> = ({
                 </table>
               </div>
             ) : (
-              <p className="text-xs text-[#4b6158]">各区段乘客的候车与综合耗时见右侧「分群体对照」。</p>
+              <p className="text-xs text-[#4b6158]">各区段乘客的候车与综合耗时见「分群体对照」。</p>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>
